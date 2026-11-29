@@ -58,6 +58,13 @@ public:
     // `address` is the IP-like host name of the new endpoint, e.g. "10.0.0.1".
     std::unique_ptr<SimTransport> create_transport(std::string address);
 
+    // Delivers a datagram that claims to come from `from_address:from_port`, whatever the real sender is.
+    // This is what an attacker that can forge source addresses does (the impairments apply as usual).
+    void inject(const std::string& from_address, std::uint16_t from_port, const std::string& host, std::uint16_t port,
+                const std::vector<std::uint8_t>& bytes) {
+        transmit(from_address, from_port, host, port, bytes);
+    }
+
     // Number of datagrams still travelling (not yet received by their destination).
     std::size_t in_transit() const;
 

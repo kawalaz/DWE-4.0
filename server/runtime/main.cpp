@@ -7,6 +7,7 @@
 #include <csignal>
 #include <iostream>
 #include <memory>
+#include <vector>
 #include <string>
 #include <chrono>
 #include <cstddef>
@@ -27,6 +28,10 @@ void usage() {
         "  --rate-kbps N           per-endpoint byte limit, KiB/s (default 256; burst = 2x)\n"
         "  --no-rate-limit         disable all rate limiting (not for production)\n"
         "  --drop P                drop a fraction P (0-1) of datagrams in both directions (loss testing)\n"
+        "  --auth-secret HEX       require login tokens signed with this shared secret (>= 16 bytes, hex);\n"
+        "                          mint tokens with dwe_token. Without it every client is an anonymous guest.\n"
+        "  --token-reuse           allow a token to be used more than once (default: single use)\n"
+        "  --duplicate-login kick|reject   a player logging in twice: replace the old session (default) or refuse the new one\n"
         "  --stats-interval SEC    print a statistics line every SEC seconds (default: only at shutdown)\n";
 }
 
@@ -41,7 +46,10 @@ void print_stats(const dwe::network::Server& server) {
               << " (hello " << m.rate_limited_hellos << ") | delivered=" << s.messages_delivered
               << " retransmits=" << c.reliable.retransmissions << " (fast " << c.reliable.fast_retransmissions << ")"
               << " dup_dropped=" << (c.reliable.duplicates + c.duplicates_dropped)
-              << " stale_dropped=" << c.stale_dropped << std::endl;
+              << " stale_dropped=" << c.stale_dropped
+              << " | challenges=" << m.challenges_sent << " bad_cookies=" << m.cookie_failures
+              << " auth_ok=" << m.auth_accepted << " auth_rejected=" << m.auth_rejected
+              << " tag_failures=" << m.tag_failures << " replays=" << m.replays_dropped << std::endl;
 }
 } // namespace
 
@@ -51,6 +59,9 @@ int main(int argc, char** argv) {
     std::string transport_name = "udp";
     bool verbose = false, rate_limit = true;
     double drop = 0.0;
+    std::vector<std::uint8_t> auth_secret;
+    bool token_reuse = false;
+    dwe::network::DuplicateLoginPolicy duplicate_policy = dwe::network::DuplicateLoginPolicy::KickExisting;
     std::uint64_t stats_interval = 0, pps = 200, kbps = 256;
 
     int positional = 0;
@@ -76,6 +87,17 @@ int main(int argc, char** argv) {
             const auto v = parse_fraction(value("--drop"), 0.0, 1.0);
             if (!v) { std::cerr << "DWE server: invalid --drop (expected 0-1)\n"; return 2; }
             drop = *v;
+        } else if (arg == "--auth-secret") {
+            const auto v = parse_hex(value("--auth-secret"), 16, 1024);
+            if (!v) { std::cerr << "DWE server: --auth-secret must be hexadecimal, at least 16 bytes (32 hex digits)\n"; return 2; }
+            auth_secret = *v;
+        } else if (arg == "--token-reuse") {
+            token_reuse = true;
+        } else if (arg == "--duplicate-login") {
+            const std::string mode = value("--duplicate-login");
+            if (mode == "kick") duplicate_policy = dwe::network::DuplicateLoginPolicy::KickExisting;
+            else if (mode == "reject") duplicate_policy = dwe::network::DuplicateLoginPolicy::RejectNew;
+            else { std::cerr << "DWE server: --duplicate-login expects kick or reject\n"; return 2; }
         } else if (arg == "--stats-interval") {
             const auto v = parse_unsigned(value("--stats-interval"), 1, 86400);
             if (!v) { std::cerr << "DWE server: invalid --stats-interval\n"; return 2; }
@@ -101,6 +123,14 @@ int main(int argc, char** argv) {
         config.connection.rate = dwe::network::RateLimitConfig::unlimited();
     }
 
+    config.connection.security.duplicate_login = duplicate_policy;
+    if (!auth_secret.empty()) {
+        dwe::network::TokenAuthenticator::Config token_config;
+        token_config.secret = auth_secret;
+        token_config.single_use = !token_reuse;
+        config.connection.security.authenticator = std::make_shared<dwe::network::TokenAuthenticator>(token_config);
+    }
+
     std::string error;
     std::unique_ptr<dwe::network::ITransport> transport = dwe::network::create_transport(transport_name, &error);
     if (!transport) { std::cerr << "DWE server: " << error << '\n'; return 2; }
@@ -113,9 +143,10 @@ int main(int argc, char** argv) {
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    std::cout << "DWE Foundation 0.3.0 server listening on " << transport_name << " port " << server.port()
+    std::cout << "DWE Foundation 0.4.0 server listening on " << transport_name << " port " << server.port()
               << " | max sessions: " << config.connection.max_sessions
               << " | rate limit: " << (rate_limit ? std::to_string(pps) + " pkt/s, " + std::to_string(kbps) + " KiB/s per endpoint" : std::string("off"))
+              << " | login: " << (auth_secret.empty() ? std::string("anonymous guests") : std::string(token_reuse ? "signed tokens (reusable)" : "signed tokens (single use)"))
               << (drop > 0.0 ? " | simulated loss: " + std::to_string(drop) : std::string())
               << "\nPress Ctrl+C to stop." << std::endl;
 

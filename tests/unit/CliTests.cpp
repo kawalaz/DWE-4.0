@@ -28,6 +28,17 @@ int main() {
     check(!parse_fraction("1.5", 0, 1) && !parse_fraction("-0.1", 0, 1) && !parse_fraction("0.1.2", 0, 1) &&
               !parse_fraction("nan", 0, 1) && !parse_fraction("1e-1", 0, 1) && !parse_fraction("", 0, 1),
           "rejects malformed or out-of-range fractions");
+    {
+        const auto h = parse_hex("00ff7Fa0");
+        check(h && *h == std::vector<std::uint8_t>({0x00, 0xFF, 0x7F, 0xA0}), "hex parsing, upper and lower case");
+        check(to_hex(*h) == "00ff7fa0", "hex formatting");
+        for (const char* bad : {"0", "abc", "zz", "0x00", "00 ff", "-1", ""}) {
+            const auto r = parse_hex(bad, 1);
+            check(!r.has_value(), (std::string("rejects hex '") + bad + "'").c_str());
+        }
+        check(!parse_hex("0011", 3).has_value() && !parse_hex("00112233", 0, 3).has_value(), "hex length limits");
+        check(!parse_hex(nullptr).has_value(), "hex rejects null");
+    }
     if (failures == 0) std::cout << "All DWE CLI parsing tests passed.\n";
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

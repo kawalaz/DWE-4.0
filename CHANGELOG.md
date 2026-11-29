@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.4.0 - Network Security
+
+**Breaking:** the wire protocol is now DWEP **v3** (v1/v2 peers are rejected). The handshake needs two round trips,
+`Hello` carries a nonce / cookie / credentials and is padded to 64 bytes, session packets carry a 16-byte authentication
+trailer (so a message may carry at most 1163 bytes instead of 1179), the server no longer sends `Error` and does not answer
+unauthenticated session packets, `ConnectionManager` has a new configuration (`security`) and result type.
+
+### Added
+- **Handshake cookies** (`Challenge` message): stateless address validation. A spoofed-source `Hello` flood creates no
+  state and reflects nothing larger than the request. A cookie is valid for 10-20 s and does not survive a server restart.
+- **Nonce echo** in Challenge / Welcome / Reject: forged handshake replies from an off-path attacker are ignored.
+- **Authentication interface** `IAuthenticator` (synchronous or asynchronous with timeout and bounded pending logins),
+  `AnonymousAuthenticator` (default) and `TokenAuthenticator` (HMAC-signed, expiring, single-use tokens); `Reject` message
+  with reasons; player identity bound to the session (`player_id`); duplicate-login policy (`KickExisting` / `RejectNew`,
+  `DisconnectReason::Replaced`); per-endpoint login-attempt limit; global cookie-computation limit.
+- **Per-packet authentication**: 8-byte packet number and 8-byte HMAC tag on every session packet, per-direction keys,
+  1024-wide **replay window**. Forged and replayed packets are dropped silently and do not refresh liveness.
+- `dwe/core/Crypto` (SHA-256, HMAC-SHA-256, constant-time compare, random sources - **unaudited**, verified against Python
+  on 18 056 random inputs), `ReplayWindow`, hex parsing.
+- `dwe_token` (mints login tokens), `dwe_server --auth-secret / --token-reuse / --duplicate-login`, `dwe_client --token`,
+  `dwe_loadgen --auth / --auth-secret / --spoof-flood`.
+- `SimulatedNetwork::inject` (datagrams with a forged source address) and a shared test harness (`tests/common/SimWorld.h`).
+- Tests: crypto, authenticator, replay window, v3 codecs, rewritten connection-manager suite, 8 end-to-end security scenarios
+  (attacker that forges addresses and records traffic), seed-120 regression, authenticated load-generator smoke test with a
+  spoofed flood. GitHub Actions workflow for MSVC / GCC / Clang (untested, see README).
+- Docs: `security.md` (threat model), `dwep-v3.md`, ADR-0005.
+
+### Changed
+- A session is refreshed only by authenticated, fresh packets.
+- Reliable-channel failure now also requires a silent peer (no verified packet for 5 s) and is bounded by a hard 30 s limit
+  per message (see Fixed).
+- Statistics: `ManagerStats` gained security counters (challenges, cookie failures, auth results, tag failures, replays).
+
+### Fixed
+- **A healthy client could be dropped at the tail of a stream** (found by a 150-seed soak with authenticated packets): the
+  last message of a burst has no later acknowledgement to reset the retransmission budget, so at 25% loss per direction about
+  1 stream tail in 9000 exhausted it although the peer was alive. A peer that keeps sending verified packets is no longer
+  failed for lost acknowledgements (up to the 30 s bound).
+- Network-level duplicates are now stopped by the replay window before they reach the channels.
+
+### Known limitations
+The session key is sent in the clear: protection holds against attackers who cannot read the traffic (off-path spoofers, late
+taps), not against on-path attackers; there is no encryption and no server authentication; credentials are visible to a
+sniffer. Spoofing a victim's address can exhaust its per-endpoint packet budget. A flood above the global cookie limit slows
+new connections down. See `docs/architecture/security.md`. Still open from 0.3.0: no fragmentation, no congestion control,
+GNS adapter unverified, nothing verified on Windows/MSVC.
+
 ## 0.3.0 - Network Reliability
 
 **Breaking:** the wire protocol is now DWEP **v2**. v1 and v2 peers reject each other's packets

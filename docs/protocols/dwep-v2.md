@@ -1,3 +1,5 @@
+> **Superseded by [DWEP v3](dwep-v3.md) in DWE 0.4.0.** The channel, acknowledgement and reliability rules below still apply unchanged; the handshake, the session-phase packets and the datagram budget changed.
+
 # DWEP v2
 
 Wire protocol of DWE 0.3.0. All multi-byte integers are **big-endian**. v1 packets are rejected.

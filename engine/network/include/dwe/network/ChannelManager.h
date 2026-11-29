@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -16,6 +17,9 @@ namespace dwe::network {
 struct ChannelConfig {
     ReliableConfig reliable;
     RttConfig rtt;
+    // A peer counts as alive for this long after its last authenticated packet; while it is alive a reliable
+    // channel is never failed for lack of acknowledgements (see ReliableChannel::collect).
+    Duration peer_alive_window = std::chrono::seconds(5);
 };
 
 enum class SendStatus {
@@ -61,6 +65,8 @@ public:
     void on_ack(const dwe::core::AckMessage& ack, TimePoint now);
     // Feeds an RTT measurement obtained outside the ack path (Ping/Echo).
     void add_rtt_sample(Duration rtt) { rtt_.add_sample(rtt); }
+    // The owner calls this after every packet from the peer whose authentication tag has verified.
+    void note_peer_activity(TimePoint now) { last_peer_activity_ = now; }
 
     void update(TimePoint now);
 
@@ -100,6 +106,7 @@ private:
     std::uint32_t ack_packet_counter_{0};
     std::uint64_t acks_sent_{0}, acks_received_{0}, invalid_channel_data_{0};
     bool failed_{false};
+    std::optional<TimePoint> last_peer_activity_;
 };
 
 } // namespace dwe::network

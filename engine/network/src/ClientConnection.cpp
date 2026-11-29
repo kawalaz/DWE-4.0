@@ -42,7 +42,16 @@ void ClientConnection::fail(std::string reason) {
     failure_reason_ = std::move(reason);
 }
 
-void ClientConnection::send_packet(const Packet& packet, TimePoint now) {
+void ClientConnection::send_packet(const Packet& original, TimePoint now) {
+    const Packet* to_send = &original;
+    Packet sealed;
+    if (carries_trailer(original.type)) {
+        if (!keys_ready_) return;  // a session-phase packet before the keys exist cannot be authenticated
+        sealed = original;
+        seal_packet(sealed, keys_.send, send_packet_number_++);
+        to_send = &sealed;
+    }
+    const Packet& packet = *to_send;
     if (!serialize(packet, tx_buffer_)) return;
     // Before the handshake completes we talk to the configured host; afterwards to the pinned endpoint.
     const bool ok = pinned_ ? transport_.send_to(pinned_address_, pinned_port_, tx_buffer_)
@@ -57,7 +66,17 @@ void ClientConnection::send_hello(TimePoint now) {
     Packet hello;
     hello.type = MessageType::Hello;
     hello.sequence = hello_sequence_;
-    encode_hello_payload(nonce_, hello.payload);
+    HelloMessage message;
+    message.nonce = nonce_;
+    if (!cookie_.empty()) {
+        // Second step of the handshake: the address is proven, so credentials may follow.
+        message.cookie = cookie_;
+        message.credentials = config_.credentials;
+    }
+    if (!encode_hello_payload(message, hello.payload)) {
+        fail("credentials are too large for one Hello");
+        return;
+    }
     send_packet(hello, now);
     ++stats_.hellos_sent;
 }
@@ -78,6 +97,11 @@ void ClientConnection::connect() {
     server_closed_ = false;
     pinned_ = false;
     session_id_ = 0;
+    player_id_ = 0;
+    cookie_.clear();
+    keys_ready_ = false;
+    send_packet_number_ = 1;
+    replay_ = ReplayWindow{};
     connect_started_ = last_received_ = now;
     hello_backoff_ = config_.hello_interval;
     next_hello_at_ = now + hello_backoff_;
@@ -130,21 +154,63 @@ void ClientConnection::handle_datagram(const TransportDatagram& datagram, TimePo
     ++stats_.packets_received;
 
     if (state_ == ClientState::Connecting) {
-        SessionId id = 0;
-        if (packet.type == MessageType::Welcome && packet.sequence == hello_sequence_ &&
-            decode_session_id(packet.payload, id)) {
-            session_id_ = id;
+        // Handshake replies are authenticated by the echo of our own random nonce: a party that cannot
+        // see our Hello (an off-path attacker spoofing the server's address) cannot guess it.
+        const auto pin = [&] {
+            if (pinned_) return;
             pinned_address_ = datagram.address;
             pinned_port_ = datagram.port;
             pinned_ = true;
-            channels_ = ChannelManager(id, config_.channel);
+        };
+        if (packet.type == MessageType::Challenge) {
+            ChallengeMessage challenge;
+            if (!decode_challenge_payload(packet.payload, challenge) || challenge.nonce != nonce_) return;
+            pin();
+            ++stats_.challenges_received;
+            cookie_.assign(challenge.cookie.begin(), challenge.cookie.end());
+            send_hello(now);  // answer at once with the cookie and the credentials
+        } else if (packet.type == MessageType::Welcome) {
+            WelcomeMessage welcome;
+            if (!decode_welcome_payload(packet.payload, welcome) || welcome.nonce != nonce_) return;
+            pin();
+            session_id_ = welcome.session_id;
+            player_id_ = welcome.player_id;
+            keys_ = derive_session_keys(welcome.session_key, /*is_client=*/true);
+            secure_zero(welcome.session_key.data(), welcome.session_key.size());
+            keys_ready_ = true;
+            send_packet_number_ = 1;
+            replay_ = ReplayWindow{};
+            channels_ = ChannelManager(welcome.session_id, config_.channel);
             state_ = ClientState::Connected;
             last_received_ = last_sent_ = now;
             stats_.handshake_latency = now - connect_started_;
+        } else if (packet.type == MessageType::Reject) {
+            RejectMessage reject;
+            if (!decode_reject_payload(packet.payload, reject) || reject.nonce != nonce_) return;
+            switch (reject.reason) {
+                case RejectReason::ServerFull: fail("server is full"); break;
+                case RejectReason::AuthenticationFailed: fail("authentication failed"); break;
+                case RejectReason::AuthenticationUnavailable: fail("authentication service unavailable"); break;
+                case RejectReason::AlreadyLoggedIn: fail("player is already logged in"); break;
+            }
         } else if (packet.type == MessageType::Error) {
-            ++stats_.errors_received;  // e.g. "server is full"; keep retrying until the timeout
+            ++stats_.errors_received;
         }
         return;
+    }
+
+    // Session phase: every packet that carries the trailer must verify, and must not be a replay.
+    if ((state_ == ClientState::Connected || state_ == ClientState::Disconnecting) && carries_trailer(packet.type)) {
+        std::uint64_t packet_number = 0;
+        if (!keys_ready_ || !open_packet(packet, keys_.receive, packet_number)) {
+            ++stats_.tag_failures;
+            return;
+        }
+        if (replay_.check_and_mark(packet_number) != ReplayWindow::Result::Accepted) {
+            ++stats_.replays_dropped;
+            return;
+        }
+        channels_.note_peer_activity(now);  // verified, fresh packet from the server
     }
 
     if (state_ == ClientState::Disconnecting) {
@@ -188,9 +254,12 @@ void ClientConnection::handle_datagram(const TransportDatagram& datagram, TimePo
             if (!decode_disconnect_payload(packet.payload, message) || message.session_id != session_id_) return;
             server_closed_ = true;
             state_ = ClientState::Closed;
-            failure_reason_ = message.reason == DisconnectReason::ServerShutdown ? "server shut down"
-                              : message.reason == DisconnectReason::Timeout      ? "server closed the session (timeout)"
-                                                                                  : "server closed the session";
+            switch (message.reason) {
+                case DisconnectReason::ServerShutdown: failure_reason_ = "server shut down"; break;
+                case DisconnectReason::Timeout: failure_reason_ = "server closed the session (timeout)"; break;
+                case DisconnectReason::Replaced: failure_reason_ = "logged in from another location"; break;
+                case DisconnectReason::Requested: failure_reason_ = "server closed the session"; break;
+            }
             break;
         }
         case MessageType::Error:

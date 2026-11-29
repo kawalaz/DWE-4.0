@@ -1,5 +1,8 @@
 #pragma once
 
+#include "dwe/core/Packet.h"
+#include "dwe/core/ReplayWindow.h"
+#include "dwe/network/Authenticator.h"
 #include "dwe/network/ChannelManager.h"
 #include "dwe/network/ITransport.h"
 #include "dwe/network/Time.h"
@@ -21,6 +24,9 @@ struct ClientConfig {
     std::string host = "127.0.0.1";
     std::uint16_t port = 27015;
     std::uint64_t nonce = 0;  // identifies this connection attempt; 0 = pick a random one
+    // Opaque login data (e.g. a token) for the server's IAuthenticator. It is sent only to a server that has
+    // already proven its address by answering the Hello (never in the first Hello).
+    std::vector<std::uint8_t> credentials;
     std::chrono::milliseconds connect_timeout = std::chrono::seconds(5);
     std::chrono::milliseconds hello_interval = std::chrono::milliseconds(250);  // doubles up to 1 s
     // A Ping is sent whenever nothing was sent for this long. Over a lossy link each probe can be
@@ -44,6 +50,9 @@ struct ClientStats {
     std::uint64_t pings_sent = 0;
     std::uint64_t echoes_received = 0;
     std::uint64_t errors_received = 0;
+    std::uint64_t challenges_received = 0;
+    std::uint64_t tag_failures = 0;      // session packets whose tag did not verify (forged or corrupted)
+    std::uint64_t replays_dropped = 0;   // valid tag, but the packet number was seen before / too old
 };
 
 // Client side of a DWE session: handshake with retransmission, keep-alive, channels, disconnect.
@@ -69,6 +78,7 @@ public:
     // Closed and Failed are final states.
     bool finished() const { return state_ == ClientState::Closed || state_ == ClientState::Failed; }
     dwe::core::SessionId session_id() const { return session_id_; }
+    PlayerId player_id() const { return player_id_; }  // as established by the server's authenticator (0 = anonymous)
     const std::string& failure_reason() const { return failure_reason_; }
     bool server_closed() const { return server_closed_; }
     bool reliable_idle() const { return channels_.reliable_idle(); }
@@ -91,6 +101,12 @@ private:
     std::uint64_t nonce_{0};
     std::uint32_t hello_sequence_{1};  // transaction id: the server echoes it in Welcome
     dwe::core::SessionId session_id_{0};
+    PlayerId player_id_{0};
+    std::vector<std::uint8_t> cookie_;   // from the server's Challenge
+    dwe::core::SessionKeys keys_;
+    std::uint64_t send_packet_number_{1};
+    dwe::core::ReplayWindow replay_;
+    bool keys_ready_{false};
     ChannelManager channels_{1};       // replaced once the session ID is known
     std::string pinned_address_;       // set from the first valid Welcome; later packets must match
     std::uint16_t pinned_port_{0};

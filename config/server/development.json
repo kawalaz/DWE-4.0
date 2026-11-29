@@ -3,7 +3,7 @@
   "server_name": "DWE Development Server",
   "bind_address": "0.0.0.0",
   "udp_port": 27015,
-  "protocol_version": 2,
+  "protocol_version": 3,
   "max_datagram_bytes": 1200,
   "max_sessions": 128,
   "session_idle_timeout_seconds": 15,
@@ -12,6 +12,8 @@
     "window_messages": 64,
     "send_backlog_messages": 256,
     "max_retransmits_without_progress": 10,
+    "max_outstanding_seconds": 30,
+    "peer_alive_window_seconds": 5,
     "fast_retransmit_threshold": 3,
     "initial_rto_ms": 250,
     "min_rto_ms": 100,
@@ -32,7 +34,19 @@
     "hello_burst": 6,
     "new_sessions_per_second_global": 1000,
     "new_session_burst": 2000,
+    "challenges_per_second_global": 20000,
+    "challenge_burst": 40000,
+    "login_attempts_per_second_per_endpoint": 0.5,
+    "login_attempt_burst": 5,
     "max_tracked_endpoints": 65536
+  },
+  "security": {
+    "cookie_interval_seconds": 10,
+    "authentication": "anonymous | token (--auth-secret)",
+    "token_single_use": true,
+    "duplicate_login": "kick | reject",
+    "max_pending_logins": 1024,
+    "login_timeout_ms": 5000
   },
   "socket_buffers": { "receive_bytes": 4194304, "send_bytes": 1048576 },
   "environment": "development"

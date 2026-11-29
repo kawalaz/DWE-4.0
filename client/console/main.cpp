@@ -17,17 +17,19 @@ void usage() {
     std::cerr << "Usage: dwe_client <host> <port> [message] [options]\n"
                  "  --transport udp|gns   datagram transport (default udp)\n"
                  "  --drop P              drop a fraction P (0-1) of datagrams in both directions (loss testing)\n"
-                 "  --timeout SEC         give up after SEC seconds (default 10)\n";
+                 "  --timeout SEC         give up after SEC seconds (default 10)\n"
+                 "  --token HEX           login token for a server started with --auth-secret (see dwe_token)\n";
 }
 } // namespace
 
 int main(int argc, char** argv) {
     using namespace dwe::core;
     using namespace dwe::network;
-    std::string host, message = "hello DWE 0.3.0", transport_name = "udp";
+    std::string host, message = "hello DWE 0.4.0", transport_name = "udp";
     std::uint16_t port = 0;
     double drop = 0.0;
     std::uint64_t timeout_s = 10;
+    std::vector<std::uint8_t> token;
     int positional = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -40,6 +42,10 @@ int main(int argc, char** argv) {
             const auto v = parse_fraction(value("--drop"), 0.0, 1.0);
             if (!v) { std::cerr << "Client: invalid --drop (expected 0-1)\n"; return 2; }
             drop = *v;
+        } else if (arg == "--token") {
+            const auto t = parse_hex(value("--token"), 1, kMaxCredentialsSize);
+            if (!t) { std::cerr << "Client: --token must be hexadecimal\n"; return 2; }
+            token = *t;
         } else if (arg == "--timeout") {
             const auto v = parse_unsigned(value("--timeout"), 1, 3600);
             if (!v) { std::cerr << "Client: invalid --timeout\n"; return 2; }
@@ -67,6 +73,7 @@ int main(int argc, char** argv) {
     config.host = host;
     config.port = port;
     config.connect_timeout = std::chrono::seconds(timeout_s);
+    config.credentials = token;
     ClientConnection client(*transport, config);
     client.connect();
 
@@ -76,7 +83,7 @@ int main(int argc, char** argv) {
     while (std::chrono::steady_clock::now() < deadline && !client.finished()) {
         client.update();
         if (client.connected() && !sent) {
-            std::cout << "Connected. Session ID: " << client.session_id() << '\n';
+            std::cout << "Connected. Session ID: " << client.session_id() << (client.player_id() != 0 ? " | player " + std::to_string(client.player_id()) : std::string(" | anonymous")) << '\n';
             // Control is a reliable channel: the message is retransmitted until the server acknowledges it.
             const auto status = client.send(ChannelId::Control, std::vector<std::uint8_t>(message.begin(), message.end()));
             if (status != SendStatus::Ok) { std::cerr << "Client: send failed: " << send_status_name(status) << '\n'; return 1; }

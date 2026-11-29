@@ -69,10 +69,6 @@ void Server::handle_datagram(const TransportDatagram& datagram, TimePoint now) {
     }
     auto result = manager_.process(packet, endpoint, now);
     if (result.response) send_packet(endpoint, *result.response);
-    if (result.session_created) {
-        log("Session connected: endpoint=" + endpoint.address + ":" + std::to_string(endpoint.port) +
-            " active=" + std::to_string(manager_.active_sessions()));
-    }
     if (result.disconnected) {
         log("Session disconnected: " + endpoint.address + ":" + std::to_string(endpoint.port) +
             " active=" + std::to_string(manager_.active_sessions()));
@@ -107,6 +103,10 @@ void Server::poll() {
     now = clock_();
     manager_.update(now);
     flush_outgoing();
+    for (const auto& c : manager_.take_connected()) {
+        log("Session connected: id=" + std::to_string(c.session_id) + " player=" + std::to_string(c.player_id) + " endpoint=" +
+            c.endpoint.address + ":" + std::to_string(c.endpoint.port) + " active=" + std::to_string(manager_.active_sessions()));
+    }
 
     const auto& ms = manager_.stats();
     if (ms.sessions_expired != logged_expired_) {

@@ -146,12 +146,13 @@ void ChannelManager::on_ack(const AckMessage& ack, TimePoint now) {
 
 void ChannelManager::update(TimePoint now) {
     if (failed_) return;
+    const bool peer_alive = last_peer_activity_ && now - *last_peer_activity_ < config_.peer_alive_window;
 
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         State& state = channels_[i];
         if (state.delivery != ChannelDelivery::ReliableOrdered) continue;
         scratch_.clear();
-        state.reliable.collect(now, rtt_, scratch_);
+        state.reliable.collect(now, rtt_, scratch_, peer_alive);
         for (const auto& tx : scratch_) {
             push_data_packet(static_cast<ChannelId>(i), tx.sequence, *tx.data);
         }

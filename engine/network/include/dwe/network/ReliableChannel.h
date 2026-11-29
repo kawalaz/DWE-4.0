@@ -22,9 +22,12 @@ inline constexpr std::size_t kReliableWindow = 64;
 struct ReliableConfig {
     std::size_t max_backlog = 256;             // messages waiting for window space (send backpressure)
     // Consecutive retransmissions of a message WITHOUT any acknowledgement progress after which the
-    // channel is declared failed. Any new acknowledgement resets the count (as TCP does with its
-    // retransmission timeouts), so a link that is lossy but alive is never abandoned.
+    // channel is declared failed - but only if the peer is also silent (see collect()). Any new
+    // acknowledgement resets the count (as TCP does with its retransmission timeouts).
     std::uint32_t max_retransmits = 10;
+    // Hard bound: a message still unacknowledged after this long fails the channel even if the peer is alive
+    // (a peer that sends valid packets but never acknowledges data must not pin a session forever).
+    Duration max_outstanding = std::chrono::seconds(30);
     std::uint32_t fast_retransmit_threshold = 3;  // later messages acked "around" a gap before resending it
     std::size_t max_reorder_bytes = 32 * 1024; // receiver reorder buffer cap (bounds memory per channel)
     // First sequence number on the wire. The protocol fixes this to 1 and both peers must agree;
@@ -65,8 +68,14 @@ public:
 
     // Appends every transmission that is due at `now`: first sends (as window space allows) and
     // retransmissions (timeout with exponential backoff, or fast retransmit). Sets failed() when a
-    // message exceeded max_retransmits.
-    void collect(TimePoint now, const RttEstimator& rtt, std::vector<Transmission>& out);
+    // message exceeded max_retransmits AND the peer is not known to be alive.
+    //
+    // `peer_alive` means "an authenticated packet arrived from the peer recently". A peer that keeps
+    // talking is not dead: a message whose acknowledgements keep getting lost (typically the last one of
+    // a burst, which has no later acknowledgement to carry its fate) is merely unlucky, so it keeps being
+    // retransmitted at the longest interval instead of killing a healthy session. Dead peers are still
+    // detected: they stop sending, and the budget then runs out.
+    void collect(TimePoint now, const RttEstimator& rtt, std::vector<Transmission>& out, bool peer_alive = false);
 
     struct AckResult {
         bool valid{false};      // false: acknowledged unsent data (ignored)

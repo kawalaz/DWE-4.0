@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.3.0 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,12 +18,14 @@ find_package(Threads REQUIRED)
 # ---------------------------------------------------------------- libraries
 add_library(dwe_core
     engine/core/src/Packet.cpp
+    engine/core/src/Crypto.cpp
 )
 target_include_directories(dwe_core PUBLIC engine/core/include)
 
 add_library(dwe_network
     engine/network/src/UdpSocket.cpp
     engine/network/src/UdpTransport.cpp
+    engine/network/src/Authenticator.cpp
     engine/network/src/ReliableChannel.cpp
     engine/network/src/ChannelManager.cpp
     engine/network/src/RateLimiter.cpp
@@ -64,6 +66,9 @@ target_link_libraries(dwe_server PRIVATE dwe_network)
 add_executable(dwe_client client/console/main.cpp)
 target_link_libraries(dwe_client PRIVATE dwe_network)
 
+add_executable(dwe_token tools/token/main.cpp)
+target_link_libraries(dwe_token PRIVATE dwe_network)
+
 add_executable(dwe_loadgen tools/loadgen/main.cpp)
 target_link_libraries(dwe_loadgen PRIVATE dwe_network Threads::Threads)
 
@@ -78,6 +83,10 @@ add_executable(dwe_sequence_tests tests/unit/SequenceTests.cpp)
 target_link_libraries(dwe_sequence_tests PRIVATE dwe_core)
 add_test(NAME dwe_sequence_tests COMMAND dwe_sequence_tests)
 
+add_executable(dwe_crypto_tests tests/unit/CryptoTests.cpp)
+target_link_libraries(dwe_crypto_tests PRIVATE dwe_core)
+add_test(NAME dwe_crypto_tests COMMAND dwe_crypto_tests)
+
 add_executable(dwe_cli_tests tests/unit/CliTests.cpp)
 target_link_libraries(dwe_cli_tests PRIVATE dwe_core)
 add_test(NAME dwe_cli_tests COMMAND dwe_cli_tests)
@@ -85,6 +94,10 @@ add_test(NAME dwe_cli_tests COMMAND dwe_cli_tests)
 add_executable(dwe_reliable_tests tests/unit/ReliableChannelTests.cpp)
 target_link_libraries(dwe_reliable_tests PRIVATE dwe_network)
 add_test(NAME dwe_reliable_tests COMMAND dwe_reliable_tests)
+
+add_executable(dwe_auth_tests tests/unit/AuthenticatorTests.cpp)
+target_link_libraries(dwe_auth_tests PRIVATE dwe_network)
+add_test(NAME dwe_auth_tests COMMAND dwe_auth_tests)
 
 add_executable(dwe_channel_tests tests/unit/ChannelManagerTests.cpp)
 target_link_libraries(dwe_channel_tests PRIVATE dwe_network)
@@ -110,6 +123,10 @@ add_executable(dwe_reliability_tests tests/integration/ReliabilityTests.cpp)
 target_link_libraries(dwe_reliability_tests PRIVATE dwe_network)
 add_test(NAME dwe_reliability_tests COMMAND dwe_reliability_tests)
 
+add_executable(dwe_security_tests tests/integration/SecurityTests.cpp)
+target_link_libraries(dwe_security_tests PRIVATE dwe_network)
+add_test(NAME dwe_security_tests COMMAND dwe_security_tests)
+
 add_executable(dwe_integration_tests tests/integration/ConnectionFlowTests.cpp)
 target_link_libraries(dwe_integration_tests PRIVATE dwe_network)
 add_test(NAME dwe_integration_tests COMMAND dwe_integration_tests)
@@ -123,5 +140,10 @@ add_test(NAME dwe_transport_contract COMMAND dwe_transport_contract)
 add_test(NAME dwe_loadgen_smoke
     COMMAND dwe_loadgen --mode sim --clients 200 --duration 5 --loss 0.1 --latency 30 --jitter 10 --dup 0.05 --reorder 0.2)
 
-set_tests_properties(dwe_reliability_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke
+# Same, with signed-token logins and 20 000 forged Hello packets per second from random source addresses.
+# Fails if the flood creates a session, or if any reliable message is lost, duplicated or reordered.
+add_test(NAME dwe_loadgen_smoke_auth
+    COMMAND dwe_loadgen --mode sim --clients 100 --duration 4 --auth --spoof-flood 20000 --loss 0.1 --latency 30 --jitter 10 --dup 0.05 --reorder 0.2)
+
+set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
     PROPERTIES TIMEOUT 180)

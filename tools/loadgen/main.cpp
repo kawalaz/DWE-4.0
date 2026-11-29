@@ -60,7 +60,15 @@ struct Options {
     double drop = 0.0;
     std::string transport = "udp";
     bool require_clean = true;
+    // security
+    bool auth = false;                         // clients log in with signed tokens
+    std::vector<std::uint8_t> auth_secret;     // shared with the server (udp mode: dwe_server --auth-secret)
+    double spoof_flood = 0.0;                  // sim: forged Hello packets per second from random source addresses
 };
+
+std::uint64_t unix_now() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+}
 
 struct Slot {
     std::unique_ptr<ITransport> transport;
@@ -123,6 +131,8 @@ void drive(std::vector<Slot>& slots, const std::function<TimePoint()>& now_fn, c
     }
 }
 
+std::uint64_t g_forged_sent = 0;  // forged packets injected by --spoof-flood
+
 struct Totals {
     std::size_t started = 0, connected_ever = 0, failed = 0, still_connecting = 0, closed_cleanly = 0;
     std::uint64_t reliable_sent = 0, reliable_echoed = 0, violations = 0, send_rejected = 0;
@@ -172,7 +182,7 @@ std::string ms3(std::vector<float>& v) {
 
 int report(const Options& o, Totals& t, double wall_s, double sim_or_run_s, const Server* server, const SimulatedNetwork* net, double server_busy_s) {
     std::cout << "\n=== DWE load generator report ===\n";
-    std::cout << "mode=" << o.mode << "  clients=" << o.clients << "  steady traffic=" << o.duration_s << "s  seed=" << o.seed
+    std::cout << "login=" << (o.auth ? "signed tokens" : "anonymous") << "  mode=" << o.mode << "  clients=" << o.clients << "  steady traffic=" << o.duration_s << "s  seed=" << o.seed
               << "  payload=" << o.workload.payload_bytes << "B\n";
     std::cout << "rates per client: reliable " << o.workload.reliable_hz << " Hz x5 channels, input " << o.workload.input_hz << " Hz, snapshot " << o.workload.snapshot_hz << " Hz\n";
     if (o.mode == "sim") {
@@ -222,6 +232,9 @@ int report(const Options& o, Totals& t, double wall_s, double sim_or_run_s, cons
                   << ", active at end " << server->connections().active_sessions() << "\n";
         std::cout << "  datagrams rx " << ss.datagrams_received << ", tx " << ss.packets_sent << ", malformed " << ss.malformed << ", rate-limited " << ss.rate_limited
                   << " (Hello-limited " << ms.rate_limited_hellos << ")\n";
+        std::cout << "  security: challenges sent " << ms.challenges_sent << ", bad cookies " << ms.cookie_failures << ", logins accepted " << ms.auth_accepted << ", rejected " << ms.auth_rejected
+                  << ", tag failures " << ms.tag_failures << ", replays dropped " << ms.replays_dropped << ", challenge-limited " << ms.challenge_rate_limited << "\n";
+        if (g_forged_sent != 0) std::cout << "  spoofed-source flood: " << g_forged_sent << " forged Hellos injected -> sessions created by them: " << (ms.sessions_created > o.clients ? ms.sessions_created - o.clients : 0) << "\n";
         std::printf("  server CPU: %.2f s busy for %.1f s of simulated time = %.1f%% of one core\n", server_busy_s, sim_or_run_s, 100.0 * server_busy_s / std::max(0.001, sim_or_run_s));
     }
     if (net) {
@@ -235,6 +248,7 @@ int report(const Options& o, Totals& t, double wall_s, double sim_or_run_s, cons
     if (t.reliable_echoed != t.reliable_sent) problems.push_back(std::to_string(t.reliable_sent - std::min(t.reliable_sent, t.reliable_echoed)) + " reliable message(s) never came back");
     if (t.connected_ever != o.clients) problems.push_back(std::to_string(o.clients - t.connected_ever) + " client(s) never connected");
     if (t.failed != 0) problems.push_back(std::to_string(t.failed) + " client connection(s) failed");
+    if (server && g_forged_sent != 0 && server->connections().stats().sessions_created > o.clients) problems.push_back("spoofed Hello packets created " + std::to_string(server->connections().stats().sessions_created - o.clients) + " session(s)");
     std::cout << "\nVERDICT: ";
     if (problems.empty()) { std::cout << "PASS - every client connected and all delivery guarantees held\n"; return 0; }
     std::cout << "FAIL\n";
@@ -249,6 +263,8 @@ void usage() {
         "          --reliable-hz H (2, per reliable channel)  --input-hz H (20)  --snapshot-hz H (10)  --payload B (32)\n"
         "          --tick-ms N (sim 2, udp 5)   --no-require-clean (always exit 0)\n"
         " sim:     --loss P  --dup P  --reorder P (0-1)  --latency MS  --jitter MS   --no-server-rate-limit\n"
+        "          --spoof-flood N   forge N Hello packets per second from random source addresses (cookie test)\n"
+        " login:   --auth (sim: tokens with a generated secret)   --auth-secret HEX (udp: must match dwe_server --auth-secret)\n"
         " udp:     --host H (127.0.0.1)  --port P (27015)  --threads N (1)  --drop P  --transport udp|gns\n";
 }
 
@@ -280,6 +296,9 @@ int main(int argc, char** argv) {
         else if (a == "--latency") { auto v = parse_fraction(val(), 0, 10000); need(v.has_value()); o.impairment.latency = std::chrono::duration_cast<Duration>(duration<double, std::milli>(*v)); }
         else if (a == "--jitter") { auto v = parse_fraction(val(), 0, 10000); need(v.has_value()); o.impairment.jitter = std::chrono::duration_cast<Duration>(duration<double, std::milli>(*v)); }
         else if (a == "--no-server-rate-limit") o.server_rate_limit = false;
+        else if (a == "--auth") o.auth = true;
+        else if (a == "--auth-secret") { auto v = parse_hex(val(), 16, 1024); need(v.has_value()); o.auth_secret = *v; o.auth = true; }
+        else if (a == "--spoof-flood") { auto v = parse_fraction(val(), 0, 100000000); need(v.has_value()); o.spoof_flood = *v; }
         else if (a == "--no-require-clean") o.require_clean = false;
         else if (a == "--host") o.host = val();
         else if (a == "--port") { auto v = parse_port(val()); need(v.has_value()); o.port = *v; }
@@ -305,7 +324,14 @@ int main(int argc, char** argv) {
         sc.port = 27015;
         sc.receive_timeout_ms = 0;
         sc.connection.max_sessions = o.clients + 64;
+        sc.connection.security.random = deterministic_random(o.seed * 7919 + 1);  // reproducible secrets (NOT secure; simulation only)
         if (!o.server_rate_limit) sc.connection.rate = RateLimitConfig::unlimited();
+        if (o.auth && o.auth_secret.empty()) { o.auth_secret.assign(32, 0); deterministic_random(o.seed + 99)(o.auth_secret.data(), o.auth_secret.size()); }
+        if (o.auth) {
+            TokenAuthenticator::Config tc;
+            tc.secret = o.auth_secret;
+            sc.connection.security.authenticator = std::make_shared<TokenAuthenticator>(tc);
+        }
         Server server(net.create_transport("10.0.0.1"), sc, [&] { return net.now(); });
         std::string error;
         if (!server.start(&error)) { std::cerr << "dwe_loadgen: " << error << "\n"; return 1; }
@@ -321,14 +347,33 @@ int main(int argc, char** argv) {
             cc.port = 27015;
             cc.nonce = o.seed * 1000003ULL + i + 1;
             cc.connect_timeout = std::chrono::seconds(30);
+            if (o.auth) cc.credentials = TokenAuthenticator::issue(o.auth_secret, i + 1, unix_now() + 3600, (o.seed << 32) + i + 1);
             s.transport = std::move(transport);
             s.client = std::make_unique<ClientConnection>(*s.transport, cc, [&net] { return net.now(); });
             s.workload = std::make_unique<EchoWorkload>(*s.client, o.workload);
             s.start_at = t0 + std::chrono::duration_cast<Duration>(duration<double>(static_cast<double>(i) / o.ramp_rate));
         }
         double server_busy = 0.0;
+        std::uint64_t forged_sent = 0, forged_state = o.seed * 2654435761ULL + 17;
+        double forged_credit = 0.0;
         auto step = [&] {
             net.advance(tick);
+            if (o.spoof_flood > 0.0) {   // an attacker that can forge source addresses
+                forged_credit += o.spoof_flood * duration<double>(tick).count();
+                while (forged_credit >= 1.0) {
+                    forged_credit -= 1.0;
+                    forged_state ^= forged_state << 13; forged_state ^= forged_state >> 7; forged_state ^= forged_state << 17;
+                    HelloMessage h;
+                    h.nonce = forged_state | 1;
+                    Packet p; p.type = MessageType::Hello; p.sequence = 1;
+                    encode_hello_payload(h, p.payload);
+                    std::vector<std::uint8_t> bytes;
+                    serialize(p, bytes);
+                    const std::string from = "172." + std::to_string(16 + (forged_state >> 8) % 16) + "." + std::to_string((forged_state >> 16) % 256) + "." + std::to_string(1 + (forged_state >> 24) % 250);
+                    net.inject(from, static_cast<std::uint16_t>(1024 + (forged_state >> 32) % 60000), "10.0.0.1", 27015, bytes);
+                    ++forged_sent;
+                }
+            }
             const auto a = std::chrono::steady_clock::now();
             server.poll();
             server_busy += duration<double>(std::chrono::steady_clock::now() - a).count();
@@ -336,6 +381,7 @@ int main(int argc, char** argv) {
         drive(slots, [&] { return net.now(); }, step, t0, sched);
         const double sim_s = duration<double>(net.now() - t0).count();
         collect(slots, totals);
+        g_forged_sent = forged_sent;
         const double wall = duration<double>(std::chrono::steady_clock::now() - wall0).count();
         return report(o, totals, wall, sim_s, &server, &net, server_busy);
     }
@@ -351,6 +397,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+    if (o.auth && o.auth_secret.empty()) { std::cerr << "dwe_loadgen: --auth in udp mode needs --auth-secret HEX (the same secret as dwe_server --auth-secret)\n"; return 2; }
     if (!transport_available(o.transport)) { std::string e; create_transport(o.transport, &e); std::cerr << "dwe_loadgen: " << e << "\n"; return 2; }
     const TimePoint t0 = Clock::now() + std::chrono::milliseconds(50);
     const std::size_t nthreads = std::min(o.threads, o.clients);
@@ -366,6 +413,13 @@ int main(int argc, char** argv) {
         cc.port = o.port;
         cc.nonce = (static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) << 20) ^ (i + 1) ^ (o.seed << 40);
         if (cc.nonce == 0) cc.nonce = 1;
+        if (o.auth) {
+            std::uint8_t id_bytes[8];
+            os_random(id_bytes, sizeof(id_bytes));
+            std::uint64_t token_id = 0;
+            for (const auto b : id_bytes) token_id = (token_id << 8) | b;
+            cc.credentials = TokenAuthenticator::issue(o.auth_secret, i + 1, unix_now() + 3600, token_id);
+        }
         cc.connect_timeout = std::chrono::seconds(30);
         s.client = std::make_unique<ClientConnection>(*s.transport, cc);
         s.workload = std::make_unique<EchoWorkload>(*s.client, o.workload);

@@ -36,3 +36,14 @@ worthless once stale and must never be delayed by a retransmission.
 * No fragmentation: a message must fit one datagram (<= 1179 bytes). Large state must be split by the sender.
 * No congestion control yet; the window and the rate limiter only bound the load.
 * A reliable-channel failure closes the whole session.
+
+## Amendment (0.4.0): failure also requires a silent peer, and is bounded in time
+A 400-seed soak with authenticated packets showed that "10 retransmissions without acknowledgement progress" still kills
+healthy sessions at the **tail of a stream**: the last message of a burst has no later acknowledgement to carry its fate, so
+at 25% loss per direction about one stream tail in 9000 exhausts the budget even though the peer is alive. The rule is now:
+
+* a channel fails after the retransmission budget **and** no authenticated packet from the peer for 5 s
+  (`peer_alive_window`); while the peer keeps talking the message is retransmitted at the longest interval;
+* any message outstanding for 30 s fails the channel regardless (`max_outstanding`), so a peer that sends valid packets but
+  never acknowledges cannot pin a session.
+Only packets whose tag verified (and that are not replays) count as proof of life.

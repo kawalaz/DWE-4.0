@@ -21,7 +21,7 @@ bool ReliableChannel::enqueue(std::vector<std::uint8_t> data) {
     return true;
 }
 
-void ReliableChannel::collect(TimePoint now, const RttEstimator& rtt, std::vector<Transmission>& out) {
+void ReliableChannel::collect(TimePoint now, const RttEstimator& rtt, std::vector<Transmission>& out, bool peer_alive) {
     if (failed_) return;
 
     // Admit queued messages while the window has room. Sequence numbers are assigned here, so they
@@ -44,14 +44,22 @@ void ReliableChannel::collect(TimePoint now, const RttEstimator& rtt, std::vecto
             out.push_back({slot.sequence, &slot.data, false});
             continue;
         }
+        if (now - slot.first_sent >= config_.max_outstanding) {
+            failed_ = true;  // outstanding for too long, whatever the peer's liveness
+            return;
+        }
         const bool timed_out = now >= slot.deadline;
         const bool fast = slot.skipped >= config_.fast_retransmit_threshold;
         if (!timed_out && !fast) continue;
         if (slot.retries >= config_.max_retransmits) {
-            failed_ = true;  // the peer is not acknowledging: the ordered stream cannot be repaired
-            return;
+            if (!peer_alive) {
+                failed_ = true;  // silent peer, no acknowledgement progress: the ordered stream cannot be repaired
+                return;
+            }
+            // The peer is alive, only this message keeps being unlucky: carry on at the longest interval.
+        } else {
+            ++slot.retries;
         }
-        ++slot.retries;
         slot.retransmitted = true;
         slot.skipped = 0;
         slot.deadline = now + rtt.backoff_rto(slot.retries);

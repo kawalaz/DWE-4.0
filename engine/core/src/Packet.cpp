@@ -1,5 +1,6 @@
 #include "dwe/core/Packet.h"
 
+#include <algorithm>
 #include <utility>
 #include <cstddef>
 #include <cstdint>
@@ -41,13 +42,13 @@ std::uint64_t read_u64(const std::uint8_t* p) {
 void set_error(std::string* out, const char* message) { if (out) *out = message; }
 bool is_known_message_type(std::uint8_t raw) {
     return raw >= static_cast<std::uint8_t>(MessageType::Ping) &&
-           raw <= static_cast<std::uint8_t>(MessageType::DisconnectAck);
+           raw <= static_cast<std::uint8_t>(MessageType::Reject);
 }
 bool is_known_channel(std::uint8_t raw) {
     return raw <= static_cast<std::uint8_t>(ChannelId::WorldSync);
 }
 bool is_known_reason(std::uint8_t raw) {
-    return raw <= static_cast<std::uint8_t>(DisconnectReason::ServerShutdown);
+    return raw <= static_cast<std::uint8_t>(DisconnectReason::Replaced);
 }
 } // namespace
 
@@ -217,29 +218,225 @@ bool decode_disconnect_payload(std::span<const std::uint8_t> bytes, DisconnectMe
     return true;
 }
 
-bool encode_hello_payload(std::uint64_t nonce, std::vector<std::uint8_t>& output, std::string* error) {
-    if (nonce == 0) {
+bool carries_trailer(MessageType type) {
+    switch (type) {
+        case MessageType::Ping:
+        case MessageType::Echo:
+        case MessageType::Disconnect:
+        case MessageType::ChannelData:
+        case MessageType::Ack:
+        case MessageType::DisconnectAck:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool encode_hello_payload(const HelloMessage& message, std::vector<std::uint8_t>& output, std::string* error) {
+    if (message.nonce == 0) {
+        set_error(error, "client nonce must not be zero");
+        return false;
+    }
+    if (!message.cookie.empty() && message.cookie.size() != kCookieSize) {
+        set_error(error, "cookie must be empty or exactly 16 bytes");
+        return false;
+    }
+    if (message.credentials.size() > kMaxCredentialsSize) {
+        set_error(error, "credentials too large");
+        return false;
+    }
+    output.clear();
+    write_u64(output, message.nonce);
+    output.push_back(static_cast<std::uint8_t>(message.cookie.size()));
+    output.insert(output.end(), message.cookie.begin(), message.cookie.end());
+    output.push_back(static_cast<std::uint8_t>(message.credentials.size() >> 8));
+    output.push_back(static_cast<std::uint8_t>(message.credentials.size() & 0xff));
+    output.insert(output.end(), message.credentials.begin(), message.credentials.end());
+    if (output.size() < kMinHelloPayload) output.resize(kMinHelloPayload, 0);
+    return true;
+}
+
+bool decode_hello_payload(std::span<const std::uint8_t> bytes, HelloMessage& message, std::string* error) {
+    if (bytes.size() < kMinHelloPayload) {
+        set_error(error, "Hello payload shorter than the 64-byte minimum");
+        return false;
+    }
+    HelloMessage decoded;
+    decoded.nonce = read_u64(bytes.data());
+    if (decoded.nonce == 0) {
+        set_error(error, "client nonce must not be zero");
+        return false;
+    }
+    std::size_t offset = 8;
+    const std::size_t cookie_length = bytes[offset++];
+    if (cookie_length != 0 && cookie_length != kCookieSize) {
+        set_error(error, "cookie must be empty or exactly 16 bytes");
+        return false;
+    }
+    if (offset + cookie_length + 2 > bytes.size()) {
+        set_error(error, "Hello payload is truncated");
+        return false;
+    }
+    decoded.cookie.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                          bytes.begin() + static_cast<std::ptrdiff_t>(offset + cookie_length));
+    offset += cookie_length;
+    const std::size_t credentials_length = (std::size_t{bytes[offset]} << 8) | bytes[offset + 1];
+    offset += 2;
+    if (offset + credentials_length > bytes.size()) {
+        set_error(error, "Hello credentials length exceeds the payload");
+        return false;
+    }
+    decoded.credentials.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                               bytes.begin() + static_cast<std::ptrdiff_t>(offset + credentials_length));
+    offset += credentials_length;
+    for (std::size_t i = offset; i < bytes.size(); ++i) {
+        if (bytes[i] != 0) {
+            set_error(error, "Hello padding must be zero");
+            return false;
+        }
+    }
+    message = std::move(decoded);
+    return true;
+}
+
+bool encode_challenge_payload(const ChallengeMessage& message, std::vector<std::uint8_t>& output, std::string* error) {
+    if (message.nonce == 0) {
         set_error(error, "client nonce must not be zero");
         return false;
     }
     output.clear();
-    output.reserve(kClientNonceSize);
-    write_u64(output, nonce);
+    write_u64(output, message.nonce);
+    output.insert(output.end(), message.cookie.begin(), message.cookie.end());
     return true;
 }
 
-bool decode_hello_payload(std::span<const std::uint8_t> bytes, std::uint64_t& nonce, std::string* error) {
-    if (bytes.size() != kClientNonceSize) {
-        set_error(error, "Hello payload must be exactly 8 bytes (client nonce)");
+bool decode_challenge_payload(std::span<const std::uint8_t> bytes, ChallengeMessage& message, std::string* error) {
+    if (bytes.size() != kChallengePayloadSize) {
+        set_error(error, "Challenge payload must be exactly 24 bytes");
         return false;
     }
-    const auto value = read_u64(bytes.data());
-    if (value == 0) {
+    ChallengeMessage decoded;
+    decoded.nonce = read_u64(bytes.data());
+    if (decoded.nonce == 0) {
         set_error(error, "client nonce must not be zero");
         return false;
     }
-    nonce = value;
+    std::copy(bytes.begin() + 8, bytes.end(), decoded.cookie.begin());
+    message = decoded;
     return true;
+}
+
+bool encode_welcome_payload(const WelcomeMessage& message, std::vector<std::uint8_t>& output, std::string* error) {
+    if (message.nonce == 0 || message.session_id == 0) {
+        set_error(error, "nonce and session ID must not be zero");
+        return false;
+    }
+    output.clear();
+    output.reserve(kWelcomePayloadSize);
+    write_u64(output, message.nonce);
+    write_u64(output, message.session_id);
+    output.insert(output.end(), message.session_key.begin(), message.session_key.end());
+    write_u64(output, message.player_id);
+    return true;
+}
+
+bool decode_welcome_payload(std::span<const std::uint8_t> bytes, WelcomeMessage& message, std::string* error) {
+    if (bytes.size() != kWelcomePayloadSize) {
+        set_error(error, "Welcome payload must be exactly 56 bytes");
+        return false;
+    }
+    WelcomeMessage decoded;
+    decoded.nonce = read_u64(bytes.data());
+    decoded.session_id = read_u64(bytes.data() + 8);
+    if (decoded.nonce == 0 || decoded.session_id == 0) {
+        set_error(error, "nonce and session ID must not be zero");
+        return false;
+    }
+    std::copy(bytes.begin() + 16, bytes.begin() + 16 + static_cast<std::ptrdiff_t>(kSessionKeySize), decoded.session_key.begin());
+    decoded.player_id = read_u64(bytes.data() + 16 + kSessionKeySize);
+    message = decoded;
+    return true;
+}
+
+bool encode_reject_payload(const RejectMessage& message, std::vector<std::uint8_t>& output, std::string* error) {
+    if (message.nonce == 0) {
+        set_error(error, "client nonce must not be zero");
+        return false;
+    }
+    if (static_cast<std::uint8_t>(message.reason) > static_cast<std::uint8_t>(RejectReason::AlreadyLoggedIn)) {
+        set_error(error, "unknown reject reason");
+        return false;
+    }
+    output.clear();
+    write_u64(output, message.nonce);
+    output.push_back(static_cast<std::uint8_t>(message.reason));
+    return true;
+}
+
+bool decode_reject_payload(std::span<const std::uint8_t> bytes, RejectMessage& message, std::string* error) {
+    if (bytes.size() != kRejectPayloadSize) {
+        set_error(error, "Reject payload must be exactly 9 bytes");
+        return false;
+    }
+    RejectMessage decoded;
+    decoded.nonce = read_u64(bytes.data());
+    if (decoded.nonce == 0) {
+        set_error(error, "client nonce must not be zero");
+        return false;
+    }
+    if (bytes[8] > static_cast<std::uint8_t>(RejectReason::AlreadyLoggedIn)) {
+        set_error(error, "unknown reject reason");
+        return false;
+    }
+    decoded.reason = static_cast<RejectReason>(bytes[8]);
+    message = decoded;
+    return true;
+}
+
+namespace {
+Digest256 packet_tag(const HmacSha256& key, const Packet& packet, std::span<const std::uint8_t> inner,
+                     std::uint64_t packet_number) {
+    std::uint8_t header[14];
+    header[0] = packet.version;
+    header[1] = static_cast<std::uint8_t>(packet.type);
+    for (int i = 0; i < 4; ++i) header[2 + i] = static_cast<std::uint8_t>(packet.sequence >> (24 - 8 * i));
+    for (int i = 0; i < 8; ++i) header[6 + i] = static_cast<std::uint8_t>(packet_number >> (56 - 8 * i));
+    return key.compute({std::span<const std::uint8_t>(header, sizeof(header)), inner});
+}
+} // namespace
+
+void seal_packet(Packet& packet, const HmacSha256& key, std::uint64_t packet_number) {
+    const Digest256 tag = packet_tag(key, packet, packet.payload, packet_number);
+    for (int i = 0; i < 8; ++i) packet.payload.push_back(static_cast<std::uint8_t>(packet_number >> (56 - 8 * i)));
+    packet.payload.insert(packet.payload.end(), tag.begin(), tag.begin() + static_cast<std::ptrdiff_t>(kTagSize));
+}
+
+bool open_packet(Packet& packet, const HmacSha256& key, std::uint64_t& packet_number) {
+    if (packet.payload.size() < kTrailerSize) return false;
+    const std::size_t inner_size = packet.payload.size() - kTrailerSize;
+    const std::uint8_t* trailer = packet.payload.data() + inner_size;
+    const std::uint64_t pn = read_u64(trailer);
+    const Digest256 expected =
+        packet_tag(key, packet, std::span<const std::uint8_t>(packet.payload.data(), inner_size), pn);
+    if (!constant_time_equal(expected.data(), trailer + kPacketNumberSize, kTagSize)) return false;
+    packet.payload.resize(inner_size);
+    packet_number = pn;
+    return true;
+}
+
+SessionKeys derive_session_keys(std::span<const std::uint8_t> session_key, bool is_client) {
+    static const char kClientToServer[] = "DWE v3 client->server";
+    static const char kServerToClient[] = "DWE v3 server->client";
+    const auto label = [](const char* text, std::size_t n) {
+        return std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text), n);
+    };
+    const HmacSha256 root(session_key);
+    const Digest256 c2s = root.compute(label(kClientToServer, sizeof(kClientToServer) - 1));
+    const Digest256 s2c = root.compute(label(kServerToClient, sizeof(kServerToClient) - 1));
+    SessionKeys keys;
+    keys.send.set_key(is_client ? c2s : s2c);
+    keys.receive.set_key(is_client ? s2c : c2s);
+    return keys;
 }
 
 bool encode_ack_payload(const AckMessage& message, std::vector<std::uint8_t>& output, std::string* error) {

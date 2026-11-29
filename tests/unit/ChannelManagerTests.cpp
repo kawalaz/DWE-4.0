@@ -199,6 +199,40 @@ void test_limits_and_failure() {
     check(f.send(ChannelId::Control, bytes(2), now) == SendStatus::Failed, "sending on a failed session is refused");
     check(f.send(ChannelId::Snapshot, bytes(2), now) == SendStatus::Failed, "...for unreliable channels too");
 
+    // Peer activity: while verified packets keep arriving the session is not failed for missing acks...
+    {
+        ChannelConfig alive_cfg;
+        alive_cfg.reliable.max_retransmits = 3;
+        alive_cfg.reliable.max_outstanding = std::chrono::seconds(20);
+        alive_cfg.peer_alive_window = std::chrono::seconds(5);
+        ChannelManager m(kSession, alive_cfg);
+        m.send(ChannelId::Control, bytes(1), t0);
+        TimePoint now2 = t0;
+        for (int step = 0; step < 25000 && !m.failed(); ++step, now2 += milliseconds(1)) {
+            if (step % 1000 == 0) m.note_peer_activity(now2);  // a verified packet once per second
+            m.update(now2);
+            drain(m);
+        }
+        check(m.failed(), "a peer that is alive but never acknowledges is failed by the hard bound");
+        check(now2 >= t0 + std::chrono::seconds(20) && now2 <= t0 + std::chrono::seconds(21), "...not earlier than max_outstanding, and promptly then");
+        // ...while a silent peer is failed by the retransmission budget, much earlier.
+        ChannelManager quiet(kSession, alive_cfg);
+        quiet.send(ChannelId::Control, bytes(1), t0);
+        TimePoint now3 = t0;
+        for (int step = 0; step < 20000 && !quiet.failed(); ++step, now3 += milliseconds(1)) { quiet.update(now3); drain(quiet); }
+        check(quiet.failed() && now3 < t0 + std::chrono::seconds(5), "a silent peer is failed after the retransmission budget");
+        // Activity that stops counts only for peer_alive_window.
+        ChannelManager stopped(kSession, alive_cfg);
+        stopped.send(ChannelId::Control, bytes(1), t0);
+        TimePoint now4 = t0;
+        stopped.note_peer_activity(now4 + std::chrono::seconds(8));
+        for (int step = 0; step < 30000 && !stopped.failed(); ++step, now4 += milliseconds(1)) {
+            if (now4 < t0 + std::chrono::seconds(8)) { stopped.update(now4); drain(stopped); continue; }
+            stopped.update(now4); drain(stopped);
+        }
+        check(stopped.failed(), "once the peer falls silent the channel fails");
+    }
+
     // Bad acks are ignored, never crash or corrupt state.
     ChannelManager g(kSession);
     g.send(ChannelId::Control, bytes(1), t0);

@@ -144,7 +144,7 @@ void test_progress_resets_the_failure_budget() {
     std::uint32_t next_value = 3;
     bool failed = false;
     std::uint32_t retransmits_of_1 = 0;
-    for (int round = 0; round < 12 && !failed; ++round) {
+    for (int round = 0; round < 9 && !failed; ++round) {  // 27 s: inside max_outstanding (30 s)
         now += std::chrono::seconds(3);
         for (const auto& t : collect(c, now, rtt)) retransmits_of_1 += (t.sequence == 1 && t.retransmit);
         failed = c.failed();
@@ -166,6 +166,53 @@ void test_progress_resets_the_failure_budget() {
     TimePoint t = t0;
     for (int i = 0; i < 10 && !dead.failed(); ++i) { t += std::chrono::seconds(3); collect(dead, t, rtt); }
     check(dead.failed(), "no progress at all: the channel still fails after max_retransmits");
+}
+
+void test_peer_liveness_and_hard_bound() {
+    ReliableConfig cfg;
+    cfg.max_retransmits = 3;
+    cfg.max_outstanding = std::chrono::seconds(30);
+    RttEstimator rtt;
+
+    // A silent peer: the budget runs out (this is the behaviour the older tests rely on).
+    ReliableChannel dead(cfg);
+    dead.enqueue(bytes(1));
+    collect(dead, t0, rtt);
+    TimePoint t = t0;
+    for (int i = 0; i < 12 && !dead.failed(); ++i) { t += std::chrono::seconds(3); std::vector<ReliableChannel::Transmission> o; dead.collect(t, rtt, o, /*peer_alive=*/false); }
+    check(dead.failed(), "a silent peer: the channel fails after max_retransmits");
+
+    // A peer that keeps talking: the unlucky message is retransmitted at the longest interval, forever (until the hard bound).
+    ReliableChannel alive(cfg);
+    alive.enqueue(bytes(1));
+    collect(alive, t0, rtt);
+    t = t0;
+    std::uint64_t transmissions = 0;
+    for (int i = 0; i < 9; ++i) {   // 27 s
+        t += std::chrono::seconds(3);
+        std::vector<ReliableChannel::Transmission> o;
+        alive.collect(t, rtt, o, /*peer_alive=*/true);
+        transmissions += o.size();
+    }
+    check(!alive.failed() && transmissions == 9, "a live peer: far more than max_retransmits retransmissions, no failure (" + std::to_string(transmissions) + ")");
+    check(alive.stats().retransmissions == 9, "...each one counted");
+
+    // ...but not beyond the hard bound.
+    std::vector<ReliableChannel::Transmission> o;
+    alive.collect(t0 + std::chrono::seconds(30), rtt, o, /*peer_alive=*/true);
+    check(alive.failed(), "a peer that is alive but never acknowledges fails the channel at max_outstanding (30 s)");
+
+    // The bound is measured from the first transmission, so it also applies to a message that is merely slow.
+    ReliableConfig tight = cfg;
+    tight.max_outstanding = std::chrono::seconds(5);
+    ReliableChannel slow(tight);
+    slow.enqueue(bytes(1));
+    collect(slow, t0, rtt);
+    std::vector<ReliableChannel::Transmission> o2;
+    slow.collect(t0 + std::chrono::seconds(4), rtt, o2, true);
+    check(!slow.failed(), "inside the bound");
+    slow.collect(t0 + std::chrono::seconds(5), rtt, o2, true);
+    check(slow.failed(), "at the bound");
 }
 
 void test_selective_ack_and_fast_retransmit() {
@@ -381,6 +428,7 @@ int main() {
     test_timeout_backoff_and_failure();
     test_selective_ack_and_fast_retransmit();
     test_progress_resets_the_failure_budget();
+    test_peer_liveness_and_hard_bound();
     test_invalid_and_stale_acks();
     test_receiver_ordering_and_duplicates();
     test_randomized_pairs();

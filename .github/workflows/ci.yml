@@ -1,0 +1,83 @@
+# Continuous integration: builds and tests DWE on Windows (MSVC) and Linux (GCC, Clang, GCC + sanitizers).
+#
+# NOTE: this workflow was written without the ability to run it. The first run on GitHub is the first real
+# confirmation that the project builds with MSVC; expect to read the logs and fix small things.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-msvc,     os: windows-2022, cmake_args: '-G "Visual Studio 17 2022" -A x64' }
+          - { name: linux-gcc,        os: ubuntu-24.04, cc: gcc,   cxx: g++ }
+          - { name: linux-clang,      os: ubuntu-24.04, cc: clang, cxx: clang++ }
+          - { name: linux-gcc-asan,   os: ubuntu-24.04, cc: gcc,   cxx: g++, cxx_flags: '-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build ${{ matrix.cmake_args }}
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 300
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="${{ matrix.cxx_flags }}"
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: cmake --build build --parallel
+
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: ctest --test-dir build --output-on-failure --timeout 300
+
+  # Optional and manual: compiles the experimental GameNetworkingSockets adapter and runs the transport contract test.
+  # The adapter has never been built against the real library; a failure here is expected to need code changes.
+  gns:
+    name: gns-adapter (manual, experimental)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GameNetworkingSockets with vcpkg
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install gamenetworkingsockets --triplet "${{ runner.os == 'Windows' && 'x64-windows' || 'x64-linux' }}"
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build -DDWE_WITH_GNS=ON \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="${{ runner.os == 'Windows' && 'x64-windows' || 'x64-linux' }}" \
+            -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+      - name: Transport contract test (udp and gns)
+        shell: bash
+        run: ctest --test-dir build -C Release -R dwe_transport_contract --output-on-failure --timeout 300

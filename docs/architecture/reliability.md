@@ -1,4 +1,4 @@
-# DWE reliability layer (0.3.0)
+# DWE reliability layer (0.3.0, amended in 0.4.0)
 
 UDP gives no delivery, ordering or duplicate protection. DWE 0.3.0 adds them **per logical channel**, in a layer
 that is independent of the socket and of the clock.
@@ -29,7 +29,8 @@ Threading model: everything is single-threaded; `dwe_loadgen --mode udp --thread
 | send backlog | 256 messages | bounded memory; `QueueFull` is back-pressure, never silent loss |
 | RTO | 250 ms initial, 100 ms..2 s | RFC 6298 (`SRTT + max(1 ms, 4 RTTVAR)`), doubled per retry |
 | fast retransmit | 3 informative acks | repairs a gap in about one RTT instead of one RTO |
-| retransmit budget | 10 without progress | ~13 s of total silence; any new ack resets it |
+| retransmit budget | 10 without progress | ~13 s; any new ack resets it; only fails the channel if the peer is also silent for 5 s |
+| max outstanding | 30 s | hard bound for any message, even if the peer is alive (0.4.0) |
 | reorder buffer | 64 slots, 32 KiB | bounds memory a (malicious) peer can pin per channel |
 | keep-alive | every 0.5 s when idle | see the loss tolerance below |
 | server timeout (client) | 10 s | |
@@ -72,20 +73,21 @@ or start `dwe_server` and run `dwe_loadgen --mode udp --clients 2000`.
 
 ## Failure semantics
 
-* A reliable channel that makes no acknowledgement progress for 10 retransmissions fails; the session is closed
-  (the peer is told with Disconnect(Timeout) best effort) because an ordered stream cannot skip a message.
+* A reliable channel fails when a message was retransmitted 10 times without acknowledgement progress **and** the peer has been
+  silent (no verified packet) for 5 s, or when a message has been outstanding for 30 s; the session is closed (the peer is told
+  with Disconnect(Timeout) best effort) because an ordered stream cannot skip a message. A peer that keeps sending verified
+  packets is never failed for lost acknowledgements before the 30 s bound (found by a 400-seed soak, see ADR-0003).
 * `disconnect()` does not flush: reliable messages not yet acknowledged are lost. Wait for `reliable_idle()` first.
 * A restarted client (new nonce) gets a fresh session; the old one is dropped.
 
 ## What this layer does not do (yet)
 
-* **Fragmentation:** messages above 1179 bytes are refused (`TooLarge`).
+* **Fragmentation:** messages above 1163 bytes (1179 before the 0.4.0 authentication trailer) are refused (`TooLarge`).
 * **Congestion control:** the window (64 messages/channel) and the rate limiter bound the load, but the sender does not
   slow down when the network is congested.
 * **Reliable-unordered** delivery; **ordering across channels**.
-* **Authentication, encryption, anti-spoofing cookies.** A spoofed-source Hello flood can still fill the session table
-  within the global Hello limit; session IDs are small sequential numbers, not secrets (the endpoint check and, on the
-  client, source pinning are what protect a session).
+* **Encryption and server authentication** (0.4.0 added cookies, login, packet tags and replay protection; see
+  `security.md` for exactly what they do and do not cover).
 * **Priority-aware rate limiting:** the limiter drops by endpoint, not by channel.
 * The retransmission and idle timers of the server are scanned every 5 ms (O(sessions) per scan); a timer wheel would
   scale better beyond tens of thousands of sessions.

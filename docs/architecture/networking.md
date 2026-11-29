@@ -1,12 +1,12 @@
-# DWE Networking - Network Reliability 0.3.0
+# DWE Networking - Network Security 0.4.0 (on top of Network Reliability 0.3.0)
 
 ## Vertical slice
 
-1. DWEP v2 packets are serialized and validated (`dwe_core`), see `docs/protocols/dwep-v2.md`.
+1. DWEP v3 packets are serialized and validated (`dwe_core`), see `docs/protocols/dwep-v3.md`; handshake messages carry a cookie and nonce, session packets carry a packet number and tag.
 2. `ITransport` carries datagrams: `UdpTransport` (default), `SimTransport` (deterministic simulator),
    `LossyTransport` (decorator), `GnsTransport` (experimental).
 3. `Server` owns a transport and a `ConnectionManager`; `ClientConnection` is the matching client.
-4. Per datagram: **rate limit -> parse -> session/endpoint validation -> channel handling -> application**.
+4. Per datagram: **rate limit -> parse -> (Hello: cookie -> login) | (session packet: endpoint -> tag -> replay window) -> channel handling -> application**.
 5. Each session owns a `ChannelManager`: three delivery mechanisms over seven channels, with acks, retransmission,
    sequence tracking, RTT estimation (see `reliability.md`).
 6. Timers (`update`) flush acks, send queued messages, retransmit, fail dead sessions and expire idle ones.
@@ -31,15 +31,16 @@
 
 ## Important current limitations
 
-* No fragmentation, no congestion control, no authentication, encryption or anti-spoofing handshake.
+* No fragmentation, no congestion control, **no encryption and no server authentication** (cookies, login interface, packet tags and replay protection exist; see `security.md`).
+* The session key travels in the clear: protection holds against attackers who cannot read the traffic.
 * Session IDs are identifiers, not credentials.
 * Single-threaded receive loop; the timer scan is O(sessions) every 5 ms.
 * The GNS adapter is unverified.
 
 ## Planned next steps
 
-1. Handshake hardening (stateless cookies), authentication hooks, replay protection.
-2. Fragmentation of large reliable messages; congestion control.
+1. Fragmentation of large reliable messages; congestion control; priority-aware, post-authentication rate limiting (0.5.0).
+2. Authenticated key exchange and encryption (from a vetted library or GameNetworkingSockets).
 3. Verify and benchmark the GNS adapter against UDP; optionally use GNS's own reliability and encryption.
 4. Timer wheel and multi-threaded receive for tens of thousands of sessions.
 5. Replication snapshots and spatial interest management.

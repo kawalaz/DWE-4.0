@@ -1,9 +1,6 @@
 // End-to-end reliability tests: a real Server and real ClientConnections talking through the
 // deterministic SimulatedNetwork (virtual time, seeded loss / duplication / reordering / latency).
-#include "dwe/network/ClientConnection.h"
-#include "dwe/network/EchoWorkload.h"
-#include "dwe/network/Server.h"
-#include "dwe/network/SimulatedNetwork.h"
+#include "../common/SimWorld.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -16,6 +13,7 @@
 
 using namespace dwe::core;
 using namespace dwe::network;
+using dwe::testing::World;
 using std::chrono::milliseconds;
 using std::chrono::seconds;
 
@@ -27,79 +25,6 @@ void check(bool condition, const std::string& message) {
         ++failures;
     }
 }
-
-struct World {
-    SimulatedNetwork net;
-    std::unique_ptr<Server> server;
-    std::vector<std::unique_ptr<SimTransport>> transports;
-    std::vector<std::unique_ptr<ClientConnection>> clients;
-    std::vector<std::unique_ptr<EchoWorkload>> workloads;
-    ClientConfig client_defaults;
-    WorkloadConfig workload_defaults;
-    bool use_workloads = true;  // false: the test reads client.drain_delivered() itself
-
-    explicit World(ImpairmentConfig impairment, std::uint64_t seed, bool rate_limits = false, std::size_t max_sessions = 4096)
-        : net(impairment, seed) {
-        ServerConfig cfg;
-        cfg.port = 27015;
-        cfg.receive_timeout_ms = 0;
-        cfg.connection.max_sessions = max_sessions;
-        if (!rate_limits) cfg.connection.rate = RateLimitConfig::unlimited();
-        server = std::make_unique<Server>(net.create_transport("10.0.0.1"), cfg, [this] { return net.now(); });
-        std::string error;
-        if (!server->start(&error)) check(false, "server start: " + error);
-        client_defaults.host = "10.0.0.1";
-        client_defaults.port = 27015;
-        client_defaults.connect_timeout = seconds(20);
-    }
-
-    ClientConnection& add_client() {
-        const std::size_t i = clients.size();
-        transports.push_back(net.create_transport("10.1." + std::to_string(i / 250) + "." + std::to_string(i % 250 + 1)));
-        std::string error;
-        if (!transports.back()->open(0, &error)) check(false, "client open: " + error);
-        ClientConfig cfg = client_defaults;
-        cfg.nonce = 0x1000 + i;
-        clients.push_back(std::make_unique<ClientConnection>(*transports.back(), cfg, [this] { return net.now(); }));
-        workloads.push_back(std::make_unique<EchoWorkload>(*clients.back(), workload_defaults));
-        clients.back()->connect();
-        return *clients.back();
-    }
-
-    void restart_client(std::size_t i, std::uint64_t nonce) {  // new process, same address:port
-        ClientConfig cfg = client_defaults;
-        cfg.nonce = nonce;
-        clients[i] = std::make_unique<ClientConnection>(*transports[i], cfg, [this] { return net.now(); });
-        workloads[i] = std::make_unique<EchoWorkload>(*clients[i], workload_defaults);
-        clients[i]->connect();
-    }
-
-    void step(Duration dt = milliseconds(1)) {
-        net.advance(dt);
-        server->poll();
-        for (std::size_t i = 0; i < clients.size(); ++i) {
-            clients[i]->update();
-            if (use_workloads) workloads[i]->tick(net.now());
-        }
-    }
-    void run_for(Duration d) {
-        const TimePoint end = net.now() + d;
-        while (net.now() < end) step();
-    }
-    bool all_connected() const {
-        for (const auto& c : clients) if (!c->connected()) return false;
-        return true;
-    }
-    bool all_reliable_complete() const {
-        for (const auto& w : workloads) if (!w->reliable_complete()) return false;
-        return true;
-    }
-    std::uint64_t violations() const {
-        std::uint64_t v = 0;
-        for (const auto& w : workloads) v += w->violations();
-        return v;
-    }
-};
 
 ImpairmentConfig hostile() {
     ImpairmentConfig c;
@@ -118,7 +43,7 @@ void test_handshake_and_basic_echo() {
     w.run_for(milliseconds(200));
     check(c.connected() && c.session_id() != 0, "client connects over a clean 20 ms link");
     const auto hs = std::chrono::duration<double, std::milli>(c.stats().handshake_latency).count();
-    check(hs >= 40.0 && hs <= 45.0, "handshake takes one round trip (got " + std::to_string(hs) + " ms)");
+    check(hs >= 80.0 && hs <= 90.0, "handshake takes two round trips: the cookie exchange costs one extra (got " + std::to_string(hs) + " ms)");
     check(w.server->connections().active_sessions() == 1, "server has one session");
 
     // One message per channel; the echo server returns each on its own channel.
@@ -426,6 +351,9 @@ int main() {
     std::uint64_t seeds = 4;
     if (const char* env = std::getenv("DWE_TEST_SEEDS")) { const long v = std::atol(env); if (v > 0) seeds = static_cast<std::uint64_t>(v); }
     for (std::uint64_t seed = 1; seed <= seeds; ++seed) test_exactly_once_in_order_on_a_hostile_network(seed, 12, 150);
+    // Regression: with this seed the last ack of a stream was lost eleven times in a row, the server gave up on a
+    // healthy client (found by a 150-seed soak). A peer that keeps talking must never be failed for missing acks.
+    if (seeds < 120) test_exactly_once_in_order_on_a_hostile_network(120, 12, 150);
     test_short_outage_is_repaired();
     test_long_outage_fails_cleanly();
     test_keepalive_holds_an_idle_session();
