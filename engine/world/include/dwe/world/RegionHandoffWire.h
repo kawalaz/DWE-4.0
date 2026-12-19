@@ -76,12 +76,15 @@ inline bool valid_payload(RegionHandoffMessageKind kind, std::span<const std::ui
     std::uint32_t a{}, b{}, c{};
     std::uint64_t x{}, y{};
     switch (kind) {
-    case RegionHandoffMessageKind::Manifest:
-        return p.size() == 28 && get_u64(p, pos, x) && x != 0 &&
-               get_u64(p, pos, y) && get_u32(p, pos, a) && a <= limits.max_entities &&
-               get_u32(p, pos, b) && b > 0 && b <= limits.max_payload_bytes &&
-               get_u32(p, pos, c) && c > 0 && c <= limits.max_chunks &&
-               c == (b - 1) / limits.max_chunk_bytes + 1;
+    case RegionHandoffMessageKind::Manifest: {
+        if (p.size() != 28 || !get_u64(p, pos, x) || x == 0 ||
+            !get_u64(p, pos, y) || !get_u32(p, pos, a) || a > limits.max_entities ||
+            !get_u32(p, pos, b) || b == 0 || b > limits.max_payload_bytes ||
+            !get_u32(p, pos, c) || c == 0 || c > limits.max_chunks ||
+            c != (b - 1) / limits.max_chunk_bytes + 1) return false;
+        (void)y; // checksum is validated by the snapshot receiver after reassembly.
+        return true;
+    }
     case RegionHandoffMessageKind::SnapshotChunk:
         if (p.size() < 5 || p.size() > limits.max_chunk_bytes + 4) return false;
         return get_u32(p, pos, a) && a < limits.max_chunks;
@@ -96,7 +99,7 @@ inline bool valid_payload(RegionHandoffMessageKind kind, std::span<const std::ui
     case RegionHandoffMessageKind::Status:
         if (p.size() != 9 || p[0] > 10) return false;
         pos = 1;
-        return get_u64(p, pos, x);
+        return get_u64(p, pos, x) && x != 0;
     }
     return false;
 }
@@ -218,7 +221,8 @@ public:
         if (!peer || message.sender != local_server_ || message.target != *peer) return false;
         auto frame = RegionHandoffWireCodec::encode(message, limits);
         if (!frame) return false;
-        return server.send(session, dwe::core::ChannelId::WorldSync, *frame) ==
+        return server.send(session, dwe::core::ChannelId::WorldSync,
+                           std::span<const std::uint8_t>(frame->data(), frame->size())) ==
                dwe::network::SendStatus::Ok;
     }
 
