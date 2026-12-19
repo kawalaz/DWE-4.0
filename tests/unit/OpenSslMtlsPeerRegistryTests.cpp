@@ -276,34 +276,34 @@ int main() {
                         client_context, MtlsConnectionRole::Client);
                     OpenSslMtlsConnection server_connection(std::move(server_socket),
                         server_context, MtlsConnectionRole::Server);
-                    check(client_connection.valid() && server_connection.valid(),
-                          "create TLS connections over custom TcpSocket BIO");
+                    const bool connections_valid =
+                        client_connection.valid() && server_connection.valid();
+                    check(connections_valid, "create TLS connections over custom TcpSocket BIO");
 
                     bool client_done = false;
                     bool server_done = false;
-                    for (int attempt = 0; attempt < 10000 &&
-                         (!client_done || !server_done); ++attempt) {
+                    bool handshake_failed = false;
+                    for (int attempt = 0; connections_valid && attempt < 10000 &&
+                         (!client_done || !server_done) && !handshake_failed; ++attempt) {
                         if (!client_done) {
                             const auto step = client_connection.advance_handshake();
                             client_done = step.status == MtlsIoStatus::Complete;
-                            check(step.status != MtlsIoStatus::Error &&
-                                  step.status != MtlsIoStatus::Closed,
-                                  "client TLS handshake remains non-blocking");
+                            if (step.status == MtlsIoStatus::Error ||
+                                step.status == MtlsIoStatus::Closed) handshake_failed = true;
                         }
-                        if (!server_done) {
+                        if (!server_done && !handshake_failed) {
                             const auto step = server_connection.advance_handshake();
                             server_done = step.status == MtlsIoStatus::Complete;
-                            check(step.status != MtlsIoStatus::Error &&
-                                  step.status != MtlsIoStatus::Closed,
-                                  "server TLS handshake remains non-blocking");
+                            if (step.status == MtlsIoStatus::Error ||
+                                step.status == MtlsIoStatus::Closed) handshake_failed = true;
                         }
                         if (!client_done || !server_done)
                             std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     }
-                    check(client_done && server_done,
+                    check(!handshake_failed && client_done && server_done,
                           "complete mutual TLS handshake over loopback TCP custom BIO");
 
-                    if (client_done && server_done) {
+                    if (!handshake_failed && client_done && server_done) {
                         OpenSslMtlsPeerRegistry connection_registry(2);
                         const MtlsServerIdentityMap allowed{
                             {"spiffe://dwe/server/10", ServerID{10}}};
