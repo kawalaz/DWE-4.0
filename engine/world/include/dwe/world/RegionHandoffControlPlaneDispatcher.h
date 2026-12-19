@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -149,7 +150,7 @@ private:
             if (it != transfers_.end() || transfers_.size() >= limits_.max_active_transfers)
                 return RegionHandoffDispatchResult::Rejected;
             std::size_t pos = 16; // snapshot sequence + checksum
-            const auto read_u32 = [&]() mutable -> std::uint32_t {
+            auto read_u32 = [&]() -> std::uint32_t {
                 const auto& p = message.payload;
                 const auto value = (std::uint32_t(p[pos]) << 24) |
                     (std::uint32_t(p[pos + 1]) << 16) |
@@ -204,6 +205,11 @@ private:
             transfer.received_chunks[index] = true;
             transfer.received_chunk_bytes += chunk_bytes;
         } else {
+            if (message.kind == RegionHandoffMessageKind::FinalDelta &&
+                (transfer.received_chunk_bytes != transfer.declared_payload_bytes ||
+                 std::find(transfer.received_chunks.begin(), transfer.received_chunks.end(), false) !=
+                     transfer.received_chunks.end()))
+                return RegionHandoffDispatchResult::Rejected;
             if (!dispatch_(session, *peer, message)) return RegionHandoffDispatchResult::Rejected;
         }
         transfer.last_message_sequence = message.message_sequence;
