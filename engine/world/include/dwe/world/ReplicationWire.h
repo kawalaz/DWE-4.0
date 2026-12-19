@@ -132,11 +132,11 @@ public:
  bool enqueue_batch(ClientID id,ReplicationPriority p,std::vector<std::vector<std::uint8_t>>batch){
   auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4)return false;auto&c=i->second;
   if(c.reject_low_priority_when_slow&&c.metrics&&c.metrics->is_slow(c.metrics_client_id)&&p>=ReplicationPriority::Normal)return false;
-  std::size_t bytes=0;for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();}
+  std::size_t bytes=0;std::vector<std::size_t> packet_sizes;packet_sizes.reserve(batch.size());for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();packet_sizes.push_back(d.size());}
   if(c.queued_bytes>c.max_queued_bytes||bytes>c.max_queued_bytes-c.queued_bytes)return false;
   auto&q=c.q[std::size_t(p)];const auto old_size=q.size();
   try{for(auto&d:batch)q.push_back(std::move(d));}catch(...){while(q.size()>old_size)q.pop_back();return false;}
-  c.queued_bytes+=bytes;if(c.metrics)for(const auto&d:batch)c.metrics->record_enqueued(c.metrics_client_id,d.size());return true;
+  c.queued_bytes+=bytes;if(c.metrics)for(const auto packet_bytes:packet_sizes)c.metrics->record_enqueued(c.metrics_client_id,packet_bytes);return true;
  }
  std::vector<std::vector<std::uint8_t>> drain(ClientID id,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){
   std::vector<std::vector<std::uint8_t>>out;auto i=clients_.find(id.value);if(i==clients_.end())return out;auto&c=i->second;
