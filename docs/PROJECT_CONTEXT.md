@@ -351,3 +351,36 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 2. Run exact-head CI and fix compiler/test failures.
 3. Add reconnect/backoff and outbound dial scheduling only after the single-dial lifecycle is stable.
 4. Then move to service supervision and bounded event handoff; do not route Heartbeat/Status/Handoff semantics until transport lifecycle is stable.
+
+
+---
+
+## Repository update — reconnect policy and ControlPlaneService preparation (2026-12-19)
+
+### Master baseline
+- Outbound mTLS peer dialing was merged by PR #40.
+- The current master baseline for this work is `4b2bc13264d53b3af2d7f740e560211be5d5a390`.
+- The former `feature/tcp-mtls-outbound-peer-dialing` branch is now 9 commits ahead and 1 behind because its outbound-dialing base was merged into master. Do not merge that stale branch wholesale.
+
+### New working branch
+- Branch: `feature/mtls-control-plane-service`.
+- Created directly from the post-PR #40 master baseline above.
+- Reconnect policy foundation was transplanted as focused files/changes:
+  - `engine/world/include/dwe/world/OutboundPeerReconnectPolicy.h`
+  - `tests/unit/OutboundPeerReconnectPolicyTests.cpp`
+  - CMake registration under `DWE_WITH_MTLS`.
+  - Architecture documentation now describes the policy as a scheduling primitive, not a running service.
+- The policy provides per-ServerID retry state, capped exponential backoff, deterministic bounded jitter, optional attempt limits, one-shot due retry consumption, and reset/forget operations.
+
+### Verification
+- The reconnect-policy source branch's exact HEAD `ee0f6e6df299555c4fb54ae20e7d8a2d4dcb5716` passed exact-head CI run #50483553818: mTLS OpenSSL, Linux GCC, Linux Clang, Windows MSVC and Linux GCC ASAN all succeeded; experimental GNS was skipped.
+- On this new branch, exact HEAD after transplant: `16f26a9bb6fce584784bfae89c840079564ea7b1`.
+- Exact-head CI run #50484026409 was queued at the last check. Do not claim this new branch passes until this run completes successfully.
+- No local build was run. No PR was created and no merge was performed.
+
+### Next implementation step
+- Build a supervised `ControlPlaneService` around `OpenSslMtlsControlPlane` with a dedicated I/O thread, bounded cross-thread command/event handoff, deterministic shutdown, endpoint configuration, and retry scheduling.
+- Before automatic retry is enabled, distinguish transient transport failures from permanent configuration/certificate/identity failures. A wrong authenticated ServerID or invalid local TLS identity must not enter an unlimited retry loop.
+- Keep all control-plane manager methods on the service's single I/O owner thread; never run DNS/TCP/TLS operations on the world simulation thread.
+- Do not route Heartbeat/Status/Handoff semantics until service lifecycle and bounded event handoff are tested.
+- Do not create a PR or merge unless explicitly requested.
