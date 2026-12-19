@@ -101,6 +101,8 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
         limits_.max_global_pending_bytes == 0 ||
         limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
         limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
+        limits_.shutdown_timeout.count() <= 0 ||
+        limits_.shutdown_timeout.count() <= 0 ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
         limits_.channel.max_pending_frames == 0 ||
@@ -278,6 +280,27 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         auto found = peers_.find(session);
         if (found == peers_.end()) continue;
         auto& peer = found->second;
+        if (peer.retiring) {
+            if (now >= peer.shutdown_deadline) {
+                schedule_remove(session, false,
+                    ControlPlaneFailureReason::AdministrativeShutdown,
+                    "TLS close_notify shutdown deadline expired; socket force-closed");
+                continue;
+            }
+            const auto shutdown = peer.channel
+                ? peer.channel->pump_shutdown()
+                : ControlChannelResult{ControlChannelStatus::Closed};
+            if (shutdown.status == ControlChannelStatus::Closed ||
+                shutdown.status == ControlChannelStatus::Error ||
+                shutdown.status == ControlChannelStatus::ProtocolError) {
+                schedule_remove(session, false,
+                    ControlPlaneFailureReason::AdministrativeShutdown,
+                    shutdown.status == ControlChannelStatus::Closed
+                        ? "TLS close_notify exchange completed"
+                        : "TLS shutdown failed; socket force-closed");
+            }
+            continue;
+        }
         if (peer.outbound && peer.connecting) {
             if (now - peer.accepted_at >= limits_.connect_timeout) {
                 schedule_remove(session, true, ControlPlaneFailureReason::TcpConnectTimeout,
@@ -428,7 +451,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
 bool OpenSslMtlsControlPlane::queue(dwe::core::SessionId session,
                                     const ServerControlFrame& frame) {
     const auto found = peers_.find(session);
-    if (found == peers_.end() || !found->second.authenticated) return false;
+    if (found == peers_.end() || !found->second.authenticated || found->second.retiring) return false;
 
     const auto current = queued_bytes();
     if (current >= limits_.max_global_pending_bytes) return false;
@@ -436,6 +459,19 @@ bool OpenSslMtlsControlPlane::queue(dwe::core::SessionId session,
     if (!encoded || encoded->size() >
         limits_.max_global_pending_bytes - current) return false;
     return found->second.channel->queue(frame);
+}
+
+bool OpenSslMtlsControlPlane::retire_peer(dwe::core::SessionId session) {
+    const auto found = peers_.find(session);
+    if (found == peers_.end() || !found->second.authenticated ||
+        !found->second.channel || found->second.retiring ||
+        limits_.shutdown_timeout.count() <= 0)
+        return false;
+    auto& peer = found->second;
+    peer.retiring = true;
+    peer.shutdown_deadline = std::chrono::steady_clock::now() + limits_.shutdown_timeout;
+    peer.channel->begin_shutdown();
+    return true;
 }
 
 bool OpenSslMtlsControlPlane::close_peer(dwe::core::SessionId session) {
