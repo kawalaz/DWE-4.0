@@ -36,6 +36,13 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - A target that goes Offline before commit blocks the transfer without changing the authority lease. A previously reserved Draining target may finish its migration.
 - Host code must serialize coordinator calls on one world/control-plane thread. This is not a distributed transaction or consensus protocol.
 
+### Inter-server handoff transport boundary (0.9.0)
+
+- DWHT provides bounded handoff message framing over the reliable-ordered `WorldSync` channel.
+- `RegionHandoffPeerDirectory` binds sessions only from an `IAuthenticatedServerTransport` identity assertion for that exact session.
+- The current DWEP/UDP server does not implement this interface. Missing identity evidence is rejected; do not enable inter-server handoff in production until a vetted mTLS/equivalent adapter is integrated.
+- The player login authenticator, packet session tag, source IP and a claimed `ServerID` are not server identity proofs.
+
 ### Coordinated region handoff (0.8.0)
 
 - `RegionHandoffCoordinator` joins bounded snapshot transfer with region migration.
