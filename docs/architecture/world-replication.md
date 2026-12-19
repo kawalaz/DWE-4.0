@@ -1,4 +1,4 @@
-# World Replication Core 0.5.0
+# World Replication Core 0.5.4
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
 
@@ -18,7 +18,7 @@ IDs are strongly typed 64-bit values. `EntityHandle` carries an index and genera
 
 ## Benchmark
 
-Run `dwe_replication_loadgen` (optionally `--entities N`). It creates a synthetic entity world, places clients in a deterministic layout, and performs ten replication rounds for 128, 500 and 2000 clients. It reports generated entity updates, estimated payload bytes, generation rate and wall time. This isolates CPU and interest/revision work; it does not open sockets or measure network throughput. Use the existing `dwe_loadgen --mode udp` separately for transport tests.
+Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This executable starts a real loopback UDP server and the requested number of real UDP client sockets in one process. It performs the DWEP handshake, builds and encodes DWRP Snapshot and Delta batches, sends the chunks through reliable-ordered WorldSync, receives and assembles them with one `ReplicationClientReceiver` per authenticated session, and measures delivery latency. Output includes DWRP payload bytes/chunks, payload throughput, p50/p95/p99 end-to-end batch latency, applied-client count and server transport counters. This is a loopback capacity/CPU benchmark; it is not an internet-path benchmark and does not model geographically distributed clients.
 
 ## Follow-up
 
@@ -26,7 +26,7 @@ Run `dwe_replication_loadgen` (optionally `--entities N`). It creates a syntheti
 2. Integrate snapshot/delta messages with `Snapshot` and `WorldSync` channels, respecting the 1200-byte datagram ceiling.
 3. Add per-client byte budgets, priority scheduling, congestion feedback and packet-level metrics.
 4. Add distributed lease fencing and region migration protocol before multi-server ownership is enabled.
-5. Benchmark real UDP sessions at 128/500/2000 connected clients and report server CPU, packet rate, bytes/s and p50/p95 latency.
+5. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
 
 ## Binary wire format and scheduling (0.5.1)
 
@@ -40,15 +40,15 @@ Quantization plus varints is the compression currently implemented; this is not 
 
 `RegionMigrationCoordinator` models prepare -> freeze -> commit -> activate. Freeze requires the source owner and current lease epoch. Commit changes the owner through `RegionAuthority::transfer`, incrementing the lease epoch; activation requires the target and new epoch. Stale source epochs cannot freeze or activate. This is an in-process state machine, not a distributed handoff protocol: serializing region state, transferring it, durable coordinator recovery, timeout/rollback policy and cross-server consensus remain required before production migration.
 
-## Real UDP session load test
+## Real UDP DWRP replication benchmark
 
-On Windows, after building Release, run:
+Build Release and run:
 
 ```powershell
 .\scripts\udp_replication_load_test.ps1
 ```
 
-The script starts `dwe_server` with capacity for 2200 sessions and runs the existing real-socket `dwe_loadgen --mode udp` against 128, 500 and 2000 clients. It validates real DWEP handshakes, authenticated UDP channel traffic and delivery guarantees. It is a transport/session capacity test, not yet a full replication workload: it does not transmit the new DWRP codec payloads. Server statistics are written to `udp-replication-server.log`; collect OS process CPU separately for server-side CPU measurements.
+The script runs the dedicated `dwe_replication_loadgen` at 128, 500 and 2000 clients (override with `-ClientCounts @(128,500,2000,5000)`). The executable starts its own loopback UDP server and real client sockets, completes authenticated DWEP handshakes, sends DWRP Snapshot and Delta batches through the reliable-ordered WorldSync channel, and verifies application on each client receiver. It reports serialized DWRP payload bytes/chunks, payload MiB/s, p50/p95/p99 batch-delivery latency, applied clients and server packet/byte counters. The benchmark is intentionally loopback-only: it measures local transport and replication overhead, not WAN latency or internet capacity.
 
 
 ## Client-side receive path
