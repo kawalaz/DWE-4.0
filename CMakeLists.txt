@@ -77,6 +77,7 @@ if(DWE_WITH_MTLS)
         engine/world/src/OpenSslMtlsPeerRegistry.cpp
         engine/world/src/OpenSslMtlsConnection.cpp
         engine/world/src/OpenSslMtlsControlChannel.cpp
+        engine/world/src/OpenSslMtlsControlPlane.cpp
     )
     target_include_directories(dwe_mtls PUBLIC engine/world/include)
     target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto)
@@ -106,6 +107,10 @@ if(DWE_WITH_MTLS)
     add_executable(dwe_mtls_tests tests/unit/OpenSslMtlsPeerRegistryTests.cpp)
     target_link_libraries(dwe_mtls_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_tests COMMAND dwe_mtls_tests)
+
+    add_executable(dwe_mtls_control_plane_tests tests/unit/OpenSslMtlsControlPlaneTests.cpp)
+    target_link_libraries(dwe_mtls_control_plane_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_control_plane_tests COMMAND dwe_mtls_control_plane_tests)
 endif()
 
 add_executable(dwe_tests tests/unit/PacketTests.cpp)

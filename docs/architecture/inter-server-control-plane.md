@@ -2,11 +2,11 @@
 
 ## Purpose and current status
 
-The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation provides OpenSSL client/server context configuration, a verified peer registry, a non-blocking TCP/TLS connection primitive and (on the current feature branch) a bounded framed control channel. The registry accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. A listener, multi-peer manager and production control-plane service do not exist yet.
+The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation provides OpenSSL client/server context configuration, a verified peer registry, a non-blocking TCP/TLS connection primitive, a bounded framed control channel and a server-side multi-peer listener manager. The registry accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. The current manager accepts inbound peers, applies handshake deadlines and peer/queue/event limits, and emits authenticated immutable events. Outbound peer dialing, production event-queue integration and service supervision remain pending.
 
-`OpenSslMtlsConnection` is now on master. It owns an already-connected `TcpSocket`, drives `SSL_do_handshake` incrementally, exposes non-blocking TLS read/write/shutdown steps, and uses a custom OpenSSL BIO backed by `TcpSocket`. The custom BIO avoids passing a 64-bit Windows `SOCKET` through OpenSSL's `SSL_set_fd(int)` interface. It can bind the verified peer identity to `OpenSslMtlsPeerRegistry` after handshake and unbind it when the connection closes. The current feature branch adds `OpenSslMtlsControlChannel`, which applies bounded DWSC frame encoding/decoding and a capped outbound queue over this TLS stream. Neither class is a listener or a complete multi-peer control-plane service.
+`OpenSslMtlsConnection` is now on master. It owns an already-connected `TcpSocket`, drives `SSL_do_handshake` incrementally, exposes non-blocking TLS read/write/shutdown steps, and uses a custom OpenSSL BIO backed by `TcpSocket`. The custom BIO avoids passing a 64-bit Windows `SOCKET` through OpenSSL's `SSL_set_fd(int)` interface. It can bind the verified peer identity to `OpenSslMtlsPeerRegistry` after handshake and unbind it when the connection closes. `OpenSslMtlsControlChannel` applies bounded DWSC framing and a capped per-peer outbound queue. `OpenSslMtlsControlPlane` owns a non-blocking listener and a bounded set of accepted peers; it performs TLS handshakes, binds verified identities, pumps frames and exposes authenticated events. It is an inbound server-side manager, not yet a complete production service.
 
-The next implementation is a dedicated TCP + mutual TLS (mTLS) control plane. This is separate from gameplay traffic:
+The implemented transport foundation is a dedicated TCP + mutual TLS (mTLS) control plane. It is separate from gameplay traffic:
 
 - **Data plane:** existing DWEP over UDP (and experimental GNS) for player/gameplay sessions and replication.
 - **Control plane:** dedicated TCP connections protected by OpenSSL mTLS for server identity, handoff coordination and other trusted server-to-server control messages.
@@ -33,8 +33,8 @@ TLS provides an ordered byte stream, not application message boundaries. `Server
 
 - handle partial header and payload reads (implemented by the incremental decoder);
 - reject unsupported versions, unknown message kinds and lengths above the configured maximum before allocation (implemented);
-- cap per-peer and global buffered bytes, pending frames and concurrent peers (the decoder caps frame size and frames emitted per feed; the current TLS control channel caps each connection's outbound frame count and queued bytes; global accounting and concurrent-peer limits remain pending);
-- apply read/write deadlines and bounded backpressure;
+- cap per-peer and global buffered bytes, pending frames and concurrent peers (the decoder caps frame size and frames emitted per feed; the TLS control channel caps each connection's outbound frame count and queued bytes; the manager adds global outbound-byte, concurrent-peer, accept-rate, handshake-time and per-poll inbound-event limits);
+- enforce a TLS handshake deadline and bounded read-side event backpressure (implemented by the manager); idle/read/write deadlines and a fully supervised backpressure policy remain pending;
 - close peers on protocol violations without allowing unbounded error responses.
 
 DWHT can remain the logical handoff message schema where appropriate, but its current DWEP channel-size assumptions must be reviewed before reusing it over a stream. TLS record boundaries must never be treated as DWHT frame boundaries.
@@ -47,7 +47,7 @@ Only the TLS adapter may create the authenticated peer assertion supplied to `IA
 
 ## Build and verification plan
 
-OpenSSL is optional (`DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional `dwe_mtls` target uses `find_package(OpenSSL 1.1.1 COMPONENTS SSL Crypto)` and imported targets. `OpenSslMtlsPeerRegistry` configures mutual peer verification and maps a verified URI SAN to `ServerID`. The branch-local `OpenSslMtlsConnection` owns a connected TCP socket and SSL session, but listener management, DNS/configuration lifecycle, handshake deadlines, connection limits, bounded application queues, and event delivery are still pending.
+OpenSSL is optional (`DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional `dwe_mtls` target uses `find_package(OpenSSL 1.1.1 COMPONENTS SSL Crypto)` and imported targets. `OpenSslMtlsPeerRegistry` configures mutual peer verification and maps a verified URI SAN to `ServerID`. `OpenSslMtlsConnection` owns one connected TCP socket and SSL session. `OpenSslMtlsControlPlane` adds the inbound listener, handshake deadlines, peer limits, bounded outbound accounting and bounded event delivery. Outbound peer dialing, service lifecycle integration and production event-queue ownership are still pending.
 
 Required tests include:
 

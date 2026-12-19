@@ -1,0 +1,73 @@
+#include "dwe/world/OpenSslMtlsControlPlane.h"
+
+#include <openssl/ssl.h>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) {
+            std::cerr << "FAIL: " << message << '\n';
+            ++failures;
+        }
+    };
+
+    dwe::world::OpenSslMtlsPeerRegistry registry(8);
+    const dwe::world::MtlsServerIdentityMap identities{};
+    SSL_CTX* context = SSL_CTX_new(TLS_server_method());
+    check(context != nullptr, "create TLS server context");
+
+    if (context) {
+        dwe::world::OpenSslMtlsControlPlaneLimits invalid_limits;
+        invalid_limits.max_peers = 0;
+        dwe::world::OpenSslMtlsControlPlane invalid(
+            context, registry, identities, invalid_limits);
+        std::string error;
+        check(!invalid.listen("127.0.0.1", 0, 16, &error),
+              "reject a zero peer capacity");
+        check(!error.empty(), "explain invalid manager limits");
+
+        dwe::world::OpenSslMtlsControlPlaneLimits limits;
+        limits.max_peers = 1;
+        limits.max_accepts_per_poll = 2;
+        limits.max_events_per_poll = 16;
+        limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+        limits.max_global_pending_bytes = 128u * 1024u;
+        dwe::world::OpenSslMtlsControlPlane unverified_manager(
+            context, registry, identities, limits);
+        error.clear();
+        check(!unverified_manager.listen("127.0.0.1", 0, 16, &error),
+              "reject a TLS context that does not require client certificates");
+
+        SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+        dwe::world::OpenSslMtlsControlPlane manager(
+            context, registry, identities, limits);
+        error.clear();
+        check(manager.listen("127.0.0.1", 0, 16, &error),
+              "start non-blocking control-plane listener on an ephemeral port");
+        check(manager.listening() && manager.listening_port() != 0,
+              "expose the bound listener port");
+
+        std::vector<dwe::world::ControlPlaneEvent> events;
+        const auto poll = manager.poll(events);
+        check(poll.accepted == 0 && poll.authenticated == 0 &&
+              poll.received_frames == 0 && manager.peer_count() == 0,
+              "empty poll does not invent peers or events");
+        check(events.empty(), "empty poll leaves the event batch empty");
+        check(!manager.queue(1, {dwe::world::ServerControlFrameKind::Status, {1}}),
+              "reject queue attempts for unknown sessions");
+
+
+        manager.close();
+        check(!manager.listening() && manager.peer_count() == 0,
+              "close listener and release peer state");
+        SSL_CTX_free(context);
+    }
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "OpenSSL mTLS control-plane tests: PASS\n";
+    return failures ? 1 : 0;
+}

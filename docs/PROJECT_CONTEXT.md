@@ -212,3 +212,60 @@ Live GitHub state was rechecked after the previous snapshot.
 3. Add a non-blocking listener and bounded multi-peer connection manager with handshake deadlines and per-peer/global resource quotas.
 4. Only then route authenticated decoded handoff/control events to the host's serialized world/control-plane thread. Keep socket I/O off the simulation thread.
 5. Do not claim production-ready control plane, global backpressure, distributed handoff, durable recovery, or gameplay data-plane integration until implemented and tested.
+
+---
+
+## 11. Repository update — 2026-12-19 (after PR #36)
+
+This section supersedes earlier current-state snapshots above. Historical sections remain for context; always prefer this section plus live GitHub state when resuming.
+
+### Master and completed milestones
+- PR #36, `Implement bounded mTLS control channel and frame handling`, was merged at 2026-12-19T11:04:37Z.
+- Merge commit: `a7745b07e76fafab705bc1fd038d1978e7d45dcd`.
+- Current master at this snapshot: `a7745b07e76fafab705bc1fd038d1978e7d45dcd`.
+- This includes `OpenSslMtlsControlChannel`: bounded DWSC framing over mTLS, per-peer outbound frame/byte limits, non-blocking read/write pumping, and fail-closed behavior on malformed frame batches.
+- Master CI run #444: https://github.com/kawalaz/DWE-4.0/actions/runs/50479610803 — completed with conclusion `success`. The mTLS OpenSSL job also completed successfully.
+- PR #36 is merged and closed. Do not reopen or recreate it.
+
+### Current feature branch: inbound multi-peer mTLS control plane
+- Branch: `feature/tcp-mtls-control-plane-manager`, created from the post-PR #36 master.
+- Purpose: add a server-side non-blocking TCP listener and bounded manager for multiple authenticated mTLS peers.
+- New files:
+  - `engine/world/include/dwe/world/OpenSslMtlsControlPlane.h`
+  - `engine/world/src/OpenSslMtlsControlPlane.cpp`
+  - `tests/unit/OpenSslMtlsControlPlaneTests.cpp`
+- Modified:
+  - `CMakeLists.txt`: includes the manager in optional `dwe_mtls` and registers `dwe_mtls_control_plane_tests`.
+  - `docs/architecture/inter-server-control-plane.md`: records current manager capabilities and remaining work.
+- Implemented manager behavior:
+  - accepts inbound non-blocking TCP sockets up to `max_peers` and `max_accepts_per_poll`;
+  - refuses to start unless the supplied SSL context requires peer certificates (`SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT`);
+  - drives non-blocking server-side TLS handshakes and enforces a handshake deadline;
+  - binds peer identity only after handshake via the existing URI-SAN allow-list registry;
+  - pumps bounded DWSC channels, supports queueing by authenticated session, and accounts for global outbound queued bytes;
+  - bounds decoded frame events/bytes per poll and leaves unread TLS data in the kernel when the output batch is full;
+  - rotates the starting peer for reads to avoid fixed-order starvation;
+  - closes malformed/disconnected peers and unbinds their authenticated identity.
+- Threading contract: all manager methods are serialized on one dedicated control-plane I/O owner thread. Never call it from the world simulation thread. The SSL context, registry and identity map are caller-owned and must outlive the manager.
+- The manager is inbound/server-side only. Outbound peer dialing, service supervision, durable event queue ownership, heartbeat policy, routing of Heartbeat/Status/Handoff semantics, and integration with `RegionHandoffCoordinator` are not implemented yet.
+- `OpenSslMtlsControlPlaneTests.cpp` checks fail-closed TLS context requirements, listener startup and empty-poll behavior. The mTLS integration test now also exercises a complete loopback client-to-manager handshake, URI-SAN identity binding, client-to-manager DWSC delivery, manager-to-client queued delivery, and registry cleanup on disconnect.
+
+### CI for the new branch
+- The branch has triggered multiple CI runs while files were committed sequentially. Older runs for intermediate commits may be queued/in progress and are not evidence for the final head.
+- Latest implementation/test commit at this update: `22c44d7c50be964e09489a35250e5c03de56e326`.
+- Exact implementation-head CI run #? was not yet observed at the time of this note; re-check the branch HEAD and matching run before reporting any test result. The subsequent integration-test commit has exact-head run #50480154197 queued: https://github.com/kawalaz/DWE-4.0/actions/runs/50480154197. Do not claim the new manager builds or tests pass until its run completes successfully.
+
+### Next safe work
+1. Inspect the final manager implementation and run the exact-head CI. Fix compiler/test failures before extending the API.
+2. Add a full loopback test using generated CA/client/server certificates: authenticate through the manager, verify the registry binding, exchange a DWSC frame, then disconnect and verify unbind.
+3. Review round-robin fairness, handshake timeout behavior, global outbound queue accounting, per-poll inbound event bounds, and connection cleanup under ASAN/Windows.
+4. Add outbound peer dialing as a separate step, with non-blocking connect completion before TLS handshake starts.
+5. Add a supervised service loop and bounded event handoff to the serialized control-plane/world owner thread. Do not run socket/TLS I/O on the simulation thread.
+6. Only after transport lifecycle is stable, route authenticated Heartbeat/Status/Handoff messages and integrate with region handoff.
+7. Do not create a PR or merge unless explicitly requested.
+
+
+### Follow-up verification note — 2026-12-19
+- Exact branch head after adding the full loopback manager integration test: `22c44d7c50be964e09489a35250e5c03de56e326`.
+- Exact-head CI run #50480154197: queued at last check; no build/test result is available yet.
+- Master merge CI run #444 for PR #36 completed successfully: https://github.com/kawalaz/DWE-4.0/actions/runs/50479610803.

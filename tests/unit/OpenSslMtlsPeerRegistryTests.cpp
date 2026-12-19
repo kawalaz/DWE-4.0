@@ -1,6 +1,7 @@
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
 #include "dwe/world/OpenSslMtlsConnection.h"
 #include "dwe/world/OpenSslMtlsControlChannel.h"
+#include "dwe/world/OpenSslMtlsControlPlane.h"
 #include "dwe/world/ServerControlFrame.h"
 
 #include <algorithm>
@@ -354,6 +355,146 @@ int main() {
                     }
                 }
                 listener.close();
+            }
+
+            // Exercise the listener/manager with a complete authenticated mTLS peer.
+            {
+                OpenSslMtlsPeerRegistry manager_registry(4);
+                const MtlsServerIdentityMap manager_identities{
+                    {"spiffe://dwe/server/10", ServerID{10}}};
+                OpenSslMtlsControlPlaneLimits manager_limits;
+                manager_limits.max_peers = 4;
+                manager_limits.max_accepts_per_poll = 4;
+                manager_limits.max_events_per_poll = 64;
+                manager_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+                manager_limits.max_global_pending_bytes = 4u * 1024u * 1024u;
+                OpenSslMtlsControlPlane manager(
+                    server_context, manager_registry, manager_identities, manager_limits);
+                std::string manager_error;
+                check(manager.listen("127.0.0.1", 0, 16, &manager_error) &&
+                      manager.listening_port() != 0,
+                      "start bounded mTLS multi-peer control-plane listener");
+
+                if (manager.listening()) {
+                    dwe::network::TcpSocket outbound_socket;
+                    int native_error = 0;
+                    auto status = outbound_socket.connect(
+                        "127.0.0.1", manager.listening_port(), &native_error);
+                    for (int attempt = 0;
+                         status == dwe::network::TcpSocketStatus::InProgress && attempt < 2000;
+                         ++attempt) {
+                        status = outbound_socket.finish_connect(&native_error);
+                        if (status == dwe::network::TcpSocketStatus::InProgress)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    check(status == dwe::network::TcpSocketStatus::Ok,
+                          "connect outbound socket to multi-peer manager");
+
+                    if (status == dwe::network::TcpSocketStatus::Ok) {
+                        OpenSslMtlsControlChannel client_channel(
+                            std::move(outbound_socket), client_context, MtlsConnectionRole::Client);
+                        std::vector<ControlPlaneEvent> manager_events;
+                        bool client_handshake_done = false;
+                        bool manager_authenticated = false;
+                        bool manager_handshake_failed = false;
+                        dwe::core::SessionId manager_session = 0;
+                        for (int attempt = 0; attempt < 10000 &&
+                             (!client_handshake_done || !manager_authenticated) &&
+                             !manager_handshake_failed; ++attempt) {
+                            if (!client_handshake_done) {
+                                const auto step = client_channel.advance_handshake();
+                                client_handshake_done = step.status == MtlsIoStatus::Complete;
+                                if (step.status == MtlsIoStatus::Error ||
+                                    step.status == MtlsIoStatus::Closed)
+                                    manager_handshake_failed = true;
+                            }
+                            manager_events.clear();
+                            manager.poll(manager_events);
+                            for (const auto& event : manager_events) {
+                                if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
+                                    manager_authenticated = true;
+                                    manager_session = event.session;
+                                    check(event.server == ServerID{10},
+                                          "manager maps the verified certificate URI to ServerID");
+                                }
+                            }
+                            if (!client_handshake_done || !manager_authenticated)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                        check(!manager_handshake_failed && client_handshake_done &&
+                              manager_authenticated && manager.peer_count() == 1 &&
+                              manager.authenticated_peer_count() == 1,
+                              "manager completes mTLS handshake and registers authenticated peer");
+
+                        if (manager_authenticated) {
+                            const ServerControlFrame inbound_frame{
+                                ServerControlFrameKind::Status, {0x10, 0x20, 0x30}};
+                            check(client_channel.queue(inbound_frame),
+                                  "queue client-to-manager DWSC frame");
+                            bool inbound_received = false;
+                            bool manager_transfer_failed = false;
+                            for (int attempt = 0; attempt < 2000 &&
+                                 !inbound_received && !manager_transfer_failed; ++attempt) {
+                                const auto write_result = client_channel.pump_write();
+                                if (write_result.status == ControlChannelStatus::Error ||
+                                    write_result.status == ControlChannelStatus::Closed ||
+                                    write_result.status == ControlChannelStatus::ProtocolError)
+                                    manager_transfer_failed = true;
+                                manager_events.clear();
+                                manager.poll(manager_events);
+                                for (const auto& event : manager_events) {
+                                    if (event.kind == ControlPlaneEventKind::FrameReceived) {
+                                        inbound_received = event.session == manager_session &&
+                                            event.server == ServerID{10} &&
+                                            event.frame.kind == inbound_frame.kind &&
+                                            event.frame.payload == inbound_frame.payload;
+                                    }
+                                }
+                                if (!inbound_received)
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            check(!manager_transfer_failed && inbound_received,
+                                  "manager emits decoded frames with the authenticated peer identity");
+
+                            const ServerControlFrame outbound_frame{
+                                ServerControlFrameKind::Heartbeat, {0xAA, 0xBB}};
+                            check(manager.queue(manager_session, outbound_frame),
+                                  "queue manager-to-client frame for authenticated session");
+                            std::vector<ServerControlFrame> client_frames;
+                            bool outbound_received = false;
+                            for (int attempt = 0; attempt < 2000 && !outbound_received; ++attempt) {
+                                manager_events.clear();
+                                manager.poll(manager_events);
+                                const auto read_result = client_channel.pump_read(client_frames);
+                                if (read_result.status == ControlChannelStatus::Error ||
+                                    read_result.status == ControlChannelStatus::Closed ||
+                                    read_result.status == ControlChannelStatus::ProtocolError)
+                                    manager_transfer_failed = true;
+                                outbound_received = client_frames.size() == 1 &&
+                                    client_frames.front().kind == outbound_frame.kind &&
+                                    client_frames.front().payload == outbound_frame.payload;
+                                if (!outbound_received)
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            check(!manager_transfer_failed && outbound_received,
+                                  "manager delivers queued frames to the authenticated peer");
+
+                            client_channel.close();
+                            manager_events.clear();
+                            for (int attempt = 0; attempt < 2000 &&
+                                 manager.peer_count() != 0; ++attempt) {
+                                manager.poll(manager_events);
+                                if (manager.peer_count() != 0)
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            check(manager.peer_count() == 0 &&
+                                  !manager_registry.authenticated_peer(manager_session).has_value(),
+                                  "manager disconnect cleanup removes the authenticated registry entry");
+                        }
+                        client_channel.close();
+                    }
+                }
+                manager.close();
             }
 
             SSL* server_tls = SSL_new(server_context);
