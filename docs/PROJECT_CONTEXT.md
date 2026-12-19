@@ -496,3 +496,10 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Accounting includes the map key/value entry overhead and retained host/server-name string capacities; replacement subtracts the old retained capacity before adding the new one, with overflow-safe arithmetic.
 - Added a unit test that submits a peer under a 1-byte desired-endpoint budget and verifies worker-side rejection.
 - Exact-head CI is pending; no local build was run.
+
+
+### Reconnect defaults and endpoint bounds (2026-12-19)
+- `OutboundPeerReconnectLimits::max_attempts` now defaults to 10; setting it explicitly to 0 retains the opt-in unlimited retry mode.
+- Added policy unit coverage for the finite default retry budget.
+- `ControlPlaneServiceLimits::max_desired_peer_bytes` defaults to 1 MiB and bounds retained endpoint host/name capacities plus map-entry storage, independently of the transient command queue.
+- Added service unit coverage for rejection when desired endpoint memory exceeds that budget.
