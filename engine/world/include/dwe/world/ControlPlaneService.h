@@ -1,0 +1,95 @@
+#pragma once
+
+#include "dwe/world/OpenSslMtlsControlPlane.h"
+
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+namespace dwe::world {
+
+struct ControlPlaneServiceLimits {
+    std::size_t command_capacity{1024};
+    // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
+    std::size_t event_capacity{1024};
+    std::chrono::milliseconds poll_interval{2};
+};
+
+enum class ControlPlaneServiceEventKind : std::uint8_t {
+    PeerAuthenticated,
+    FrameReceived,
+    PeerDisconnected,
+    CommandRejected
+};
+
+struct ControlPlaneServiceEvent {
+    ControlPlaneServiceEventKind kind{ControlPlaneServiceEventKind::CommandRejected};
+    dwe::core::SessionId session{0};
+    ServerID server{};
+    ServerControlFrame frame{};
+    std::string message;
+};
+
+// Owns the control-plane manager on one dedicated I/O thread. The manager, registry,
+// SSL_CTX objects and identity map must outlive the service. Producers submit bounded
+// commands; consumers drain bounded immutable events. No manager method is called by
+// producer/consumer threads.
+class ControlPlaneService {
+public:
+    ControlPlaneService(std::unique_ptr<OpenSslMtlsControlPlane> control_plane,
+                        ControlPlaneServiceLimits service_limits = {},
+                        OpenSslMtlsControlPlaneLimits plane_limits = {});
+    ~ControlPlaneService();
+
+    ControlPlaneService(const ControlPlaneService&) = delete;
+    ControlPlaneService& operator=(const ControlPlaneService&) = delete;
+
+    bool start();
+    void stop() noexcept;
+    bool running() const noexcept;
+
+    bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
+                      std::string server_name = {});
+    bool queue(dwe::core::SessionId session, ServerControlFrame frame);
+
+    // Drains up to max_events in FIFO order. Returns immediately.
+    std::vector<ControlPlaneServiceEvent> drain_events(std::size_t max_events);
+
+private:
+    struct ConnectCommand {
+        std::string host;
+        std::uint16_t port{0};
+        ServerID expected_server{};
+        std::string server_name;
+    };
+    struct QueueCommand {
+        dwe::core::SessionId session{0};
+        ServerControlFrame frame;
+    };
+    using Command = std::variant<ConnectCommand, QueueCommand>;
+
+    void run() noexcept;
+    bool push_command(Command command);
+
+    std::unique_ptr<OpenSslMtlsControlPlane> control_plane_;
+    ControlPlaneServiceLimits service_limits_;
+    OpenSslMtlsControlPlaneLimits plane_limits_;
+
+    mutable std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<Command> commands_;
+    std::deque<ControlPlaneServiceEvent> events_;
+    std::thread worker_;
+    bool started_{false};
+    bool stopping_{false};
+};
+
+} // namespace dwe::world
