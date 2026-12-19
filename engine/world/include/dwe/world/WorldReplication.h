@@ -87,14 +87,36 @@ private:WorldGrid grid_;std::unordered_map<CellCoord,std::vector<EntityID>,CellC
 struct ReplicatedEntity{EntityID id{};EntityType type{EntityType::Unknown};EntityState state{};};
 enum class ReplicationKind:std::uint8_t{Snapshot,Delta,Despawn};
 struct ReplicationBatch{ReplicationKind kind{ReplicationKind::Snapshot};std::uint64_t sequence{0};std::vector<ReplicatedEntity>entities;std::vector<EntityID>despawns;std::size_t estimated_bytes{0};};
-struct ReplicationClientState{Vec3 position{};double view_distance{500};bool initialized{false};std::uint64_t sequence{0};std::unordered_map<std::uint64_t,std::uint64_t>revisions;};
+struct ReplicationClientState{Vec3 position{};double view_distance{500};bool initialized{false};std::uint64_t sequence{0},last_committed_sequence{0};std::unordered_map<std::uint64_t,std::uint64_t>revisions;};
 class ReplicationManager{
 public:
- bool add_client(ClientID id,Vec3 p,double d){if(!id||d<0)return false;clients_[id.value]={p,d,false,0,{}};return true;}
- bool update_client(ClientID id,Vec3 p,double d){auto i=clients_.find(id.value);if(i==clients_.end()||d<0)return false;i->second.position=p;i->second.view_distance=d;return true;}
+ bool add_client(ClientID id,Vec3 p,double d){if(!id||!valid_position(p)||!std::isfinite(d)||d<0)return false;clients_[id.value]={p,d,false,0,0,{}};return true;}
+ bool update_client(ClientID id,Vec3 p,double d){auto i=clients_.find(id.value);if(i==clients_.end()||!valid_position(p)||!std::isfinite(d)||d<0)return false;i->second.position=p;i->second.view_distance=d;return true;}
  bool remove_client(ClientID id){return clients_.erase(id.value)!=0;}
- ReplicationBatch build(ClientID id,const EntityRegistry&entities,const SpatialHashGrid&spatial){ReplicationBatch b;auto i=clients_.find(id.value);if(i==clients_.end())return b;auto&c=i->second;++c.sequence;b.kind=c.initialized?ReplicationKind::Delta:ReplicationKind::Snapshot;b.sequence=c.sequence;auto visible=spatial.query(c.position,c.view_distance);std::unordered_set<std::uint64_t>now;now.reserve(visible.size());for(auto id2:visible){auto*e=entities.find(id2);if(!e)continue;now.insert(id2.value);auto old=c.revisions.find(id2.value);if(old==c.revisions.end()||old->second!=e->state.revision){b.entities.push_back({id2,e->type,e->state});c.revisions[id2.value]=e->state.revision;b.estimated_bytes+=sizeof(std::uint64_t)+sizeof(std::uint16_t)+sizeof(EntityState);}}for(auto j=c.revisions.begin();j!=c.revisions.end();){if(!now.contains(j->first)){b.despawns.push_back({j->first});b.estimated_bytes+=sizeof(std::uint64_t);j=c.revisions.erase(j);}else ++j;}c.initialized=true;return b;}
+ // build() is non-committing: call commit() only after every encoded chunk has been accepted
+ // by the transport's channel queue. If sending is rejected, build() can be retried safely.
+ ReplicationBatch build(ClientID id,const EntityRegistry&entities,const SpatialHashGrid&spatial){
+  ReplicationBatch b;auto i=clients_.find(id.value);if(i==clients_.end())return b;auto&c=i->second;
+  if(c.sequence==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("replication sequence exhausted");
+  b.sequence=++c.sequence;b.kind=c.initialized?ReplicationKind::Delta:ReplicationKind::Snapshot;
+  auto visible=spatial.query(c.position,c.view_distance);std::unordered_set<std::uint64_t>now;now.reserve(visible.size());
+  for(auto entity_id:visible){auto*e=entities.find(entity_id);if(!e)continue;now.insert(entity_id.value);auto old=c.revisions.find(entity_id.value);
+   if(old==c.revisions.end()||old->second!=e->state.revision){b.entities.push_back({entity_id,e->type,e->state});b.estimated_bytes+=sizeof(std::uint64_t)+sizeof(std::uint16_t)+sizeof(EntityState);}
+  }
+  for(const auto&entry:c.revisions)if(!now.contains(entry.first)){b.despawns.push_back({entry.first});b.estimated_bytes+=sizeof(std::uint64_t);}
+  return b;
+ }
+ // Commits the exact state represented by a batch. Older/out-of-order completions cannot roll
+ // client state backwards. A successful reliable-channel enqueue is the intended commit point.
+ bool commit(ClientID id,const ReplicationBatch&batch){
+  auto i=clients_.find(id.value);if(i==clients_.end()||batch.sequence==0||batch.sequence>i->second.sequence||batch.sequence<=i->second.last_committed_sequence)return false;
+  auto&c=i->second;for(const auto&e:batch.entities){if(!e.id)return false;c.revisions[e.id.value]=e.state.revision;}
+  for(auto entity_id:batch.despawns)c.revisions.erase(entity_id.value);
+  c.initialized=true;c.last_committed_sequence=batch.sequence;return true;
+ }
  std::size_t client_count()const noexcept{return clients_.size();}
-private:std::unordered_map<std::uint64_t,ReplicationClientState>clients_;
+private:
+ static bool valid_position(Vec3 p)noexcept{return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
+ std::unordered_map<std::uint64_t,ReplicationClientState>clients_;
 };
 } // namespace dwe::world
