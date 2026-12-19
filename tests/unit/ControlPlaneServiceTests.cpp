@@ -44,6 +44,11 @@ int main() {
     check(running_health.started && !running_health.stopping &&
           !running_health.worker_exited && !running_health.worker_failed,
           "health snapshot reports healthy running worker");
+    check(running_health.reconnect_attempts == 0 &&
+          running_health.scheduled_retries == 0 &&
+          running_health.peers_with_exhausted_retries == 0 &&
+          running_health.successful_reauthentications == 0,
+          "health snapshot starts with empty reconnect metrics");
     check(running_health.queued_commands == 0 &&
           running_health.pending_commands == 0 &&
           running_health.queued_events == 0,
@@ -60,6 +65,11 @@ int main() {
           "health snapshot reports empty command queue after stop");
     check(stopped_health.uptime.count() >= 0,
           "health snapshot exposes non-negative service uptime");
+    check(stopped_health.reconnect_attempts == 0 &&
+          stopped_health.successful_reauthentications == 0 &&
+          stopped_health.scheduled_retries == 0 &&
+          stopped_health.peers_with_exhausted_retries == 0,
+          "terminal health snapshot retains counters and clears current retry gauges");
     check(!service.start(), "stopped service is terminal and cannot restart");
 
     dwe::world::ControlPlaneService removal_validation(make_manager());
