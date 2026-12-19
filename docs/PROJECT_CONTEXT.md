@@ -1207,3 +1207,13 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The test verifies target activation is blocked while the callback is incomplete, then activates only after the replication session scope is rebound. It continues with successor snapshot delivery, stale epoch-1 ACK rejection, epoch-2 ACK acceptance and contiguous successor delta application over loopback UDP.
 - This joins the coordinator and replication-session APIs in one in-process integration scenario. It still does not provide production client enumeration, a production host executable, durable cross-process authority, or a full world-state activation transaction. No local build was run; exact-HEAD CI is required before treating the test as verified.
 - Changes are on `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
+
+
+## 2026-12-20 update — bounded region replication interest registry
+
+- Added `RegionReplicationInterestRegistry`, a bounded host-side index from each active client identity to exactly one region scope and the reverse region-to-clients mapping. This matches the current `ReplicationSessionCoordinator` single-scope API; moving a client requires explicit unbind then bind.
+- Added global client and per-region capacity limits, stable numeric enumeration, idempotent same-scope bind, rejection of conflicting binds, explicit disconnect/unbind cleanup, and retryable `rebind_region()` that attempts all clients from a stable snapshot even if one callback fails.
+- Added unit coverage for capacity, reverse lookup, deterministic enumeration, partial failure/retry, and explicit reassignment. Registered the test in CMake.
+- Updated the authenticated loopback handoff integration fixture to enumerate the interested session through this registry and invoke the real `ReplicationSessionCoordinator::set_client_scope()` callback before target activation.
+- This is an in-memory bounded host helper, not a durable/distributed subscription store. The host still owns authenticated session lifecycle, serialized mutation, reconnect restoration, and production wiring. No local build was run; exact-HEAD CI is pending.
+- Changes remain on `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
