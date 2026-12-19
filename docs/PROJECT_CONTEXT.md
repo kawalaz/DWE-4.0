@@ -684,3 +684,12 @@ Design constraints:
 
 
 - Added `ControlPlanePeerState::Retiring` and worker-owned retiring-session tracking. Thread-safe peer-health snapshots now distinguish a session in TLS shutdown from a fully connected peer; the marker clears on disconnect, explicit peer removal, and worker shutdown.
+
+
+### Reciprocal TLS close_notify and integration test (2026-12-19)
+
+- Fixed clean peer-initiated TLS shutdown: `OpenSslMtlsConnection::read()` now preserves the SSL object after `SSL_ERROR_ZERO_RETURN`, allowing the channel/manager to send the reciprocal `close_notify`.
+- `OpenSslMtlsControlChannel::pump_read()` preserves the connection on a clean TLS close (but still closes on a truncated/partial application frame).
+- `OpenSslMtlsControlPlane::poll()` now recognizes clean peer `close_notify`, enters the bounded retiring state, and sends its own close notification on subsequent polls. Raw EOF/errors remain transport failures.
+- Added a loopback integration test using the existing real mTLS service/outbound reconnect fixture. It checks retirement start/completion events, visible `Retiring` health, reciprocal close notification at the accepting manager, automatic desired-peer reconnect, and updated reconnect/reauthentication metrics.
+- CI for exact current head is pending. No local build was run. The integration test must pass before treating graceful retirement as complete.
