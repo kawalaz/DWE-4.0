@@ -201,6 +201,15 @@ std::vector<ControlPlanePeerHealth> ControlPlaneService::peer_health() const {
     return published_peer_health_;
 }
 
+std::optional<AuthenticatedServerPeer> ControlPlaneService::authenticated_peer(
+    dwe::core::SessionId session) const {
+    if (session == 0) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    const auto it = published_authenticated_peers_.find(session);
+    return it == published_authenticated_peers_.end()
+        ? std::nullopt : std::optional<AuthenticatedServerPeer>(it->second);
+}
+
 ControlPlaneServiceHealth ControlPlaneService::health() const {
     std::lock_guard lock(mutex_);
     ControlPlaneServiceHealth snapshot;
@@ -940,8 +949,19 @@ void ControlPlaneService::run() noexcept {
                     [](const auto& left, const auto& right) {
                         return left.server.value < right.server.value;
                     });
+                std::unordered_map<dwe::core::SessionId, AuthenticatedServerPeer>
+                    authenticated_snapshot;
+                authenticated_snapshot.reserve(inbound_sessions_.size() +
+                                               authenticated_sessions_.size());
+                for (const auto& [session, server] : inbound_sessions_)
+                    authenticated_snapshot.emplace(
+                        session, AuthenticatedServerPeer{session, server});
+                for (const auto& [server, session] : authenticated_sessions_)
+                    authenticated_snapshot.emplace(
+                        session, AuthenticatedServerPeer{session, ServerID{server}});
                 std::lock_guard lock(mutex_);
                 published_peer_health_ = std::move(peer_snapshot);
+                published_authenticated_peers_ = std::move(authenticated_snapshot);
             }
 
             if (!batch.empty()) {
@@ -1033,6 +1053,7 @@ void ControlPlaneService::run() noexcept {
         published_scheduled_retries_ = 0;
         published_exhausted_retry_peers_ = 0;
         published_peer_health_.clear();
+        published_authenticated_peers_.clear();
         stopped_at_ = std::chrono::steady_clock::now();
         if (worker_failed)
             worker_failure_message_ =
