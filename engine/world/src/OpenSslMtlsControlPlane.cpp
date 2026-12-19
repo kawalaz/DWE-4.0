@@ -159,7 +159,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
     }
 
     const auto now = std::chrono::steady_clock::now();
-    std::vector<dwe::core::SessionId> remove;
+    std::vector<std::pair<dwe::core::SessionId, bool>> remove;
     remove.reserve(peers_.size());
     std::size_t event_bytes = 0;
     std::size_t frame_events = 0;
@@ -177,14 +177,14 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         auto& peer = found->second;
         if (peer.outbound && peer.connecting) {
             if (now - peer.accepted_at >= limits_.connect_timeout) {
-                remove.push_back(session);
+                remove.emplace_back(session, true);
                 ++result.rejected;
                 continue;
             }
             const auto connected = peer.pending_socket.finish_connect();
             if (connected == dwe::network::TcpSocketStatus::InProgress) continue;
             if (connected != dwe::network::TcpSocketStatus::Ok) {
-                remove.push_back(session);
+                remove.emplace_back(session, true);
                 ++result.rejected;
                 continue;
             }
@@ -194,46 +194,46 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
                 std::move(peer.pending_socket), client_context_, MtlsConnectionRole::Client,
                 limits_.channel, peer.server_name);
             if (!peer.channel->valid()) {
-                remove.push_back(session);
+                remove.emplace_back(session, false);
                 ++result.rejected;
                 continue;
             }
         }
         if (!peer.channel) {
-            remove.push_back(session);
+            remove.emplace_back(session, false);
             ++result.rejected;
             continue;
         }
         auto& channel = *peer.channel;
         if (!peer.authenticated) {
             if (now - peer.accepted_at >= limits_.handshake_timeout) {
-                remove.push_back(session);
+                remove.emplace_back(session, true);
                 ++result.rejected;
                 continue;
             }
             const auto handshake = channel.advance_handshake();
             if (handshake.status == MtlsIoStatus::Error ||
                 handshake.status == MtlsIoStatus::Closed) {
-                remove.push_back(session);
+                remove.emplace_back(session, false);
                 ++result.rejected;
                 continue;
             }
             if (handshake.status != MtlsIoStatus::Complete) continue;
 
             if (!channel.bind_authenticated_peer(registry_, session, identities_)) {
-                remove.push_back(session);
+                remove.emplace_back(session, false);
                 ++result.rejected;
                 continue;
             }
             const auto identity = registry_.authenticated_peer(session);
             if (!identity) {
-                remove.push_back(session);
+                remove.emplace_back(session, false);
                 ++result.rejected;
                 continue;
             }
             if (peer.outbound && identity->server != peer.expected_server) {
                 channel.close();
-                remove.push_back(session);
+                remove.emplace_back(session, false);
                 ++result.rejected;
                 continue;
             }
@@ -279,7 +279,8 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         }
     }
 
-    for (const auto session : remove) disconnect_peer(session, events, result);
+    for (const auto& [session, retryable] : remove)
+        disconnect_peer(session, events, result, retryable);
     return result;
 }
 
@@ -336,13 +337,20 @@ dwe::core::SessionId OpenSslMtlsControlPlane::allocate_session() noexcept {
 
 void OpenSslMtlsControlPlane::disconnect_peer(
     dwe::core::SessionId session, std::vector<ControlPlaneEvent>& events,
-    ControlPlanePollResult& result) {
+    ControlPlanePollResult& result, bool retryable) {
     const auto found = peers_.find(session);
     if (found == peers_.end()) return;
     if (found->second.authenticated) {
         events.push_back({ControlPlaneEventKind::PeerDisconnected,
                           session, found->second.server, {}});
         ++result.disconnected;
+    } else if (found->second.outbound) {
+        ControlPlaneEvent failed;
+        failed.kind = ControlPlaneEventKind::PeerConnectFailed;
+        failed.session = session;
+        failed.server = found->second.expected_server;
+        failed.retryable = retryable;
+        events.push_back(std::move(failed));
     }
     if (found->second.channel) found->second.channel->close();
     found->second.pending_socket.close();
