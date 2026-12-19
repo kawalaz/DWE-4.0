@@ -276,11 +276,16 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             if (!channel.bind_authenticated_peer(registry_, session, identities_, &identity_error)) {
                 const auto* tls = channel.native_ssl();
                 const long verify_result = tls ? SSL_get_verify_result(tls) : X509_V_OK;
+                const bool identity_mapping_error =
+                    identity_error.find("URI SAN") != std::string::npos ||
+                    identity_error.find("mapped") != std::string::npos;
                 const auto reason = verify_result != X509_V_OK
                     ? ControlPlaneFailureReason::CertificateVerification
-                    : (identity_error.find("certificate") != std::string::npos
-                        ? ControlPlaneFailureReason::PeerCertificate
-                        : ControlPlaneFailureReason::PeerIdentity);
+                    : (identity_mapping_error
+                        ? ControlPlaneFailureReason::PeerIdentity
+                        : (identity_error.find("certificate") != std::string::npos
+                            ? ControlPlaneFailureReason::PeerCertificate
+                            : ControlPlaneFailureReason::PeerIdentity));
                 schedule_remove(session, false, reason,
                     identity_error.empty() ? "peer identity validation failed" : identity_error);
                 ++result.rejected;
