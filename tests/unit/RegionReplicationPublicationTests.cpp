@@ -49,6 +49,43 @@ int main() {
           "region snapshot excludes entities owned by another region");
     check(outbox.queued({1}) > 0, "accepted region batch enters outbox");
 
+    auto queued_packets = outbox.drain({1});
+    check(queued_packets.size() == first.send.total_chunks,
+          "outbox retains every region envelope chunk");
+    if (!queued_packets.empty()) {
+        RegionReplicationEnvelopeView envelope;
+        check(RegionReplicationEnvelopeCodec::decode_for_epoch(
+                  queued_packets.front(), {800}, 1, envelope),
+              "queued packet carries the authorized region and ownership epoch");
+
+        ReplicationBatch decoded;
+        std::uint16_t chunk_index = 0;
+        std::uint16_t chunk_count = 0;
+        check(!envelope.payload.empty() &&
+              BinaryReplicationCodec::decode(
+                  envelope.payload, decoded, &chunk_index, &chunk_count),
+              "envelope payload remains a valid bounded DWRP chunk");
+        check(decoded.kind == ReplicationKind::Snapshot &&
+              decoded.sequence == first.batch.sequence,
+              "envelope preserves the inner replication batch identity");
+
+        check(!RegionReplicationEnvelopeCodec::decode_for_epoch(
+                  queued_packets.front(), {800}, 2, envelope),
+              "receiver-side epoch check rejects a stale owner envelope");
+        check(!RegionReplicationEnvelopeCodec::decode_for_epoch(
+                  queued_packets.front(), {801}, 1, envelope),
+              "receiver-side region check rejects a packet for another region");
+
+        auto malformed = queued_packets.front();
+        malformed[4] = 0xff; // unsupported envelope version
+        check(!RegionReplicationEnvelopeCodec::decode(malformed, envelope),
+              "envelope decoder rejects unsupported versions");
+        malformed = queued_packets.front();
+        malformed.pop_back();
+        check(!RegionReplicationEnvelopeCodec::decode(malformed, envelope),
+              "envelope decoder rejects truncated payloads");
+    }
+
     const auto queued_before_rejection = outbox.queued({1});
     const auto stale = queue_region_replication_batch(
         gate, {800}, {81}, 2, region_replication, {1},
