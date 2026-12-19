@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Added optional `DWE_WITH_MTLS` OpenSSL client/server TLS context configuration and a fail-closed authenticated peer registry. Peer binding requires a completed TLS handshake, verified certificate chain, both clientAuth/serverAuth EKUs and exactly one URI SAN mapped through an explicit allow-list to `ServerID`.
+- Added a dedicated optional CI build/test job for the mTLS adapter. TCP accept/connect, stream framing, deadlines, backpressure, certificate revocation and production cross-process handoff remain unimplemented.
+
+## Unreleased
+
 - Documented the separate TCP + OpenSSL mTLS control-plane architecture for server-to-server identity and handoff traffic; the datagram-oriented DWEP gameplay transport remains unchanged.
 - Added ADR-0007 and implementation requirements for certificate-chain validation, URI-SAN-to-ServerID mapping, bounded stream framing, backpressure and cross-process security tests.
 - No TLS implementation, certificate validation or production server authentication is included in this documentation-only step.
