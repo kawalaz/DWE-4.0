@@ -241,3 +241,7 @@ add_test(NAME dwe_region_handoff_coordinator_tests COMMAND dwe_region_handoff_co
 add_executable(dwe_region_handoff_wire_tests tests/unit/RegionHandoffWireTests.cpp)
 target_link_libraries(dwe_region_handoff_wire_tests PRIVATE dwe_world)
 add_test(NAME dwe_region_handoff_wire_tests COMMAND dwe_region_handoff_wire_tests)
+
+add_executable(dwe_server_control_frame_tests tests/unit/ServerControlFrameTests.cpp)
+target_link_libraries(dwe_server_control_frame_tests PRIVATE dwe_world)
+add_test(NAME dwe_server_control_frame_tests COMMAND dwe_server_control_frame_tests)
