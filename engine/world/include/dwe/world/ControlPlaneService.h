@@ -22,6 +22,8 @@ struct ControlPlaneServiceLimits {
     std::size_t command_capacity{1024};
     // Aggregate retained string/vector buffer capacities across queued and in-flight commands.
     std::size_t max_command_bytes{8u * 1024u * 1024u};
+    // Aggregate retained endpoint strings and map-entry overhead for desired outbound peers.
+    std::size_t max_desired_peer_bytes{1u * 1024u * 1024u};
     // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
     std::size_t event_capacity{2048};
     // Aggregate retained event memory, including frame payloads and bounded messages.
@@ -109,6 +111,7 @@ private:
     OpenSslMtlsControlPlaneLimits plane_limits_;
     // Worker-thread-owned desired outbound endpoints and active outbound sessions.
     std::unordered_map<std::uint64_t, DesiredPeer> desired_peers_;
+    std::size_t desired_peer_bytes_{0};
     std::unordered_map<std::uint64_t, dwe::core::SessionId> outbound_sessions_;
     OutboundPeerReconnectPolicy reconnect_policy_;
 
