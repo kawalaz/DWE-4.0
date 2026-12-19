@@ -25,7 +25,8 @@ struct MtlsIoResult {
 // Owns one already-connected non-blocking TCP socket and its SSL session.
 // SSL uses a custom BIO backed by TcpSocket; this avoids SSL_set_fd's int descriptor
 // narrowing on 64-bit Windows SOCKET values. The SSL_CTX remains caller-owned.
-// All methods must be called serially by the socket's I/O owner thread.
+// All methods must be called serially by the socket's I/O owner thread. Any registry
+// passed to bind_authenticated_peer must outlive this connection (or be unbound first).
 class OpenSslMtlsConnection {
 public:
     OpenSslMtlsConnection(dwe::network::TcpSocket&& socket, SSL_CTX* context,
