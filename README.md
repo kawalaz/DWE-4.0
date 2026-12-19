@@ -41,6 +41,8 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - DWHT provides bounded handoff message framing over the reliable-ordered `WorldSync` channel.
 - `RegionHandoffPeerDirectory` binds sessions only from an `IAuthenticatedServerTransport` identity assertion for that exact session.
 - The current DWEP/UDP server does not implement this interface. Missing identity evidence is rejected; do not enable inter-server handoff in production until a vetted mTLS/equivalent adapter is integrated.
+- The selected design is a separate TCP + OpenSSL mTLS control plane; TLS is not forced through the datagram-oriented gameplay `ITransport`. See [control-plane architecture](docs/architecture/inter-server-control-plane.md) and [ADR-0007](docs/decisions/ADR-0007-mtls-control-plane.md).
+- This is a design decision only: no TLS listener, certificate validation, TCP control channel or production server authentication has been implemented yet.
 - The player login authenticator, packet session tag, source IP and a claimed `ServerID` are not server identity proofs.
 
 ### Coordinated region handoff (0.8.0)
@@ -261,7 +263,7 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Important limitations
 
-- **No encryption, no server authentication, key and credentials readable by an on-path attacker** (see above and `security.md`).
+- **The DWEP gameplay data plane has no encryption or server authentication;** its session key and login credentials are readable by an on-path attacker. The separate inter-server mTLS control plane is not implemented yet (see `security.md` and [ADR-0007](docs/decisions/ADR-0007-mtls-control-plane.md)).
 - A flood beyond what the server can process (and beyond the global cookie budget) still delays *new* connections: unlimited
   forged Hellos cannot be told apart from real ones. Forged packets above the global verification budget (500 000/s) are shed
   unverified and then also hit genuine session packets, in proportion. Both degrade gracefully and no longer depend on the

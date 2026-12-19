@@ -1,3 +1,9 @@
+## Unreleased
+
+- Documented the separate TCP + OpenSSL mTLS control-plane architecture for server-to-server identity and handoff traffic; the datagram-oriented DWEP gameplay transport remains unchanged.
+- Added ADR-0007 and implementation requirements for certificate-chain validation, URI-SAN-to-ServerID mapping, bounded stream framing, backpressure and cross-process security tests.
+- No TLS implementation, certificate validation or production server authentication is included in this documentation-only step.
+
 ## 0.9.0 - Inter-Server Handoff Wire Transport
 
 - Added a bounded, versioned DWHT frame codec for handoff manifests, snapshot chunks, final deltas, ACK/NACK, abort and status messages.
