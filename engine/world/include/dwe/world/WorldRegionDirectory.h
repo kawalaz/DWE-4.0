@@ -119,7 +119,9 @@ public:
     // Older epochs and same-epoch owner conflicts are rejected; equal matching epochs
     // clear stale migration state, while newer epochs replace the local route.
     bool reconcile_authority(RegionID region, ServerID owner, std::uint64_t epoch) {
-        if (!region || !owner || epoch == 0 || !can_remain_owner(owner)) return false;
+        // A lease remains authoritative even when its owner is currently offline.
+        // Preserve the owner/epoch and let lookup() expose Unavailable until it recovers.
+        if (!region || !owner || epoch == 0 || !servers_.contains(owner.value)) return false;
         auto it = regions_.find(region.value);
         if (it == regions_.end()) {
             regions_.emplace(region.value,
