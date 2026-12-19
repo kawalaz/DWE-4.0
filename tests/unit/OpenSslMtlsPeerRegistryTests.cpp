@@ -573,6 +573,7 @@ int main() {
                     nullptr, client_context, client_registry,
                     service_identities, service_plane_limits);
                 dwe::core::SessionId client_session = 0;
+                std::vector<ControlPlaneEvent> client_events;
                 const auto answer_service_heartbeats = [&] {
                     for (const auto& event : client_events) {
                         if (event.kind != ControlPlaneEventKind::FrameReceived ||
@@ -590,7 +591,6 @@ int main() {
                       client_session != 0,
                       "dial the service listener using outbound mTLS");
 
-                std::vector<ControlPlaneEvent> client_events;
                 bool client_authenticated = false;
                 bool service_authenticated = false;
                 dwe::core::SessionId service_session = 0;
