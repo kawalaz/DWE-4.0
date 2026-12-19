@@ -1,6 +1,6 @@
-# DWE Foundation 0.8.0 - Coordinated Region Handoff
+# DWE Foundation 0.9.0 - Inter-Server Handoff Transport
 
-Current world replication milestone: **0.8.0 – Coordinated Region Handoff**. See [world replication architecture](docs/architecture/world-replication.md) for the snapshot transfer, source freeze, final-delta sequencing and authority-fencing lifecycle.
+Current world replication milestone: **0.9.0 – Inter-Server Handoff Transport**. See [world replication architecture](docs/architecture/world-replication.md) for the bounded DWHT message envelope and its authentication boundary.
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
