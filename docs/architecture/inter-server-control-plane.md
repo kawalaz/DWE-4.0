@@ -39,6 +39,12 @@ TLS provides an ordered byte stream, not application message boundaries. `Server
 
 DWHT can remain the logical handoff message schema where appropriate, but its current DWEP channel-size assumptions must be reviewed before reusing it over a stream. TLS record boundaries must never be treated as DWHT frame boundaries.
 
+## Outbound reconnect scheduling
+
+`OutboundPeerReconnectPolicy` is a deterministic, owner-thread utility for scheduling retries after outbound dial or authenticated-session failure. It uses capped exponential backoff (250 ms initial, 30 s default cap), per-`ServerID` state, and bounded deterministic jitter to avoid synchronized retry waves. A zero retry limit means unlimited retries; a nonzero limit caps scheduled retries. Successful authentication resets that peer's retry history. The policy does not perform socket I/O or own endpoint configuration: the future supervised service consumes due retries and invokes `connect_peer`.
+
+This separation is deliberate. The current `OpenSslMtlsControlPlane` still reports disconnects and accepts explicit dials; it does not autonomously reconnect peers. A service-level scheduler must own target host/port configuration, retry consumption, shutdown cancellation, and the distinction between transient transport failures and permanent identity/configuration failures. In particular, certificate identity mismatch and invalid local TLS configuration should not be retried indefinitely as if they were network outages.
+
 ## Threading and handoff integration
 
 Accept, TLS handshake, socket I/O and TLS shutdown must run away from the world simulation thread. Network workers validate framing and enqueue immutable authenticated events. The host drains those events on its serialized world/control-plane thread and invokes `RegionHandoffCoordinator` there.
