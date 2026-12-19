@@ -64,7 +64,7 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_write() {
 }
 
 ControlChannelResult OpenSslMtlsControlChannel::pump_read(
-    std::vector<ServerControlFrame>& completed) {
+    std::vector<ServerControlFrame>& completed, std::size_t max_frames_this_feed) {
     if (!connection_.valid()) return {ControlChannelStatus::Closed};
     if (!connection_.handshake_complete()) return {ControlChannelStatus::Error};
 
@@ -89,7 +89,8 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
     // Do not publish any frame from a feed until the entire read has passed validation.
     // The decoder may have emitted earlier frames before detecting a later bad frame.
     std::vector<ServerControlFrame> decoded;
-    if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes), decoded)) {
+    if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes),
+                       decoded, max_frames_this_feed)) {
         close();
         return {ControlChannelStatus::ProtocolError, result.bytes, 0,
                 result.ssl_error, result.native_error};
