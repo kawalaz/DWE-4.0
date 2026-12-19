@@ -107,10 +107,8 @@ void Server::poll() {
     now = clock_();
     manager_.update(now);
     flush_outgoing();
-    for (const auto& c : manager_.take_connected()) {
-        log("Session connected: id=" + std::to_string(c.session_id) + " player=" + std::to_string(c.player_id) + " endpoint=" +
-            c.endpoint.address + ":" + std::to_string(c.endpoint.port) + " active=" + std::to_string(manager_.active_sessions()));
-    }
+    // Connected-session events belong to the application. Do not drain take_connected() here:
+    // doing so would make them invisible to consumers such as replication/load-generation code.
 
     const auto& ms = manager_.stats();
     if (ms.sessions_expired != logged_expired_) {

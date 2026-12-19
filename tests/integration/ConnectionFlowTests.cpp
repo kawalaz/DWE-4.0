@@ -74,6 +74,13 @@ int main() {
         client.connect();
         Run run{server.get(), {&client}};
         check(run.pump_until(3000ms, [&] { return client.connected(); }), "handshake over real UDP");
+        // Server::poll() may run many times while the client completes its handshake, but it must
+        // not consume the connection event: it is an application-facing event, not a log message.
+        const auto connected_events = server->connections().take_connected();
+        check(connected_events.size() == 1, "connection event survives Server::poll()");
+        if (!connected_events.empty())
+            check(connected_events.front().session_id == client.session_id(),
+                  "connection event identifies the established client session");
         for (std::size_t i = 0; i < kChannelCount; ++i)
             check(client.send(static_cast<ChannelId>(i), std::vector<std::uint8_t>{static_cast<std::uint8_t>(i), 42}) == SendStatus::Ok, "send");
         std::vector<ChannelMessage> got;

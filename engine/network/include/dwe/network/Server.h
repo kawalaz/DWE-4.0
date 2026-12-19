@@ -64,6 +64,8 @@ public:
     void set_log(LogFn log) { log_ = std::move(log); }
     void set_verbose(bool verbose) { verbose_ = verbose; }
 
+    // Application-owned events (including take_connected()) remain available across poll() calls
+    // until the application explicitly drains them.
     ConnectionManager& connections() { return manager_; }
     const ConnectionManager& connections() const { return manager_; }
     const ServerStats& stats() const { return stats_; }
