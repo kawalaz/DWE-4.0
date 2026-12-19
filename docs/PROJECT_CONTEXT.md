@@ -706,7 +706,7 @@ Design constraints:
 - Server-context-only rotation does not retire outbound sessions. Inbound sessions are not enumerated or forcibly retired by this service; remote desired-peer services must reconnect them. This is not fleet-wide or zero-downtime rotation.
 - Updated architecture docs and service API comments. Added validation coverage for an excessive grace period and extended the real loopback mTLS integration test to verify rotation completion, graceful close_notify, old-session retirement, automatic reconnect and reauthentication metrics.
 - Implementation commits: 07abe9d (limits/header), 68ca30e (worker scheduling), 0870336 (API contract), 6a0360f (limits test), 84da149 (architecture docs), c11b444 and 21b5b81 (loopback integration coverage).
-- Exact-head CI is not yet verified. No local build was run. No PR or merge was created; master remains untouched.
+- At the time this implementation note was first written, exact-head CI was pending. It was subsequently verified on commit `eaa6d0d4423e84583d9ac4809dd32ca15392285f` by run `50521574463` (five required jobs passed; experimental GNS skipped). No local build was run. No PR or merge was created; master remains untouched.
 
 ### TLS rotation orchestration — exact-head verification (2026-12-19)
 
