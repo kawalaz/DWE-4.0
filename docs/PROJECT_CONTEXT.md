@@ -447,3 +447,13 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Expanded `ControlPlaneServiceTests.cpp` with four concurrent producers and a concurrent event consumer, checking one rejection event per accepted command; also added shutdown while producer threads are submitting and post-stop rejection checks. Tests use an unconnected session to avoid external network timing.
 - Updated architecture docs to state the default 1024-command aggregate bound.
 - New changes are committed sequentially on `feature/mtls-control-plane-service`. Exact-head CI has not yet been checked for these new commits. No local build was run. Branch remains divergent from master (35 ahead / 2 behind at the last comparison); do not merge blindly or create a PR without explicit request.
+
+
+### ControlPlaneService event memory budget (2026-12-19)
+- Previous exact-head concurrency stress CI passed: run #50486539568 for 74a483ed44332b5c90a6b5cc077fdd4ad45419e9 (GCC, Clang, MSVC, ASAN and mTLS OpenSSL; experimental GNS skipped).
+- Added ControlPlaneServiceLimits::max_event_bytes default 8 MiB and pending_event_bytes_ accounting. The budget counts event object storage, frame payload vector capacity and message string capacity.
+- Startup reserves bytes for the worst-case manager poll batch (max_event_bytes_per_poll plus manager/service event object overhead), one command rejection per command capacity (diagnostics capped at 512 bytes), and one worker-failure event. It also validates corresponding event count capacity and overflow-safe arithmetic.
+- Manager poll results are converted/accounted as a complete batch before enqueue; no partial batch is intentionally retained if accounting fails. drain_events releases the exact accounted capacity as events leave the queue.
+- Command byte accounting now uses string/vector capacities rather than sizes, so preallocated buffers cannot bypass the configured budget. Diagnostic truncation replaces oversized strings to release their prior allocation.
+- Added startup rejection test for an undersized event budget and made the concurrent test failure counter atomic (removes a test-side data race).
+- Exact-head CI for the new event-budget changes is pending; no local build was run. Branch remains feature/mtls-control-plane-service; no PR or merge created.
