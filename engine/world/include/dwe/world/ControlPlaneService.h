@@ -66,6 +66,12 @@ struct ControlPlaneServiceHealth {
     std::size_t pending_event_bytes{0};
     std::size_t desired_peers{0};
     std::size_t active_desired_peers{0};
+    // Cumulative retry dial attempts and successful re-authentications;
+    // scheduled/exhausted values are current peer gauges.
+    std::uint64_t reconnect_attempts{0};
+    std::uint64_t successful_reauthentications{0};
+    std::size_t scheduled_retries{0};
+    std::size_t peers_with_exhausted_retries{0};
     std::chrono::milliseconds uptime{0};
     std::string failure_message;
 };
@@ -152,6 +158,10 @@ private:
     std::size_t pending_event_bytes_{0};
     std::size_t published_desired_peers_{0};
     std::size_t published_active_desired_peers_{0};
+    std::uint64_t published_reconnect_attempts_{0};
+    std::uint64_t published_successful_reauthentications_{0};
+    std::size_t published_scheduled_retries_{0};
+    std::size_t published_exhausted_retry_peers_{0};
     std::chrono::steady_clock::time_point started_at_{};
     std::chrono::steady_clock::time_point stopped_at_{};
     std::string worker_failure_message_;
