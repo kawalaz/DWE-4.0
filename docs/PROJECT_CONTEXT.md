@@ -1149,3 +1149,33 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-HEAD CI is pending; no local build was run. Branch remains
   `feature/mtls-control-plane-service`; no PR or merge was created and
   `master` remains untouched.
+## 2026-12-20 update — epoch-scoped replication ACK/resync controls
+
+- CI #1002 for the first loopback resync follow-up failed to compile because
+  the test used the region-dispatcher status enum instead of
+  `ReplicationReceiveStatus`. Corrected in `28787d56cd5fb00240cbac9e453d0fb00f28ef74`;
+  exact-HEAD CI #1003 was started.
+- Inspection found a real handoff ambiguity: DWRA v1 ACK/resync frames carried
+  only a sequence. A region-local sequence can restart at one after ownership
+  changes, so a delayed old-owner ACK could match a successor's sequence-one
+  snapshot if routed to the successor's delivery tracker.
+- Added DWRA v2 scoped controls carrying region ID and ownership epoch; v1 remains
+  the 14-byte unscoped form for non-region replication. Region receivers stamp
+  their current authority scope on ACK/resync controls.
+- Added `ReplicationAckTracker::set_scope` and
+  `ReplicationSessionCoordinator::set_client_scope`. Scope changes reset the
+  application-delivery baseline, require a fresh snapshot, reject mismatched
+  region/epoch controls, and reject epoch rollback for the same region.
+- Added tests for v2 codec round-trip, old-epoch ACK/resync rejection, successor
+  ACK acceptance, scope reset and monotonic authority epochs. Extended the region
+  dispatcher UDP integration assertions to check region and epoch on controls.
+- Documented the host wiring requirement: set the coordinator scope after client
+  registration and before sending the new epoch snapshot. Full production host
+  orchestration is still outside this repository milestone.
+- Commits include `51d30337` (wire and tracker), `9f6ad042` (receiver scope),
+  `ac5034a4` (coordinator API), `aaff7b3f` (tracker tests), `1abb4372`
+  (dispatcher integration assertions), `a971d39f` (epoch rollback guard),
+  `b31a5bbc` (monotonicity test), and `5dda05ec` (architecture documentation).
+- CI for this scoped-control series is pending; no local build was run. Branch
+  remains `feature/mtls-control-plane-service`; no PR or merge was created and
+  `master` remains untouched.
