@@ -67,7 +67,7 @@ int main() {
               "decode multiple frames from one stream read");
 
         ServerControlFrameLimits tiny;
-        tiny.max_frame_bytes = 4;
+        tiny.max_frame_bytes = 16;
         ServerControlFrameDecoder bounded(tiny);
         auto oversized = *first_wire;
         oversized[8] = 0;
