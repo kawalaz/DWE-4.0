@@ -650,3 +650,13 @@ Design constraints:
 6. Keep existing sessions available during the grace period; after deadline, retire old sessions without exceeding peer/event/command memory limits.
 7. Test successful reauthentication, failed replacement, timeout, repeated rotation, peer removal during rotation, and shutdown races.
 8. Do not claim atomic fleet-wide certificate rollover, zero-downtime rotation, or forced inbound reauthentication. Those require coordination/protocol support beyond local context swapping.
+
+
+### Follow-up design review — TLS session retirement
+
+- A review of `OpenSslMtlsControlPlane::close_peer()` and `OpenSslMtlsControlChannel::close()` found that administrative close currently removes the peer immediately and closes the underlying TLS connection; it does not drive `SSL_shutdown()` to completion or guarantee TLS `close_notify`.
+- Therefore the planned context-rotation reauthentication milestone must not simply call `close_peer()` and label that operation graceful.
+- Updated `docs/architecture/inter-server-control-plane.md` to record the limitation and the required sequence.
+- Next implementation should add a bounded non-blocking TLS shutdown state machine in connection/channel/manager: retiring state, bounded per-poll shutdown progress, WANT_READ/WANT_WRITE handling, finite deadline, peer registry cleanup, and explicit queued-frame drain/discard policy.
+- Only after that should service-level rotation snapshot exact pre-rotation session IDs and schedule their retirement after a grace period. Replacement sessions must not be retired accidentally. Outbound desired peers can reconnect through the existing retry policy; inbound peers rely on the remote side's retry behavior.
+- This is a design/documentation clarification only; no graceful session retirement or reauthentication code has been implemented.
