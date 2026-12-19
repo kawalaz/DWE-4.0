@@ -2,6 +2,7 @@
 #include "dwe/network/Server.h"
 #include "dwe/network/UdpTransport.h"
 #include "dwe/world/RegionReplicationClientDispatcher.h"
+#include "dwe/world/RegionAuthorityUpdate.h"
 #include "dwe/world/ReplicationWire.h"
 
 #include <chrono>
@@ -148,10 +149,30 @@ int main() {
     }), "dispatcher rejects envelope for a different region");
     check(applied == 1, "wrong-region envelope never reaches application callback");
 
-    check(dispatcher.update_authority(region, epoch + 1),
-          "dispatcher accepts trusted authority epoch update");
-    check(dispatcher.last_applied_sequence() == 0 && !dispatcher.initialized(),
-          "authority update resets receiver sequence state");
+    std::vector<std::uint8_t> authority_update;
+    check(RegionAuthorityUpdateCodec::encode({region, epoch + 1}, authority_update),
+          "authority update codec encodes a non-zero region epoch");
+    check(server.send(client.session_id(), ChannelId::WorldSync, authority_update) == SendStatus::Ok,
+          "server queues authority update on the ordered WorldSync stream");
+    const auto stale_snapshot = make_envelope(region, epoch, ReplicationKind::Snapshot, 2);
+    check(server.send(client.session_id(), ChannelId::WorldSync, stale_snapshot) == SendStatus::Ok,
+          "server queues an old-epoch snapshot after the authority update");
+    const auto new_owner_snapshot = make_envelope(region, epoch + 1,
+                                                   ReplicationKind::Snapshot, 1);
+    check(server.send(client.session_id(), ChannelId::WorldSync, new_owner_snapshot) == SendStatus::Ok,
+          "server queues the new owner's snapshot after the authority update");
+    check(pump([&] {
+        dispatch_result = dispatcher.dispatch(apply);
+        return dispatcher.initialized() && dispatcher.ownership_epoch() == epoch + 1;
+    }), "dispatcher applies ordered authority update and new-owner snapshot");
+    check(dispatch_result.authority_updates_applied == 1 &&
+              dispatch_result.rejected_envelopes == 1,
+          "dispatcher applies the epoch update before rejecting the stale snapshot");
+    check(dispatcher.last_applied_sequence() == 1 && applied == 2,
+          "new epoch starts from a fresh snapshot sequence baseline");
+
+    check(!dispatcher.update_authority(region, epoch),
+          "dispatcher rejects a stale out-of-band authority update");
 
     client.disconnect();
     pump([&] { return client.state() == ClientState::Closed; }, 1500ms);
