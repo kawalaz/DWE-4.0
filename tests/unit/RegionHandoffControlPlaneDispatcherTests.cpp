@@ -1,7 +1,9 @@
 #include "dwe/world/RegionHandoffControlPlaneDispatcher.h"
+#include "dwe/world/RegionHandoffReplicationCodec.h"
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 using namespace dwe::world;
@@ -50,6 +52,45 @@ int main() {
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
+
+    // Final-delta payload codec round-trips bounded replication changes.
+    ReplicationBatch source_delta;
+    source_delta.kind = ReplicationKind::Delta;
+    source_delta.sequence = 14;
+    ReplicatedEntity changed;
+    changed.id = {501};
+    changed.type = EntityType::Vehicle;
+    changed.state.revision = 9;
+    changed.state.position = {1.5, -2.0, 3.25};
+    changed.state.velocity = {0.5, 0.0, -0.5};
+    source_delta.entities.push_back(changed);
+    source_delta.despawns.push_back({502});
+    auto delta_bytes = RegionHandoffReplicationCodec::encode_delta(source_delta);
+    check(delta_bytes.has_value(), "encode bounded replication delta");
+    ReplicationBatch decoded_delta;
+    check(delta_bytes && RegionHandoffReplicationCodec::decode_delta(
+              *delta_bytes, source_delta.sequence, decoded_delta),
+          "decode bounded replication delta");
+    check(decoded_delta.kind == ReplicationKind::Delta && decoded_delta.sequence == 14 &&
+          decoded_delta.entities.size() == 1 && decoded_delta.entities[0].id == EntityID{501} &&
+          decoded_delta.entities[0].state.position.y == -2.0 &&
+          decoded_delta.despawns.size() == 1 && decoded_delta.despawns[0] == EntityID{502},
+          "replication delta round-trip preserves updates and despawns");
+    auto duplicate_delta = source_delta;
+    duplicate_delta.despawns.push_back({501});
+    check(!RegionHandoffReplicationCodec::encode_delta(duplicate_delta),
+          "reject entity update and despawn collision");
+    if (delta_bytes) {
+        auto malformed_delta = *delta_bytes;
+        malformed_delta.push_back(0);
+        check(!RegionHandoffReplicationCodec::decode_delta(
+                  malformed_delta, source_delta.sequence, decoded_delta),
+              "reject trailing bytes in replication delta");
+    }
+    auto invalid_delta = source_delta;
+    invalid_delta.entities[0].state.position.x = std::numeric_limits<double>::quiet_NaN();
+    check(!RegionHandoffReplicationCodec::encode_delta(invalid_delta),
+          "reject non-finite replication state");
 
     TestIdentitySource identities;
     identities.peers.emplace(42, AuthenticatedServerPeer{42, {10}});
