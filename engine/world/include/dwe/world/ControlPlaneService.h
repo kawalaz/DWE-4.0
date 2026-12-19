@@ -82,6 +82,11 @@ struct ControlPlaneServiceHealth {
     std::size_t pending_command_bytes{0};
     std::size_t queued_events{0};
     std::size_t pending_event_bytes{0};
+    // Lifetime counters/high-water marks for bounded-queue operational diagnostics.
+    std::uint64_t command_admission_rejections{0};
+    std::uint64_t command_execution_rejections{0};
+    std::size_t event_queue_high_watermark{0};
+    std::size_t event_bytes_high_watermark{0};
     std::size_t desired_peers{0};
     std::size_t active_desired_peers{0};
     // Cumulative retry dial attempts and successful re-authentications;
@@ -179,6 +184,10 @@ private:
     std::size_t pending_command_count_{0};
     std::deque<ControlPlaneServiceEvent> events_;
     std::size_t pending_event_bytes_{0};
+    std::uint64_t command_admission_rejections_{0};
+    std::uint64_t command_execution_rejections_{0};
+    std::size_t event_queue_high_watermark_{0};
+    std::size_t event_bytes_high_watermark_{0};
     std::size_t published_desired_peers_{0};
     std::size_t published_active_desired_peers_{0};
     std::uint64_t published_reconnect_attempts_{0};
