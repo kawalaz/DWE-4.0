@@ -332,3 +332,10 @@ send result means queue admission only, not remote delivery or client applicatio
 The helper does not enumerate interested sessions, persist leases, or coordinate
 migration itself. The publication unit test verifies that the old owner is fenced and
 the new owner can publish the committed epoch.
+
+
+## Ordered region authority handoff over loopback UDP
+
+The region replication integration test now exercises the client authority transition through a real loopback UDP session. It first applies an epoch-1 snapshot and receives its application ACK, commits the in-process region lease transfer from server 91 to server 92, then queues DWLU(epoch 2) and the successor's fresh snapshot in the same bounded outbox priority lane. The test sends those packets on reliable-ordered `WorldSync`, deliberately places an epoch-1 snapshot after DWLU, and verifies that the dispatcher advances to epoch 2, rejects the stale envelope, and applies the successor snapshot with a reset sequence baseline.
+
+This verifies the client-visible ordering/fencing path and the outbox ordering contract together over the actual UDP session. It does not implement production host orchestration, durable cross-process lease storage, reconnect bootstrap, or crash-safe exactly-once handoff. The lease/coordinator in this test are in-process fixtures. A host must still enumerate affected sessions, commit authority durably before publication, enqueue DWLU and the first successor snapshot on the same serialized world thread and priority lane, and recover clients that miss the authority update through a trusted reconnect/bootstrap or resync path.
