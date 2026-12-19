@@ -1,6 +1,7 @@
 #include "dwe/world/RegionHandoffControlPlaneDispatcher.h"
 #include "dwe/world/RegionHandoffReplicationCodec.h"
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -110,6 +111,94 @@ int main() {
           "encode a valid delta larger than one DWHT frame");
     check(!RegionHandoffReplicationCodec::encode_final_delta_payload(oversized_delta),
           "reject final-delta payload that cannot fit one DWHT frame");
+
+
+    // Large final deltas are split into bounded DWHT fragments and reassembled
+    // out of order under global/per-peer memory quotas.
+    auto delta_chunks = RegionHandoffFinalDeltaChunkCodec::encode(oversized_delta);
+    check(delta_chunks && delta_chunks->size() == 2,
+          "fragment a delta that exceeds the single-frame budget");
+    RegionHandoffFinalDeltaAssembler assembler;
+    RegionHandoffFinalDeltaAssemblyResult assembled;
+    if (delta_chunks && delta_chunks->size() == 2) {
+        RegionHandoffWireMessage fragment;
+        fragment.kind = RegionHandoffMessageKind::FinalDeltaChunk;
+        fragment.transfer_id = 901;
+        fragment.sender = {10};
+        fragment.target = {20};
+        fragment.region = {7};
+        fragment.source_epoch = 3;
+        fragment.message_sequence = 1;
+        fragment.payload = (*delta_chunks)[1];
+        auto encoded_fragment = RegionHandoffWireCodec::encode(fragment);
+        RegionHandoffWireMessage decoded_fragment;
+        check(encoded_fragment && RegionHandoffWireCodec::decode(*encoded_fragment, decoded_fragment),
+              "validate and decode final-delta fragment wire envelope");
+        auto first_result = assembler.accept(42, decoded_fragment);
+        check(first_result.status == RegionHandoffFinalDeltaAssemblyStatus::Accepted,
+              "accept out-of-order final-delta fragment");
+        check(assembler.buffered_bytes() > 0 && assembler.active_transfers() == 1,
+              "reserve bounded reassembly storage");
+        check(assembler.accept(42, decoded_fragment).status ==
+                  RegionHandoffFinalDeltaAssemblyStatus::Rejected,
+              "reject duplicate final-delta fragment");
+        fragment.message_sequence = 2;
+        fragment.payload = (*delta_chunks)[0];
+        encoded_fragment = RegionHandoffWireCodec::encode(fragment);
+        check(encoded_fragment && RegionHandoffWireCodec::decode(*encoded_fragment, decoded_fragment),
+              "decode remaining final-delta fragment");
+        assembled = assembler.accept(42, decoded_fragment);
+        check(assembled.status == RegionHandoffFinalDeltaAssemblyStatus::Complete &&
+              assembled.delta_sequence == oversized_delta.sequence,
+              "complete final-delta reassembly after all fragments arrive");
+        ReplicationBatch reassembled_delta;
+        check(RegionHandoffReplicationCodec::decode_delta(
+                  assembled.encoded_delta, assembled.delta_sequence, reassembled_delta) &&
+              reassembled_delta.entities.size() == oversized_delta.entities.size(),
+              "decode reassembled replication delta");
+        check(assembler.buffered_bytes() == 0 && assembler.active_transfers() == 0,
+              "release reassembly reservation after completion");
+    }
+
+    RegionHandoffFinalDeltaAssemblyLimits tiny_assembly_limits;
+    tiny_assembly_limits.max_buffered_bytes = 64;
+    tiny_assembly_limits.max_buffered_bytes_per_peer = 64;
+    RegionHandoffFinalDeltaAssembler quota_assembler(tiny_assembly_limits);
+    if (delta_chunks && !delta_chunks->empty()) {
+        RegionHandoffWireMessage fragment;
+        fragment.kind = RegionHandoffMessageKind::FinalDeltaChunk;
+        fragment.transfer_id = 902;
+        fragment.sender = {10};
+        fragment.target = {20};
+        fragment.region = {7};
+        fragment.source_epoch = 3;
+        fragment.message_sequence = 1;
+        fragment.payload = delta_chunks->front();
+        check(quota_assembler.accept(42, fragment).status ==
+                  RegionHandoffFinalDeltaAssemblyStatus::Rejected &&
+              quota_assembler.buffered_bytes() == 0,
+              "reject fragment transfer before allocation when byte quota is too small");
+    }
+
+    RegionHandoffFinalDeltaAssembler expiry_assembler;
+    if (delta_chunks && !delta_chunks->empty()) {
+        RegionHandoffWireMessage fragment;
+        fragment.kind = RegionHandoffMessageKind::FinalDeltaChunk;
+        fragment.transfer_id = 903;
+        fragment.sender = {10};
+        fragment.target = {20};
+        fragment.region = {7};
+        fragment.source_epoch = 3;
+        fragment.message_sequence = 1;
+        fragment.payload = delta_chunks->front();
+        const auto now = RegionHandoffFinalDeltaAssembler::Clock::now();
+        check(expiry_assembler.accept(42, fragment, now).status ==
+                  RegionHandoffFinalDeltaAssemblyStatus::Accepted,
+              "begin a partial final-delta assembly");
+        check(expiry_assembler.expire(now + std::chrono::seconds(11)) == 1 &&
+              expiry_assembler.buffered_bytes() == 0,
+              "expire incomplete final-delta assembly and release memory");
+    }
 
     auto invalid_delta = source_delta;
     invalid_delta.entities[0].state.position.x = std::numeric_limits<double>::quiet_NaN();
