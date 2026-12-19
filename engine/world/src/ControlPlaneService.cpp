@@ -42,7 +42,7 @@ ControlPlaneService::~ControlPlaneService() { stop(); }
 
 std::size_t ControlPlaneService::manager_event_reserve_bytes() const noexcept {
     const auto manager_events = plane_limits_.max_events_per_poll +
-                                2 * plane_limits_.max_peers;
+                                3 * plane_limits_.max_peers;
     if (manager_events > std::numeric_limits<std::size_t>::max() /
                              sizeof(ControlPlaneServiceEvent))
         return std::numeric_limits<std::size_t>::max();
@@ -84,11 +84,12 @@ bool ControlPlaneService::start() {
         service_limits_.max_command_bytes == 0 ||
         service_limits_.max_desired_peer_bytes == 0 ||
         service_limits_.max_event_bytes == 0 ||
-        service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() ||
+        service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() || !service_limits_.heartbeat.valid() ||
+        service_limits_.heartbeat.max_peers < peers ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
         return false;
     }
-    const auto manager_events = poll_events + 2 * peers;
+    const auto manager_events = poll_events + 3 * peers;
     std::size_t required_event_count = 0;
     if (!checked_add(service_limits_.command_capacity, manager_events,
                      required_event_count) ||
@@ -170,6 +171,7 @@ ControlPlaneServiceHealth ControlPlaneService::health() const {
     snapshot.active_desired_peers = published_active_desired_peers_;
     snapshot.reconnect_attempts = published_reconnect_attempts_;
     snapshot.successful_reauthentications = published_successful_reauthentications_;
+    snapshot.heartbeat_timeouts = published_heartbeat_timeouts_;
     snapshot.scheduled_retries = published_scheduled_retries_;
     snapshot.peers_with_exhausted_retries = published_exhausted_retry_peers_;
     snapshot.failure_message = worker_failure_message_;
@@ -268,11 +270,15 @@ void ControlPlaneService::run() noexcept {
     bool worker_failed = false;
     std::uint64_t reconnect_attempts = 0;
     std::uint64_t successful_reauthentications = 0;
+    std::uint64_t heartbeat_timeouts = 0;
+    ControlPlaneHeartbeatMonitor heartbeat_monitor(service_limits_.heartbeat);
     const auto publish_reconnect_health = [this, &reconnect_attempts,
-                                           &successful_reauthentications] {
+                                           &successful_reauthentications,
+                                           &heartbeat_timeouts] {
         std::lock_guard lock(mutex_);
         published_reconnect_attempts_ = reconnect_attempts;
         published_successful_reauthentications_ = successful_reauthentications;
+        published_heartbeat_timeouts_ = heartbeat_timeouts;
         published_scheduled_retries_ = reconnect_policy_.scheduled_retry_count();
         published_exhausted_retry_peers_ = reconnect_policy_.exhausted_peer_count();
     };
@@ -290,7 +296,7 @@ void ControlPlaneService::run() noexcept {
                 wake_.wait_for(lock, service_limits_.poll_interval, [this, valid_reserve,
                     combined_reserve] {
                     const auto manager_events = plane_limits_.max_events_per_poll +
-                                                2 * plane_limits_.max_peers;
+                                                3 * plane_limits_.max_peers;
                     return stopping_ || (valid_reserve && !commands_.empty() &&
                         events_.size() <= service_limits_.event_capacity -
                             service_limits_.command_capacity - manager_events - 1 &&
@@ -427,7 +433,7 @@ void ControlPlaneService::run() noexcept {
             {
                 std::lock_guard lock(mutex_);
                 const auto required = plane_limits_.max_events_per_poll +
-                                      2 * plane_limits_.max_peers;
+                                      3 * plane_limits_.max_peers;
                 const auto reserve_bytes = manager_event_reserve_bytes();
                 may_poll = events_.size() <= service_limits_.event_capacity -
                                                    required - 1 &&
@@ -441,6 +447,67 @@ void ControlPlaneService::run() noexcept {
             std::vector<ControlPlaneEvent> batch;
             control_plane_->poll(batch);
             const auto retry_now = OutboundPeerReconnectPolicy::Clock::now();
+
+            // Heartbeat frames are consumed by the service and never leak into the
+            // host event stream. All authenticated peers (inbound and outbound) are
+            // monitored; only desired outbound peers participate in reconnect policy.
+            std::vector<ControlPlaneEvent> application_batch;
+            application_batch.reserve(batch.size() + plane_limits_.max_peers);
+            for (auto& event : batch) {
+                if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
+                    if (!heartbeat_monitor.authenticated(event.session, event.server, retry_now)) {
+                        if (control_plane_->close_peer(event.session))
+                            application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
+                                event.session, event.server, {}});
+                    } else {
+                        application_batch.push_back(std::move(event));
+                    }
+                    continue;
+                }
+                if (event.kind == ControlPlaneEventKind::PeerDisconnected ||
+                    event.kind == ControlPlaneEventKind::PeerConnectFailed) {
+                    heartbeat_monitor.disconnected(event.session);
+                    application_batch.push_back(std::move(event));
+                    continue;
+                }
+                if (event.kind != ControlPlaneEventKind::FrameReceived ||
+                    event.frame.kind != ServerControlFrameKind::Heartbeat) {
+                    application_batch.push_back(std::move(event));
+                    continue;
+                }
+
+                ServerControlFrame response;
+                const auto frame_result = heartbeat_monitor.on_frame(
+                    event.session, event.frame, &response, retry_now);
+                if (frame_result == ControlPlaneHeartbeatFrameResult::PongRequired) {
+                    if (!control_plane_->queue(event.session, response) &&
+                        control_plane_->close_peer(event.session)) {
+                        heartbeat_monitor.disconnected(event.session);
+                        application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
+                            event.session, event.server, {}});
+                    }
+                } else if (frame_result == ControlPlaneHeartbeatFrameResult::Invalid &&
+                           control_plane_->close_peer(event.session)) {
+                    heartbeat_monitor.disconnected(event.session);
+                    application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
+                        event.session, event.server, {}});
+                }
+                // A valid pong is consumed; a valid ping is answered above.
+            }
+
+            for (const auto& action : heartbeat_monitor.poll(retry_now)) {
+                if (!action.timed_out &&
+                    control_plane_->queue(action.session, action.frame))
+                    continue;
+                if (control_plane_->close_peer(action.session)) {
+                    if (action.timed_out) ++heartbeat_timeouts;
+                    heartbeat_monitor.disconnected(action.session);
+                    application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
+                        action.session, action.server, {}});
+                }
+            }
+            batch.swap(application_batch);
+
             for (const auto& event : batch) {
                 const auto key = event.server.value;
                 auto active = desired_sessions_.find(key);
@@ -589,6 +656,7 @@ void ControlPlaneService::run() noexcept {
     desired_peer_bytes_ = 0;
     desired_sessions_.clear();
     authenticated_sessions_.clear();
+    heartbeat_monitor.clear();
     reconnect_policy_.clear();
 
     {
@@ -597,6 +665,7 @@ void ControlPlaneService::run() noexcept {
         published_active_desired_peers_ = 0;
         published_reconnect_attempts_ = reconnect_attempts;
         published_successful_reauthentications_ = successful_reauthentications;
+        published_heartbeat_timeouts_ = heartbeat_timeouts;
         published_scheduled_retries_ = 0;
         published_exhausted_retry_peers_ = 0;
         published_peer_health_.clear();
