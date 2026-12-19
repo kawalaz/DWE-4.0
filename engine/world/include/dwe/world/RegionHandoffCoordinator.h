@@ -23,6 +23,7 @@ public:
     using DeltaApplyFn = std::function<bool(const ReplicationBatch&)>;
     using SourceFn = std::function<bool()>;
     using TargetActivateFn = std::function<bool()>;
+    using AuthorityCommittedFn = std::function<bool(RegionID, ServerID, std::uint64_t)>;
 
     RegionHandoffCoordinator(RegionMigrationCoordinator& migration,
                              RegionStateTransferReceiver& receiver)
@@ -111,13 +112,23 @@ public:
     }
 
     // Once authority is fenced, rollback to the old owner is deliberately forbidden.
-    bool commit_authority() {
-        if (phase_ == RegionHandoffPhase::AuthorityCommitted ||
-            phase_ == RegionHandoffPhase::Activated) return true;
-        if (phase_ != RegionHandoffPhase::FinalDeltaStaged) return false;
-        if (!migration_.commit_migration(region_, source_, target_, source_epoch_))
+    // The optional callback is the host's serialized hook for rebinding every interested
+    // client's region replication coordinator to the committed epoch. If it fails after
+    // the lease transfer, the handoff stays committed and the callback can be retried.
+    bool commit_authority(const AuthorityCommittedFn& notify_clients = {}) {
+        if (phase_ == RegionHandoffPhase::FinalDeltaStaged) {
+            if (!migration_.commit_migration(region_, source_, target_, source_epoch_))
+                return false;
+            phase_ = RegionHandoffPhase::AuthorityCommitted;
+        } else if (phase_ != RegionHandoffPhase::AuthorityCommitted &&
+                   phase_ != RegionHandoffPhase::Activated) {
             return false;
-        phase_ = RegionHandoffPhase::AuthorityCommitted;
+        }
+
+        if (notify_clients && !authority_commit_notified_) {
+            if (!notify_clients(region_, target_, source_epoch_ + 1)) return false;
+            authority_commit_notified_ = true;
+        }
         return true;
     }
 
@@ -167,6 +178,7 @@ private:
     std::uint64_t source_epoch_{0};
     std::uint64_t snapshot_sequence_{0};
     std::uint64_t last_delta_sequence_{0};
+    bool authority_commit_notified_{false};
 };
 
 } // namespace dwe::world
