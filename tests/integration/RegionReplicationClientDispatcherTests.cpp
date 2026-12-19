@@ -124,8 +124,10 @@ int main() {
     }), "server receives application ACK from dispatcher");
     check(received_controls.size() == 1 &&
               received_controls.front().kind == ReplicationControlKind::Acknowledgement &&
-              received_controls.front().sequence == 1,
-          "dispatcher ACK identifies the applied sequence");
+              received_controls.front().sequence == 1 &&
+              received_controls.front().region == region &&
+              received_controls.front().ownership_epoch == epoch,
+          "dispatcher ACK identifies the applied sequence and authority epoch");
 
     const auto gap = make_envelope(region, epoch, ReplicationKind::Delta, 3);
     check(server.send(client.session_id(), ChannelId::WorldSync, gap) == SendStatus::Ok,
@@ -137,8 +139,10 @@ int main() {
     check(pump([&] { return received_controls.size() >= 2; }),
           "server receives dispatcher resync request");
     check(received_controls.back().kind == ReplicationControlKind::ResyncRequest &&
-              received_controls.back().sequence == 2,
-          "resync request asks for the next missing sequence");
+              received_controls.back().sequence == 2 &&
+              received_controls.back().region == region &&
+              received_controls.back().ownership_epoch == epoch,
+          "resync request identifies the missing sequence and authority epoch");
 
     const auto wrong_region = make_envelope(RegionID{72}, epoch,
                                             ReplicationKind::Snapshot, 2);
@@ -332,8 +336,10 @@ int main() {
         check(reconnect_pump([&] { return received_controls.size() >= 3; }),
               "server receives application ACK for reconnect bootstrap snapshot");
         check(received_controls.back().kind == ReplicationControlKind::Acknowledgement &&
-                  received_controls.back().sequence == 1,
-              "reconnected session ACKs its bootstrap snapshot");
+                  received_controls.back().sequence == 1 &&
+                  received_controls.back().region == region &&
+                  received_controls.back().ownership_epoch == epoch + 1,
+              "reconnected session ACKs its bootstrap snapshot in the current epoch");
         reconnect_client.disconnect();
         reconnect_pump([&] { return reconnect_client.state() == ClientState::Closed; }, 1500ms);
     } else {
