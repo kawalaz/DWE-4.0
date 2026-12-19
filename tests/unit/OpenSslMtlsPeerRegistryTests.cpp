@@ -111,11 +111,12 @@ bool write_crl_file(const std::filesystem::path& path, X509_CRL* crl) {
     return ok;
 }
 
-X509* make_peer_certificate(EVP_PKEY* key, X509* ca, EVP_PKEY* ca_key) {
+X509* make_peer_certificate(EVP_PKEY* key, X509* ca, EVP_PKEY* ca_key,
+                           long serial = 2) {
     X509* certificate = X509_new();
     if (!certificate) return nullptr;
     X509_set_version(certificate, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(certificate), 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(certificate), serial);
     X509_gmtime_adj(X509_getm_notBefore(certificate), -60);
     X509_gmtime_adj(X509_getm_notAfter(certificate), 3600);
     X509_set_pubkey(certificate, key);
@@ -267,13 +268,22 @@ int main() {
     const auto cert_path = temp / ("dwe-mtls-peer-" + suffix + ".pem");
     const auto key_path = temp / ("dwe-mtls-key-" + suffix + ".pem");
     const auto crl_path = temp / ("dwe-mtls-crl-" + suffix + ".pem");
+    const auto rotated_cert_path = temp / ("dwe-mtls-rotated-peer-" + suffix + ".pem");
+    const auto rotated_key_path = temp / ("dwe-mtls-rotated-key-" + suffix + ".pem");
     EVP_PKEY* ca_key = make_ec_key();
     EVP_PKEY* peer_key = make_ec_key();
     X509* ca_certificate = ca_key ? make_ca_certificate(ca_key) : nullptr;
     X509* peer_certificate = peer_key && ca_certificate && ca_key
         ? make_peer_certificate(peer_key, ca_certificate, ca_key) : nullptr;
+    EVP_PKEY* rotated_peer_key = make_ec_key();
+    X509* rotated_peer_certificate = rotated_peer_key && ca_certificate && ca_key
+        ? make_peer_certificate(rotated_peer_key, ca_certificate, ca_key, 3) : nullptr;
     const bool pem_ok = ca_key && peer_key && ca_certificate && peer_certificate &&
         write_pem_files(ca_path, cert_path, key_path, ca_certificate, peer_certificate, peer_key);
+    const bool rotated_pem_ok = rotated_peer_key && rotated_peer_certificate &&
+        write_pem_files(ca_path, rotated_cert_path, rotated_key_path,
+                        ca_certificate, rotated_peer_certificate, rotated_peer_key);
+    check(rotated_pem_ok, "generate replacement client certificate with the same ServerID identity");
     check(pem_ok, "generate test CA and server-to-server peer certificate");
     X509_CRL* revocation_list = pem_ok
         ? make_revocation_list(ca_certificate, ca_key, peer_certificate) : nullptr;
@@ -288,9 +298,21 @@ int main() {
 
         SSL_CTX* server_context = SSL_CTX_new(TLS_server_method());
         SSL_CTX* client_context = SSL_CTX_new(TLS_client_method());
+        SSL_CTX* rotated_server_context = SSL_CTX_new(TLS_server_method());
+        SSL_CTX* rotated_client_context = SSL_CTX_new(TLS_client_method());
+        OpenSslMtlsConfig rotated_client_config = config;
+        rotated_client_config.certificate_chain_file = rotated_cert_path.string();
+        rotated_client_config.private_key_file = rotated_key_path.string();
+        OpenSslMtlsConfig rotated_server_config = config;
+        rotated_server_config.revocation_list_file = crl_path.string();
         const bool contexts_ok = server_context && client_context &&
+            rotated_server_context && rotated_client_context && rotated_pem_ok && crl_file_ok &&
             OpenSslMtlsPeerRegistry::configure_server_context(server_context, config) &&
-            OpenSslMtlsPeerRegistry::configure_client_context(client_context, config);
+            OpenSslMtlsPeerRegistry::configure_client_context(client_context, config) &&
+            OpenSslMtlsPeerRegistry::configure_server_context(
+                rotated_server_context, rotated_server_config) &&
+            OpenSslMtlsPeerRegistry::configure_client_context(
+                rotated_client_context, rotated_client_config);
         check(contexts_ok, "configure TLS endpoints with explicit CA and mutual certificates");
 
         if (contexts_ok) {
@@ -918,8 +940,12 @@ int main() {
                       retirement_health.successful_reauthentications == 2,
                       "health metrics count graceful retirement reconnect and reauthentication");
 
-                check(reconnect_service.rotate_tls_contexts(nullptr, client_context),
-                      "queue client TLS context rotation for automatic peer reauthentication");
+                std::string rotation_context_error;
+                check(reconnect_acceptor.rotate_contexts(
+                          rotated_server_context, nullptr, &rotation_context_error),
+                      "install server context that rejects the old client certificate via CRL");
+                check(reconnect_service.rotate_tls_contexts(nullptr, rotated_client_context),
+                      "queue replacement client context and certificate for automatic peer reauthentication");
                 bool rotation_reported = false;
                 bool rotation_retired_old_session = false;
                 bool rotation_reauthenticated = false;
@@ -1221,6 +1247,8 @@ int main() {
         }
         if (server_context) SSL_CTX_free(server_context);
         if (client_context) SSL_CTX_free(client_context);
+        if (rotated_server_context) SSL_CTX_free(rotated_server_context);
+        if (rotated_client_context) SSL_CTX_free(rotated_client_context);
     }
 
     if (pem_ok && crl_file_ok) {
@@ -1277,8 +1305,10 @@ int main() {
     }
 
     X509_CRL_free(revocation_list);
+    X509_free(rotated_peer_certificate);
     X509_free(peer_certificate);
     X509_free(ca_certificate);
+    EVP_PKEY_free(rotated_peer_key);
     EVP_PKEY_free(peer_key);
     EVP_PKEY_free(ca_key);
     std::error_code remove_error;
@@ -1286,6 +1316,8 @@ int main() {
     std::filesystem::remove(cert_path, remove_error);
     std::filesystem::remove(key_path, remove_error);
     std::filesystem::remove(crl_path, remove_error);
+    std::filesystem::remove(rotated_cert_path, remove_error);
+    std::filesystem::remove(rotated_key_path, remove_error);
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "OpenSSL mTLS registry tests: PASS\n";
