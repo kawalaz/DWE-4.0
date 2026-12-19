@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.8 - Per-client Backpressure
+# DWE Foundation 0.5.9 - Fair Multi-client Dispatch
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -17,6 +17,13 @@ The first standalone world-replication foundation is available as `dwe_world`:
 
 The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
+
+### Fair multi-client dispatch (0.5.9)
+
+- `ReplicationOutbox::dispatch_all` schedules configured clients in stable round-robin order.
+- Per-client packet budgets prevent one busy client from consuming the entire dispatch pass; a total packet budget caps work per tick.
+- A transport rejection retains that client's packet and ends only its turn. The scheduler continues dispatching other clients.
+- The round-robin cursor rotates between calls to avoid persistent preference for the lowest client ID.
 
 ### Sustained replication workload and telemetry (0.5.7)
 
