@@ -68,7 +68,7 @@ ck(queue_replication_batch(lifecycle_outbox,lifecycle_manager,{81},lifecycle_sna
 ck(lifecycle_entities.update(lifecycle_entity,{20,0,0}),"mutate replicated entity");
 auto lifecycle_delta=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
 ck(lifecycle_delta.kind==ReplicationKind::Delta&&lifecycle_delta.entities.size()==1&&lifecycle_delta.entities[0].state.revision==2,"entity revision change appears in delta");
-ReplicationOutbox lifecycle_reject;ck(lifecycle_reject.configure({81},100000,1),"tiny lifecycle outbox configure");
+ReplicationOutbox lifecycle_reject;ck(lifecycle_reject.configure({81},100000,dwe::core::kMaxChannelDataSize,dwe::core::kMaxChannelDataSize),"capacity-limited lifecycle outbox configure");ck(lifecycle_reject.enqueue({81},ReplicationPriority::Low,std::vector<std::uint8_t>(dwe::core::kMaxChannelDataSize,0x7f)),"fill lifecycle outbox to its configured byte capacity");
 auto lifecycle_refused=queue_replication_batch(lifecycle_reject,lifecycle_manager,{81},lifecycle_delta);
 ck(lifecycle_refused.status==dwe::network::SendStatus::QueueFull&&lifecycle_reject.queued({81})==0,"delta admission rejection leaves outbox empty");
 auto lifecycle_retry=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
