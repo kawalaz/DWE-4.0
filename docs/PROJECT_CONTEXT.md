@@ -844,3 +844,24 @@ Design constraints:
   `b23760bced921967b57e16f33e75ced83ae6260a`, and
   `c519fc66b05dcf12de116c13464d350197c11977`. Exact-head CI is pending; no local
   build was run. No PR or merge; `master` remains untouched.
+
+
+### Region routing startup readiness gate
+
+- Added `RegionRoutingBootstrap.h`: bounded per-advance driving of paginated lease
+  reconciliation, with configurable page size, page budget per host update, and bounded
+  rejected-region diagnostic samples.
+- Startup readiness remains closed while reconciliation is in progress. `Ready` is
+  published only after the complete keyset scan succeeds with zero rejected leases.
+  Unknown owners, authority read failures and invalid/non-progressing pages fail closed.
+- The host can explicitly call `start()` to reset and retry. A completed scan can be
+  interleaved with other host work using `advance()`; no single call is allowed to
+  process more than the configured page budget.
+- Added tests for multi-update readiness, fail-closed unknown owners, bounded rejection
+  diagnostics and an empty authority registry.
+- Important integration boundary: the host must gate listener/session/region admission
+  on `status().ready()`; this class does not directly control server listeners. Ready
+  means the local route directory is reconstructed, not that every region owner is
+  online or that the paginated scan was a global snapshot.
+- Commit sequence: `584c49313cc9ebfd269e45f0bfef2d81ab7f4ed0`,
+  `c84b6df28c0ef395c5ace2c13a409ad70d862265`. CI pending; no local build run.
