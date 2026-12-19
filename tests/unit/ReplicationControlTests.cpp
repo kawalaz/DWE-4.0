@@ -79,6 +79,18 @@ int main() {
     check(process_replication_control(tracker, ClientID{999}, control_message) ==
               ReplicationControlStatus::Malformed,
           "malformed payload is rejected before client lookup");
+    control_message.data = ReplicationControlCodec::encode(
+        {ReplicationControlKind::Acknowledgement, 3});
+    check(process_replication_control(tracker, ClientID{999}, control_message) ==
+              ReplicationControlStatus::Rejected,
+          "unknown client application ACK rejected");
+    control_message.data = ReplicationControlCodec::encode(
+        {ReplicationControlKind::ResyncRequest, 4});
+    check(process_replication_control(tracker, ClientID{7}, control_message) ==
+              ReplicationControlStatus::ResyncRequested,
+          "Control-channel resync request is processed");
+    check(tracker.snapshot_required(ClientID{7}),
+          "processed resync request marks client snapshot-required");
     check(tracker.remove_client(ClientID{7}), "client removed");
     check(tracker.snapshot_required(ClientID{7}), "removed client is treated as unknown");
 
