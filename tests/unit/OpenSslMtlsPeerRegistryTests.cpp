@@ -569,6 +569,12 @@ int main() {
                                           &dial_session, &outbound_error) &&
                       dial_session != 0,
                       "start non-blocking outbound TCP dial with an expected server identity");
+                dwe::core::SessionId duplicate_session = 0;
+                check(!dialer.connect_peer("127.0.0.1", acceptor.listening_port(),
+                                           ServerID{10}, "localhost",
+                                           &duplicate_session, &outbound_error) &&
+                      duplicate_session == 0,
+                      "reject a duplicate outbound dial to the same expected ServerID");
 
                 std::vector<ControlPlaneEvent> dial_events;
                 std::vector<ControlPlaneEvent> accept_events;
