@@ -51,9 +51,11 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
 
 bool OpenSslMtlsControlPlane::connect_peer(
     const std::string& host, std::uint16_t port, ServerID expected_server,
-    std::string server_name, dwe::core::SessionId* session, std::string* error) {
+    std::string server_name, dwe::core::SessionId* session, std::string* error,
+    bool* retryable) {
     if (error) error->clear();
     if (session) *session = 0;
+    if (retryable) *retryable = false;
     const int verify_mode = client_context_ ? SSL_CTX_get_verify_mode(client_context_) : 0;
     const bool client_identity_ready = client_context_ &&
         SSL_CTX_get0_certificate(client_context_) != nullptr &&
@@ -88,6 +90,7 @@ bool OpenSslMtlsControlPlane::connect_peer(
     const auto status = socket.connect(host, port, &native_error);
     if (status != dwe::network::TcpSocketStatus::Ok &&
         status != dwe::network::TcpSocketStatus::InProgress) {
+        if (retryable) *retryable = true;
         if (error) *error = "outbound TCP connection could not be started (native error " +
                             std::to_string(native_error) + ")";
         return false;
