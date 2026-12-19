@@ -116,6 +116,10 @@ if(DWE_WITH_MTLS)
     add_executable(dwe_mtls_reconnect_policy_tests tests/unit/OutboundPeerReconnectPolicyTests.cpp)
     target_link_libraries(dwe_mtls_reconnect_policy_tests PRIVATE dwe_world)
     add_test(NAME dwe_mtls_reconnect_policy_tests COMMAND dwe_mtls_reconnect_policy_tests)
+
+    add_executable(dwe_mtls_control_plane_service_tests tests/unit/ControlPlaneServiceTests.cpp)
+    target_link_libraries(dwe_mtls_control_plane_service_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_control_plane_service_tests COMMAND dwe_mtls_control_plane_service_tests)
 endif()
 
 add_executable(dwe_tests tests/unit/PacketTests.cpp)
