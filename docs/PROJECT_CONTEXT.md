@@ -693,3 +693,6 @@ Design constraints:
 - `OpenSslMtlsControlPlane::poll()` now recognizes clean peer `close_notify`, enters the bounded retiring state, and sends its own close notification on subsequent polls. Raw EOF/errors remain transport failures.
 - Added a loopback integration test using the existing real mTLS service/outbound reconnect fixture. It checks retirement start/completion events, visible `Retiring` health, reciprocal close notification at the accepting manager, automatic desired-peer reconnect, and updated reconnect/reauthentication metrics.
 - CI for exact current head is pending. No local build was run. The integration test must pass before treating graceful retirement as complete.
+
+
+- Follow-up hardening: a pending application write can also be the first OpenSSL operation to observe peer `close_notify`. The write path now preserves SSL state on `SSL_ERROR_ZERO_RETURN`, and the manager enters reciprocal shutdown instead of misclassifying it as abrupt transport loss.
