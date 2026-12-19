@@ -4,6 +4,7 @@
 #include "dwe/world/RegionReplicationClientDispatcher.h"
 #include "dwe/world/RegionAuthorityUpdate.h"
 #include "dwe/world/ReplicationWire.h"
+#include "dwe/world/RegionReplicationServerBridge.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -85,7 +86,7 @@ int main() {
     if (!client.connected()) return EXIT_FAILURE;
 
     constexpr RegionID region{71};
-    constexpr std::uint64_t epoch = 12;
+    constexpr std::uint64_t epoch = 1;
     RegionReplicationClientDispatcher dispatcher(client, region, epoch);
 
     std::vector<ReplicationControlMessage> received_controls;
@@ -149,18 +150,76 @@ int main() {
     }), "dispatcher rejects envelope for a different region");
     check(applied == 1, "wrong-region envelope never reaches application callback");
 
-    std::vector<std::uint8_t> authority_update;
-    check(RegionAuthorityUpdateCodec::encode({region, epoch + 1}, authority_update),
-          "authority update codec encodes a non-zero region epoch");
-    check(server.send(client.session_id(), ChannelId::WorldSync, authority_update) == SendStatus::Ok,
-          "server queues authority update on the ordered WorldSync stream");
-    const auto stale_snapshot = make_envelope(region, epoch, ReplicationKind::Snapshot, 2);
-    check(server.send(client.session_id(), ChannelId::WorldSync, stale_snapshot) == SendStatus::Ok,
-          "server queues an old-epoch snapshot after the authority update");
-    const auto new_owner_snapshot = make_envelope(region, epoch + 1,
-                                                   ReplicationKind::Snapshot, 1);
-    check(server.send(client.session_id(), ChannelId::WorldSync, new_owner_snapshot) == SendStatus::Ok,
-          "server queues the new owner's snapshot after the authority update");
+    // Exercise the server publication gate and the same bounded outbox used for
+    // successor snapshots, then deliver those packets through the real loopback UDP
+    // session consumed by RegionReplicationClientDispatcher.
+    RegionAuthority authority;
+    WorldRegionDirectory directory;
+    RegionMigrationCoordinator migration(authority, directory);
+    check(directory.register_server({91}), "register old region owner");
+    check(directory.register_server({92}), "register successor region owner");
+    check(migration.assign_region(region, {91}), "assign initial region authority");
+    RegionRoutingBootstrap bootstrap(migration);
+    bootstrap.start();
+    check(bootstrap.advance().ready(), "region routing bootstrap is ready");
+    RegionRoutingAdmissionGate gate(bootstrap, migration);
+
+    check(migration.begin_migration(region, {91}, {92}, epoch),
+          "begin authority transfer after initial snapshot");
+    check(migration.commit_migration(region, {91}, {92}, epoch),
+          "commit new region owner before publishing DWLU");
+
+    ReplicationOutbox outbox;
+    check(outbox.configure({1}, 1024 * 1024, 1024 * 1024),
+          "configure bounded server replication outbox");
+    check(queue_region_authority_update(
+              gate, region, {92}, epoch + 1, outbox, {1},
+              ReplicationPriority::Normal) == SendStatus::Ok,
+          "successor queues DWLU after committed authority transfer");
+
+    EntityRegistry region_entities;
+    const auto successor_entity = region_entities.create(
+        EntityType::Actor, {1}, region, {15.0, 0.0, 3.0});
+    SpatialHashGrid region_spatial(10.0);
+    check(region_spatial.upsert(successor_entity, {15.0, 0.0, 3.0}),
+          "index successor-owned entity for initial snapshot");
+    ReplicationManager successor_replication;
+    check(successor_replication.add_client({1}, {0, 0, 0}, 100),
+          "configure successor region replication client");
+    check(successor_replication.force_snapshot({1}),
+          "handoff requires a fresh successor snapshot");
+    const auto successor = queue_region_replication_batch(
+        gate, region, {92}, epoch + 1, successor_replication, {1},
+        region_entities, region_spatial, outbox, ReplicationPriority::Normal);
+    check(successor.complete() && successor.batch.kind == ReplicationKind::Snapshot,
+          "successor queues its first snapshot behind DWLU");
+
+    const auto ordered_packets = outbox.drain({1});
+    check(ordered_packets.size() == 2,
+          "server outbox contains DWLU followed by successor snapshot");
+    if (ordered_packets.size() == 2) {
+        RegionAuthorityUpdate queued_update;
+        check(RegionAuthorityUpdateCodec::decode(ordered_packets[0], queued_update) &&
+                  queued_update.region == region &&
+                  queued_update.ownership_epoch == epoch + 1,
+              "first outbox packet is the committed authority update");
+        RegionReplicationEnvelopeView queued_snapshot;
+        check(RegionReplicationEnvelopeCodec::decode_for_epoch(
+                  ordered_packets[1], region, epoch + 1, queued_snapshot),
+              "second outbox packet is fenced to the successor epoch");
+        check(server.send(client.session_id(), ChannelId::WorldSync,
+                          ordered_packets[0]) == SendStatus::Ok,
+              "loopback server queues DWLU on reliable-ordered WorldSync");
+        check(server.send(client.session_id(), ChannelId::WorldSync,
+                          make_envelope(region, epoch, ReplicationKind::Snapshot, 2)) ==
+                  SendStatus::Ok,
+              "old owner's queued snapshot is placed after DWLU for stale rejection");
+        check(server.send(client.session_id(), ChannelId::WorldSync,
+                          ordered_packets[1]) == SendStatus::Ok,
+              "loopback server queues successor snapshot after the stale packet");
+    } else {
+        check(false, "cannot exercise loopback handoff without both ordered outbox packets");
+    }
     check(pump([&] {
         dispatch_result = dispatcher.dispatch(apply);
         return dispatcher.initialized() && dispatcher.ownership_epoch() == epoch + 1;
