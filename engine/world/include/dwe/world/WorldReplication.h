@@ -53,7 +53,19 @@ struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
 class RegionAuthority{
 public:
  bool assign(RegionID r,ServerID s){if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
- bool transfer(RegionID r,ServerID expected,ServerID next){auto i=leases_.find(r.value);if(i==leases_.end()||i->second.owner!=expected||!next)return false;i->second.owner=next;++i->second.epoch;return true;}
+ bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const{
+  auto i=leases_.find(r.value);
+  return i!=leases_.end()&&i->second.owner==expected&&i->second.epoch==expected_epoch&&
+         next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max();
+ }
+ bool transfer(RegionID r,ServerID expected,ServerID next){
+  auto i=leases_.find(r.value);
+  return i!=leases_.end()&&transfer(r,expected,i->second.epoch,next);
+ }
+ bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next){
+  if(!can_transfer(r,expected,expected_epoch,next))return false;
+  auto&i=leases_.at(r.value);i.owner=next;++i.epoch;return true;
+ }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
  std::optional<RegionLease> lease(RegionID r)const{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
 private:std::unordered_map<std::uint64_t,RegionLease>leases_;
