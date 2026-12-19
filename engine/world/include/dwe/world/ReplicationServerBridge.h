@@ -63,8 +63,12 @@ inline ReplicationSendResult queue_replication_batch(
     ClientID client,
     const ReplicationBatch& batch,
     ReplicationPriority priority = ReplicationPriority::Normal) {
-    auto chunks = BinaryReplicationCodec::encode(batch);
     ReplicationSendResult result;
+    if (!replication.can_commit(client, batch)) {
+        result.status = dwe::network::SendStatus::Failed;
+        return result;
+    }
+    auto chunks = BinaryReplicationCodec::encode(batch);
     result.total_chunks = chunks.size();
     if (!outbox.enqueue_batch(client, priority, std::move(chunks))) {
         result.status = dwe::network::SendStatus::QueueFull;
