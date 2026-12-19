@@ -97,10 +97,20 @@ public:
     std::size_t pending_batches() const noexcept { return receiver_->pending_batches(); }
     std::size_t pending_bytes() const noexcept { return receiver_->pending_bytes(); }
     std::optional<ReplicationControlMessage> acknowledgement() const {
-        return receiver_->acknowledgement();
+        auto message = receiver_->acknowledgement();
+        if (message) {
+            message->region = region_;
+            message->ownership_epoch = ownership_epoch_;
+        }
+        return message;
     }
     std::optional<ReplicationControlMessage> take_resync_request() {
-        return receiver_->take_resync_request();
+        auto message = receiver_->take_resync_request();
+        if (message) {
+            message->region = region_;
+            message->ownership_epoch = ownership_epoch_;
+        }
+        return message;
     }
 
 private:
