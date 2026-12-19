@@ -611,13 +611,36 @@ void ControlPlaneService::run() noexcept {
                     if (heartbeat_timeout) {
                         ++diagnostics.heartbeat_timeout_count;
                         diagnostics.last_failure = ControlPlanePeerFailureKind::HeartbeatTimeout;
+                        diagnostics.last_failure_reason = ControlPlaneFailureReason::None;
+                        diagnostics.last_ssl_error = 0;
+                        diagnostics.last_native_error = 0;
+                        diagnostics.last_openssl_error = 0;
+                        diagnostics.last_certificate_verify_result = X509_V_OK;
                         diagnostics.last_failure_message =
                             "peer missed the heartbeat response deadline";
                     } else {
                         ++diagnostics.disconnect_count;
-                        diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectionLost;
-                        diagnostics.last_failure_message =
-                            "authenticated control-plane session disconnected";
+                        if (event.failure_reason != ControlPlaneFailureReason::None) {
+                            diagnostics.last_failure = peer_failure_kind(event.failure_reason);
+                            diagnostics.last_failure_reason = event.failure_reason;
+                            diagnostics.last_ssl_error = event.ssl_error;
+                            diagnostics.last_native_error = event.native_error;
+                            diagnostics.last_openssl_error = event.openssl_error;
+                            diagnostics.last_certificate_verify_result =
+                                event.certificate_verify_result;
+                            diagnostics.last_failure_message = event.diagnostic.empty()
+                                ? "authenticated control-plane session disconnected"
+                                : event.diagnostic;
+                        } else {
+                            diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectionLost;
+                            diagnostics.last_failure_reason = ControlPlaneFailureReason::None;
+                            diagnostics.last_ssl_error = 0;
+                            diagnostics.last_native_error = 0;
+                            diagnostics.last_openssl_error = 0;
+                            diagnostics.last_certificate_verify_result = X509_V_OK;
+                            diagnostics.last_failure_message =
+                                "authenticated control-plane session disconnected";
+                        }
                     }
                     diagnostics.last_failure_retryable = true;
                     diagnostics.last_failure_at = retry_now;
