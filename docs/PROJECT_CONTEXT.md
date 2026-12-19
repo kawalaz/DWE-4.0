@@ -481,7 +481,7 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 
 ### ControlPlaneService reconnect integration (2026-12-19)
 - `ControlPlaneServiceLimits` now carries `OutboundPeerReconnectLimits`; invalid retry settings reject service startup.
-- A successful `connect_peer()` command registers a bounded desired outbound endpoint keyed by `ServerID`. Desired endpoints and active outbound session IDs are owned exclusively by the service I/O thread.
+- A successful `connect_peer()` command registers a bounded desired outbound endpoint keyed by `ServerID`. Desired endpoints and active session IDs for those peers (whether the connection was initiated inbound or outbound) are owned exclusively by the service I/O thread.
 - Authenticated outbound `PeerDisconnected` events schedule capped exponential retry with deterministic bounded jitter. Successful outbound `PeerAuthenticated` resets retry history. Pre-authentication `PeerConnectFailed` schedules a retry only when the manager marks the failure retryable.
 - Immediate TCP connect errors and temporary peer-capacity exhaustion are classified retryable; invalid TLS context, TLS handshake/protocol errors, and identity mismatch are permanent. TLS handshake timeout and in-progress TCP connect timeout are retryable.
 - Automatic retries are consumed once on the I/O thread; immediate retry failures schedule the next backoff. Desired peer count is bounded by `max_peers`, and the set is cleared on shutdown. There is not yet a per-peer remove/disable API; service stop clears all desired peers.
