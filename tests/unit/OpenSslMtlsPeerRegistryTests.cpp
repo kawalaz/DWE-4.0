@@ -66,6 +66,46 @@ X509* make_ca_certificate(EVP_PKEY* key) {
     return certificate;
 }
 
+X509_CRL* make_revocation_list(X509* ca, EVP_PKEY* ca_key, X509* revoked_certificate) {
+    X509_CRL* crl = X509_CRL_new();
+    X509_REVOKED* revoked = X509_REVOKED_new();
+    ASN1_TIME* revoked_at = ASN1_TIME_new();
+    const bool prepared = crl && revoked && revoked_at &&
+        X509_CRL_set_version(crl, 1) == 1 &&
+        X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca)) == 1 &&
+        X509_gmtime_adj(X509_CRL_getm_lastUpdate(crl), -60) != nullptr &&
+        X509_gmtime_adj(X509_CRL_getm_nextUpdate(crl), 3600) != nullptr &&
+        ASN1_INTEGER_set(X509_REVOKED_get0_serialNumber(revoked), 2) == 1;
+    // The revoked entry owns a copy of the certificate serial and an explicit
+    // revocation timestamp; the CRL is signed by the issuing CA.
+    ASN1_INTEGER* serial = revoked_certificate
+        ? ASN1_INTEGER_dup(X509_get_serialNumber(revoked_certificate)) : nullptr;
+    const bool entry_ok = prepared && serial &&
+        X509_REVOKED_set_serialNumber(revoked, serial) == 1 &&
+        X509_gmtime_adj(revoked_at, -30) != nullptr &&
+        X509_REVOKED_set_revocationDate(revoked, revoked_at) == 1;
+    ASN1_INTEGER_free(serial);
+    ASN1_TIME_free(revoked_at);
+    if (!entry_ok || X509_CRL_add0_revoked(crl, revoked) != 1) {
+        X509_REVOKED_free(revoked);
+        X509_CRL_free(crl);
+        return nullptr;
+    }
+    revoked = nullptr;
+    if (X509_CRL_sort(crl) != 1 || X509_CRL_sign(crl, ca_key, EVP_sha256()) <= 0) {
+        X509_CRL_free(crl);
+        return nullptr;
+    }
+    return crl;
+}
+
+bool write_crl_file(const std::filesystem::path& path, X509_CRL* crl) {
+    BIO* file = BIO_new_file(path.string().c_str(), "w");
+    const bool ok = file && crl && PEM_write_bio_X509_CRL(file, crl) == 1;
+    BIO_free(file);
+    return ok;
+}
+
 X509* make_peer_certificate(EVP_PKEY* key, X509* ca, EVP_PKEY* ca_key) {
     X509* certificate = X509_new();
     if (!certificate) return nullptr;
