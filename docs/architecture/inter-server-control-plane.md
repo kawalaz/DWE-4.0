@@ -2,9 +2,9 @@
 
 ## Purpose and current status
 
-The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation now provides OpenSSL client/server context configuration and a peer registry that accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. No TCP listener or stream I/O runtime exists yet.
+The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation provides OpenSSL client/server context configuration, a verified peer registry, a non-blocking TCP/TLS connection primitive and (on the current feature branch) a bounded framed control channel. The registry accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. A listener, multi-peer manager and production control-plane service do not exist yet.
 
-A first non-blocking connection primitive now exists on the feature branch: `OpenSslMtlsConnection` owns an already-connected `TcpSocket`, drives `SSL_do_handshake` incrementally, exposes non-blocking TLS read/write/shutdown steps, and uses a custom OpenSSL BIO backed by `TcpSocket`. The custom BIO avoids passing a 64-bit Windows `SOCKET` through OpenSSL's `SSL_set_fd(int)` interface. It can bind the verified peer identity to `OpenSslMtlsPeerRegistry` after handshake and unbind it when the connection closes. This is a transport primitive, not yet a complete listener or production control-plane service.
+`OpenSslMtlsConnection` is now on master. It owns an already-connected `TcpSocket`, drives `SSL_do_handshake` incrementally, exposes non-blocking TLS read/write/shutdown steps, and uses a custom OpenSSL BIO backed by `TcpSocket`. The custom BIO avoids passing a 64-bit Windows `SOCKET` through OpenSSL's `SSL_set_fd(int)` interface. It can bind the verified peer identity to `OpenSslMtlsPeerRegistry` after handshake and unbind it when the connection closes. The current feature branch adds `OpenSslMtlsControlChannel`, which applies bounded DWSC frame encoding/decoding and a capped outbound queue over this TLS stream. Neither class is a listener or a complete multi-peer control-plane service.
 
 The next implementation is a dedicated TCP + mutual TLS (mTLS) control plane. This is separate from gameplay traffic:
 
@@ -33,7 +33,7 @@ TLS provides an ordered byte stream, not application message boundaries. `Server
 
 - handle partial header and payload reads (implemented by the incremental decoder);
 - reject unsupported versions, unknown message kinds and lengths above the configured maximum before allocation (implemented);
-- cap per-peer and global buffered bytes, pending frames and concurrent peers (the codec caps frame size and frames emitted per feed; connection-wide/global accounting remains pending);
+- cap per-peer and global buffered bytes, pending frames and concurrent peers (the decoder caps frame size and frames emitted per feed; the current TLS control channel caps each connection's outbound frame count and queued bytes; global accounting and concurrent-peer limits remain pending);
 - apply read/write deadlines and bounded backpressure;
 - close peers on protocol violations without allowing unbounded error responses.
 
