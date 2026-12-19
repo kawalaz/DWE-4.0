@@ -80,12 +80,29 @@ int main() {
     check(directory.set_server_availability({2}, ServerAvailability::Online),
           "target returns online");
 
-    // Commit can be retried while target remains staged; activation can also be retried.
-    check(handoff.commit_authority(), "retry authority commit");
-    check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted, "authority committed phase");
+    // Authority commit and client replication-scope rebinding are separate retryable
+    // steps: after the lease is fenced, a failed host callback must not roll authority back.
+    int scope_bind_attempts = 0;
+    check(!handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
+        ++scope_bind_attempts;
+        return region == RegionID{7} && owner == ServerID{2} && epoch == 2 && false;
+    }), "failed client scope binding is reported after authority commit");
+    check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted,
+          "failed client binding keeps the committed authority phase");
     lease = authority.lease({7});
     check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
           "new owner fenced at next epoch");
+    bool clients_rebound = false;
+    check(handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
+        ++scope_bind_attempts;
+        clients_rebound = region == RegionID{7} && owner == ServerID{2} && epoch == 2;
+        return clients_rebound;
+    }), "retry client scope binding after authority commit");
+    check(clients_rebound && scope_bind_attempts == 2,
+          "host callback receives committed region, owner and next epoch exactly until success");
+    check(handoff.commit_authority([](RegionID, ServerID, std::uint64_t) {
+        return false;
+    }), "successful client scope binding is not repeated");
     check(!handoff.abort([] { return true; }), "cannot roll back after authority fence");
     check(!handoff.activate_target([] { return false; }), "failed activation remains retryable");
     check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted,
