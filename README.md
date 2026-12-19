@@ -1,5 +1,7 @@
 # DWE Foundation 0.6.1 - Coordinated Region Migration
 
+Current world replication milestone: **0.7.0 – Region State Handoff**. See [world replication architecture](docs/architecture/world-replication.md) for the bounded transfer protocol and its remaining production integration requirements.
+
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
 

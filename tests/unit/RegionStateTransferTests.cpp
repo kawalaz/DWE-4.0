@@ -1,0 +1,129 @@
+#include "dwe/world/RegionStateTransfer.h"
+
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+using namespace dwe::world;
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+
+    EntityRegistry registry;
+    const auto a = registry.create(EntityType::Player, {3}, {7}, {1.25, 2.5, 3.75});
+    const auto b = registry.create(EntityType::Vehicle, {3}, {7}, {-4, 5, 6});
+    const auto outside = registry.create(EntityType::Actor, {3}, {8}, {0, 0, 0});
+    check(registry.update(a, {9, 8, 7}, {1, 2, 3}), "update source entity");
+    const auto exported = registry.snapshot_region({7});
+    check(exported.size() == 2 && exported[0].id.value < exported[1].id.value,
+          "region snapshot is filtered and deterministic");
+
+    RegionStateTransferLimits limits;
+    limits.max_entities = 8;
+    limits.max_payload_bytes = 4096;
+    limits.max_chunks = 128;
+    limits.max_chunk_bytes = 64;
+    limits.timeout = std::chrono::milliseconds(100);
+    auto captured = capture_region_state(registry, {7}, {10}, 4, 12, limits);
+    check(captured && captured->entities.size() == exported.size(), "capture validated region snapshot");
+    if (!captured) return 1;
+    auto snapshot = *captured;
+    auto package = make_region_state_transfer(snapshot, {20}, limits);
+    check(package.has_value(), "encode bounded transfer package");
+    if (!package) return 1;
+    check(package->chunks.size() > 1, "payload split into multiple chunks");
+
+    RegionStateTransferReceiver receiver({20}, {10}, 4, limits);
+    auto wrong = package->manifest;
+    wrong.target = {21};
+    check(!receiver.begin(wrong, now), "reject wrong target");
+    wrong = package->manifest;
+    wrong.source_epoch = 3;
+    check(!receiver.begin(wrong, now), "reject stale source epoch");
+    check(receiver.begin(package->manifest, now), "begin valid transfer");
+
+    const auto first = std::span<const std::uint8_t>(package->chunks[0]);
+    check(receiver.accept_chunk(0, first, now) == RegionTransferChunkStatus::Accepted,
+          "accept first chunk");
+    check(receiver.accept_chunk(0, first, now) == RegionTransferChunkStatus::Duplicate,
+          "identical duplicate is idempotent");
+    bool activated = false;
+    check(!receiver.activate([&](const RegionStateSnapshot&) { activated = true; return true; }, now),
+          "incomplete transfer cannot activate");
+    check(!activated, "activation callback not called for incomplete state");
+
+    for (std::size_t i = package->chunks.size(); i-- > 1;) {
+        const auto status = receiver.accept_chunk(i, package->chunks[i], now);
+        check(status == (i == 1 ? RegionTransferChunkStatus::Complete :
+                                  RegionTransferChunkStatus::Accepted),
+              "accept remaining chunks out of order");
+    }
+    check(receiver.activate([](const RegionStateSnapshot& received) {
+        return received.region == RegionID{7} && received.source == ServerID{10} &&
+               received.source_epoch == 4 && received.sequence == 12 &&
+               received.entities.size() == 2 &&
+               received.entities[0].id.value < received.entities[1].id.value;
+    }, now), "activate complete validated snapshot");
+    check(receiver.last_activated_sequence() == 12 && !receiver.active(),
+          "activation advances sequence exactly once");
+
+    check(!receiver.begin(package->manifest, now), "reject replayed transfer sequence");
+    auto next_snapshot = snapshot;
+    next_snapshot.sequence = 13;
+    auto next_package = make_region_state_transfer(next_snapshot, {20}, limits);
+    check(next_package && receiver.begin(next_package->manifest, now),
+          "accept strictly newer transfer sequence");
+    auto corrupted = next_package->chunks[0];
+    corrupted[0] ^= 0xff;
+    check(receiver.accept_chunk(0, corrupted, now) == RegionTransferChunkStatus::Accepted,
+          "accept first chunk for conflict test");
+    check(receiver.accept_chunk(0, next_package->chunks[0], now) ==
+              RegionTransferChunkStatus::ConflictingDuplicate,
+          "conflicting duplicate aborts staged transfer");
+    check(!receiver.active(), "conflicting transfer discarded");
+
+    check(receiver.begin(next_package->manifest, now), "restart after rejected transfer");
+    for (std::size_t i = 0; i < next_package->chunks.size(); ++i)
+        receiver.accept_chunk(i, next_package->chunks[i], now);
+    check(!receiver.activate([](const RegionStateSnapshot&) { return false; }, now),
+          "failed host activation does not advance sequence");
+    check(receiver.active() && receiver.last_activated_sequence() == 12,
+          "failed activation remains staged for retry");
+    check(receiver.activate([](const RegionStateSnapshot& state) {
+        return state.sequence == 13 && state.entities.size() == 2;
+    }, now), "retry activation succeeds");
+
+    auto bad_snapshot = snapshot;
+    bad_snapshot.sequence = 14;
+    bad_snapshot.entities[0].state.position.x = std::numeric_limits<double>::quiet_NaN();
+    check(!make_region_state_transfer(bad_snapshot, {20}, limits),
+          "reject non-finite entity transform");
+    bad_snapshot = snapshot;
+    bad_snapshot.sequence = 14;
+    bad_snapshot.entities.push_back(bad_snapshot.entities.front());
+    check(!make_region_state_transfer(bad_snapshot, {20}, limits),
+          "reject duplicate entity IDs");
+
+    RegionStateTransferReceiver timed({20}, {10}, 4, limits);
+    check(timed.begin(next_package->manifest, now), "begin timeout test");
+    timed.expire(now + std::chrono::milliseconds(101));
+    check(!timed.active() && timed.received_bytes() == 0, "expired transfer releases staged memory");
+
+    RegionStateTransferLimits tiny = limits;
+    tiny.max_entities = 1;
+    check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce entity count cap");
+    tiny = limits;
+    tiny.max_payload_bytes = 32;
+    check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce payload byte cap");
+    check(outside.value != 0 && b.value != 0, "fixture entities remain valid");
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region state transfer tests: PASS\n";
+    return failures ? 1 : 0;
+}

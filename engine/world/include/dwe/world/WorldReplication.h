@@ -28,6 +28,7 @@ public:
  const Entity* find(EntityID id)const{auto i=entities_.find(id.value);return i==entities_.end()?nullptr:&i->second;}
  bool update(EntityID id,Vec3 p,Vec3 v={}){auto*e=find(id);if(!e)return false;e->state.position=p;e->state.velocity=v;++e->state.revision;return true;}
  std::size_t size()const noexcept{return entities_.size();}
+ std::vector<Entity> snapshot_region(RegionID region)const{std::vector<Entity>out;if(!region)return out;for(const auto&entry:entities_)if(entry.second.region==region)out.push_back(entry.second);std::sort(out.begin(),out.end(),[](const Entity&a,const Entity&b){return a.id.value<b.id.value;});return out;}
 private:std::uint64_t next_{1};std::unordered_map<std::uint64_t,Entity> entities_;
 };
 struct CellCoord{std::int64_t x{},y{},z{};friend bool operator==(CellCoord,CellCoord)=default;};

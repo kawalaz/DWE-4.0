@@ -1,3 +1,11 @@
+## 0.7.0 - Region State Handoff
+
+- Added deterministic region entity snapshot export from `EntityRegistry`.
+- Added versioned region-state binary encoding with identity, ownership epoch, sequence, entity state and bounded payload validation.
+- Added bounded chunk packaging and target-side staging with out-of-order delivery, duplicate/conflict handling, timeout, checksum validation and retryable atomic activation callback.
+- Added tests for round-trip handoff, incomplete activation rejection, stale epoch/sequence, chunk conflicts, limits, non-finite transforms and activation retry.
+- The transfer primitive does not yet provide cross-process transport, source freeze/final catch-up, durable recovery or distributed authority commit.
+
 ## 0.6.1 - Coordinated Region Migration
 
 - Added `RegionMigrationCoordinator` to synchronize `RegionAuthority` leases with `WorldRegionDirectory` routes.
