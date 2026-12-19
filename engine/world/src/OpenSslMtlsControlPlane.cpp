@@ -142,6 +142,7 @@ bool OpenSslMtlsControlPlane::connect_peer(
         limits_.max_global_pending_bytes == 0 ||
         limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
         limits_.shutdown_timeout.count() <= 0 ||
+        limits_.shutdown_timeout > kMaxShutdownTimeout ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
         limits_.channel.max_pending_frames == 0 ||
