@@ -1,3 +1,9 @@
+## 0.5.5 - Application ACK and Resynchronization
+
+- Added fixed-width DWRP application acknowledgement and resync control messages.
+- Added per-client ACK tracking with future/backwards acknowledgement rejection and snapshot-required state.
+- Added unit coverage for control-wire validation, 64-bit sequences, acknowledgement progression and resync recovery.
+
 # Changelog
 
 ## 0.5.4 - DWRP UDP Replication Benchmark
