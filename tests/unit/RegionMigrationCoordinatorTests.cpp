@@ -132,6 +132,42 @@ int main() {
     check(restarted_migration.is_authority({5}, {1}, 3),
           "recovered lease owner regains serving authority");
 
+    // Keyset pagination is bounded, ordered, and reports invalid leases without
+    // stalling the cursor for the remainder of the registry.
+    RegionAuthority paged_authority;
+    WorldRegionDirectory paged_directory;
+    RegionMigrationCoordinator paged_migration(paged_authority, paged_directory);
+    check(paged_directory.register_server({1}), "register paged lease owner");
+    check(paged_directory.set_server_availability({1}, ServerAvailability::Offline),
+          "paged lease owner starts offline");
+    check(paged_authority.assign({50}, {1}), "insert paged lease 50");
+    check(paged_authority.assign({10}, {1}), "insert paged lease 10");
+    check(paged_authority.assign({40}, {99}), "insert paged lease with unknown owner");
+    check(paged_authority.assign({20}, {1}), "insert paged lease 20");
+    check(paged_authority.assign({30}, {1}), "insert paged lease 30");
+    check(!paged_authority.list_leases_after({}, 0), "reject zero page limit");
+    check(!paged_authority.list_leases_after({}, kMaxRegionAuthorityPageSize + 1),
+          "reject page limit above hard cap");
+    auto first_page = paged_migration.reconcile_page({}, 2);
+    check(first_page && first_page->processed == 2 && first_page->reconciled == 2 &&
+          first_page->has_more && first_page->next_after == RegionID{20},
+          "first page reconciles two ordered leases");
+    auto second_page = paged_migration.reconcile_page(first_page->next_after, 2);
+    check(second_page && second_page->processed == 2 && second_page->reconciled == 1 &&
+          second_page->rejected_regions.size() == 1 &&
+          second_page->rejected_regions.front() == RegionID{40} &&
+          second_page->has_more && second_page->next_after == RegionID{40},
+          "second page reports unknown owner and advances cursor");
+    auto third_page = paged_migration.reconcile_page(second_page->next_after, 2);
+    check(third_page && third_page->processed == 1 && third_page->reconciled == 1 &&
+          !third_page->has_more && third_page->next_after == RegionID{50},
+          "final page completes ordered reconciliation");
+    route = paged_migration.lookup({10});
+    check(route && route->owner == ServerID{1} && route->status == RegionRouteStatus::Unavailable,
+          "paged reconciliation preserves offline owner as unavailable");
+    check(paged_migration.lookup({40}) == std::nullopt,
+          "unknown-owner lease is not published to local routing");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
