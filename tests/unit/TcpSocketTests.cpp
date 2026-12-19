@@ -32,6 +32,7 @@ int main() {
     check(closed_listener.listen("127.0.0.1", 0, 4, &error),
           "prepare ephemeral port for refused-connect test");
     const auto refused_port = closed_listener.local_port();
+    check(refused_port != 0, "refused-connect test has a valid ephemeral port");
     closed_listener.close();
 
     int refused_native_error = 0;
@@ -54,8 +55,7 @@ int main() {
 
     TcpSocket client;
     int native_error = 0;
-    auto connect_status = failed_client.connect("127.0.0.1", port, &native_error);
-    client = std::move(failed_client);
+    auto connect_status = client.connect("127.0.0.1", port, &native_error);
     check(connect_status == TcpSocketStatus::Ok ||
           connect_status == TcpSocketStatus::InProgress, "non-blocking connect starts");
 
