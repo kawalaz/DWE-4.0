@@ -323,7 +323,8 @@ private:
             transfer.received_chunks[index] = true;
             transfer.received_chunk_bytes += chunk_bytes;
         } else {
-            if (message.kind == RegionHandoffMessageKind::FinalDelta &&
+            if ((message.kind == RegionHandoffMessageKind::FinalDelta ||
+                 message.kind == RegionHandoffMessageKind::FinalDeltaChunk) &&
                 (transfer.received_chunk_bytes != transfer.declared_payload_bytes ||
                  std::find(transfer.received_chunks.begin(), transfer.received_chunks.end(), false) !=
                      transfer.received_chunks.end()))
