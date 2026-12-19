@@ -1,7 +1,21 @@
-# DWE Foundation 0.4.1 - Network Security (hotfix)
+# DWE Foundation 0.5.0 - World Replication Core
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
+
+## What 0.5.0 adds
+
+The first standalone world-replication foundation is available as `dwe_world`:
+
+- strongly typed `EntityID`, `WorldID`, `RegionID`, `SectorID`, `CellID` and generation-aware `EntityHandle`;
+- entity registry, entity types and revisioned state;
+- world cell coordinate mapping;
+- single-owner region authority with explicit ownership transfer and lease epochs;
+- per-client snapshots, revision-based deltas and despawn notifications;
+- spatial-hash interest queries with exact radius filtering;
+- `dwe_replication_loadgen` synthetic benchmark for 128, 500 and 2000 clients.
+
+This is the deterministic replication core, not yet a production wire-protocol integration. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
 
 ## What 0.4.1 fixes
 
@@ -180,6 +194,5 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-0.5.0 World Replication Core (entity / world / region IDs, position sync, snapshots, delta compression, area of interest), then
-0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
+0.5.1: connect replication batches to DWEP channels, define a versioned wire codec, and add real transport/load measurements. Then 0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
 channel-priority limiting, an authenticated key exchange (or the verified GNS transport), and the first CI run on MSVC.
