@@ -79,6 +79,7 @@ enum class ControlPlanePeerFailureKind : std::uint8_t {
     PeerIdentity,
     TcpConnect,
     Timeout,
+    ResourceLimit,
     Protocol,
     TransportClosed
 };
