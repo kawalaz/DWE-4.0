@@ -1026,3 +1026,21 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
   production host disconnect supervisor or durable world-state bootstrap. The host
   must retire the old session queues and reconstruct the new dispatcher from trusted
   durable lease state. No PR or merge was created; `master` remains untouched.
+
+
+### Bounded replication outbox admission tests — added, CI pending
+
+- Extended `tests/unit/ReplicationWireTests.cpp` to cover exact byte-capacity
+  admission, one-byte overflow with queue state unchanged, overflowing multi-packet
+  all-or-nothing rejection, empty batch rejection, empty packet rejection, and
+  oversized packet rejection without partial admission.
+- Tightened `ReplicationOutbox::enqueue_batch()` to reject an empty batch instead
+  of returning success for a no-op.
+- Updated `docs/architecture/world-replication.md` with the bounded admission contract
+  and its scope limits.
+- Implementation commits: `4b16823b725fe9ee4bbd79dac9be05bfcb7a6146`
+  (boundary tests) and `a14abfd664ade1abf3b871ceff658f8e874a5135`
+  (reject empty batches). Architecture documentation commit: `aaa6bde16d8d0a690aadcb11a32016090b295274`.
+- CI for the completed milestone is pending; no local build was run. Branch remains
+  `feature/mtls-control-plane-service`; no PR or merge was created and `master`
+  remains untouched.
