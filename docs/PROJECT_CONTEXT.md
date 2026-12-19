@@ -304,3 +304,9 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 2. Review burst backpressure, SSL partial reads/writes, EOF/truncation, and event accounting.
 3. Once CI is green, open a PR only when the user explicitly asks.
 4. Then implement outbound peer dialing as a separate step, followed by service supervision and Heartbeat/Status/Handoff routing.
+
+
+### Latest verification snapshot
+- Branch head before this note: `00d6ed420e5db063f0567422992ddecf61228bff`; exact-head CI run #50481016188 was queued.
+- Since that run, the decoder gained resumable prefix consumption and the TLS channel gained a bounded 16 KiB pending-wire suffix buffer. The mTLS loopback burst test now flushes 40 frames before polling with a 16-frame event cap.
+- Re-check the exact HEAD after this documentation commit; the queued run above does not validate the later code.
