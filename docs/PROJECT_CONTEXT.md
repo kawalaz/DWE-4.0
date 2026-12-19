@@ -433,3 +433,9 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Implementation commits: `a2649cc3e584bad9eda348c79b97fdaa69a20fdd`, `0e344a28130c8fb1bd20103e745c2f923dab2510`, `c7b029d27cbf193825505137486f4d9b7b6a4602`, `c1ae015dc677e960851c28aee29b60fd11c81da8`.
 - CI for exact implementation head `c1ae015dc677e960851c28aee29b60fd11c81da8` is run #50485818767, queued at last check. Documentation commits after it require a newer exact-head run.
 - No local build was run. No PR or merge was performed.
+
+
+### CI regression note (2026-12-19)
+- An earlier loopback-test commit `e41758d2dad7f605b34f9e4082e366c8bf86bcf1` failed only the mTLS integration test because the temporary service test attempted to connect using an intentionally invalid port/expectation (`dwe_mtls_tests`: `reject an invalid service endpoint without affecting the worker`). GCC, Clang, MSVC and ASAN jobs passed for that obsolete head.
+- The faulty temporary test block was replaced in commit `10204238d5f8a2f62bafccc534608b8e0b9b095d` with an actual outbound loopback mTLS client, valid ephemeral listener port, authentication checks and bidirectional frame exchange. A later follow-up passes the explicit plane limits into the service in `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`.
+- Current branch head at this note: `03b6f26aa931e1063a442a3187bd39cafa8dce00`; exact-head CI run #50485858116 is queued. The corrected test is not yet verified by a completed exact-head CI run.
