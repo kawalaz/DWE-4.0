@@ -37,6 +37,7 @@ enum class ControlPlaneFailureReason : std::uint8_t {
     TcpConnectTimeout,
     TlsHandshake,
     TlsHandshakeTimeout,
+    HeartbeatTimeout,
     CertificateVerification,
     PeerCertificate,
     PeerIdentity,
