@@ -485,6 +485,7 @@ void ControlPlaneService::run() noexcept {
                         rejected.message = "desired peer has no authenticated session to retire";
                     } else {
                         heartbeat_monitor.disconnected(active->second);
+                        retiring_sessions_[key] = active->second;
                         rejected.session = active->second;
                         rejected.kind = ControlPlaneServiceEventKind::PeerRetirementStarted;
                         rejected.message = "TLS session retirement started; desired peer will reconnect";
@@ -508,6 +509,7 @@ void ControlPlaneService::run() noexcept {
                         peer_diagnostics_.erase(key);
                         reconnect_policy_.forget(remove->server);
                         authenticated_sessions_.erase(key);
+                        retiring_sessions_.erase(key);
                         const auto active = desired_sessions_.find(key);
                         if (active != desired_sessions_.end()) {
                             rejected.session = active->second;
@@ -722,6 +724,7 @@ void ControlPlaneService::run() noexcept {
                     diagnostics.last_failure_retryable = retryable_disconnect;
                     diagnostics.last_failure_at = retry_now;
                     authenticated_sessions_.erase(key);
+                    retiring_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     if (retryable_disconnect)
                         reconnect_policy_.schedule_retry(event.server, retry_now);
@@ -821,10 +824,15 @@ void ControlPlaneService::run() noexcept {
                     if (active != desired_sessions_.end()) {
                         peer.session = active->second;
                         const auto authenticated = authenticated_sessions_.find(key);
-                        peer.state = authenticated != authenticated_sessions_.end() &&
-                                     authenticated->second == active->second
-                            ? ControlPlanePeerState::Connected
-                            : ControlPlanePeerState::Connecting;
+                        const auto retiring = retiring_sessions_.find(key);
+                        if (retiring != retiring_sessions_.end() &&
+                            retiring->second == active->second)
+                            peer.state = ControlPlanePeerState::Retiring;
+                        else
+                            peer.state = authenticated != authenticated_sessions_.end() &&
+                                         authenticated->second == active->second
+                                ? ControlPlanePeerState::Connected
+                                : ControlPlanePeerState::Connecting;
                     } else if (const auto due = reconnect_policy_.next_attempt(peer.server)) {
                         peer.state = ControlPlanePeerState::RetryScheduled;
                         if (*due > snapshot_now)
@@ -916,6 +924,7 @@ void ControlPlaneService::run() noexcept {
     desired_peer_bytes_ = 0;
     desired_sessions_.clear();
     authenticated_sessions_.clear();
+    retiring_sessions_.clear();
     peer_diagnostics_.clear();
     heartbeat_monitor.clear();
     reconnect_policy_.clear();
