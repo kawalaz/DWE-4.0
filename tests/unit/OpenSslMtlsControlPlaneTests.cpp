@@ -2,7 +2,9 @@
 
 #include <openssl/ssl.h>
 
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -31,7 +33,7 @@ int main() {
         check(!error.empty(), "explain invalid manager limits");
 
         dwe::world::OpenSslMtlsControlPlaneLimits limits;
-        limits.max_peers = 8;
+        limits.max_peers = 1;
         limits.max_accepts_per_poll = 2;
         limits.max_events_per_poll = 16;
         limits.max_event_bytes_per_poll = 64u * 1024u;
@@ -59,6 +61,42 @@ int main() {
         check(events.empty(), "empty poll leaves the event batch empty");
         check(!manager.queue(1, {dwe::world::ServerControlFrameKind::Status, {1}}),
               "reject queue attempts for unknown sessions");
+
+        const auto connect_client = [&](dwe::network::TcpSocket& socket) {
+            int native_error = 0;
+            auto status = socket.connect("127.0.0.1", manager.listening_port(), &native_error);
+            for (int attempt = 0; status == dwe::network::TcpSocketStatus::InProgress &&
+                                  attempt < 2000; ++attempt) {
+                status = socket.finish_connect(&native_error);
+                if (status == dwe::network::TcpSocketStatus::InProgress)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return status == dwe::network::TcpSocketStatus::Ok;
+        };
+
+        dwe::network::TcpSocket first_client;
+        check(connect_client(first_client), "connect first TCP peer");
+        const auto first_poll = manager.poll(events);
+        check(first_poll.accepted == 1 && manager.peer_count() == 1,
+              "accept one peer within the configured connection cap");
+
+        dwe::network::TcpSocket second_client;
+        check(connect_client(second_client), "connect second TCP peer");
+        const auto capped_poll = manager.poll(events);
+        check(capped_poll.accepted == 0 && manager.peer_count() == 1,
+              "do not accept beyond the configured peer cap");
+
+        first_client.close();
+        manager.poll(events);
+        check(manager.peer_count() == 0,
+              "remove a peer that disconnects during the TLS handshake");
+        const auto second_accept = manager.poll(events);
+        check(second_accept.accepted == 1 && manager.peer_count() == 1,
+              "resume accepting after a peer slot is released");
+        second_client.close();
+        manager.poll(events);
+        check(manager.peer_count() == 0,
+              "release the second peer after its TCP disconnect");
 
         manager.close();
         check(!manager.listening() && manager.peer_count() == 0,
