@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.4 - DWRP UDP Replication Benchmark
+
+### Added
+- Dedicated `dwe_replication_loadgen` workload using real loopback UDP sockets, DWEP handshakes, DWRP Snapshot/Delta encoding, reliable `WorldSync` delivery and the client-side chunk assembler/receiver.
+- Benchmark output for serialized DWRP payload bytes/chunks, payload throughput, p50/p95/p99 batch-delivery latency, applied-client count and server transport counters.
+- PowerShell runner for repeatable 128/500/2000-client runs, with optional 5000-client configuration.
+
+### Notes
+- Results measure loopback behavior and must not be interpreted as WAN or internet capacity.
+- CI for this change is queued; no successful build/test result is claimed yet.
+
+
 ## 0.4.1 - Security Hotfix
 
 Fixes two weaknesses of the 0.4.0 admission path (both documented there as limitations, reproduced and measured first) and

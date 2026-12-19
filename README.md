@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.3 - Fair Replication Outbox + Client Receive Path
+# DWE Foundation 0.5.4 - Real UDP DWRP Benchmark
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -13,9 +13,9 @@ The first standalone world-replication foundation is available as `dwe_world`:
 - single-owner region authority with explicit ownership transfer and lease epochs;
 - per-client snapshots, revision-based deltas and despawn notifications;
 - spatial-hash interest queries with exact radius filtering;
-- `dwe_replication_loadgen` synthetic benchmark for 128, 500 and 2000 clients.
+- `dwe_replication_loadgen` real loopback UDP benchmark: authenticates client sessions, sends DWRP Snapshot/Delta chunks over WorldSync, verifies client-side assembly/application, and reports payload throughput plus p50/p95/p99 batch latency.
 
-The replication core and DWEP application bridge are implemented, but real gameplay integration and DWRP-specific UDP capacity measurements are still pending. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
+The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
 
 ### Replication wire and transport layer (0.5.3)
@@ -26,8 +26,9 @@ The replication core and DWEP application bridge are implemented, but real gamep
 - `ReplicationServerBridge.h` sends all DWRP chunks through authenticated DWEP `WorldSync` (reliable-ordered), then commits the batch. It intentionally avoids `Snapshot` for fragmented batches because that channel is newest-wins.
 - Per-client weighted 8:4:2:1 priority scheduler (Critical/High/Normal/Low) with byte token-bucket budgeting, atomic all-chunk admission, and retry-safe transport dispatch.
 - Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
-- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.\n- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
-- `scripts/udp_replication_load_test.ps1` runs real UDP session tests at 128/500/2000 clients. It uses the existing echo load generator, not DWRP replication payloads.
+- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.
+- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
+- `scripts/udp_replication_load_test.ps1` runs the DWRP-specific UDP loopback benchmark at 128/500/2000 clients.
 
 ## What 0.4.1 fixes
 
@@ -129,6 +130,18 @@ dwe_loadgen [--mode sim|udp] [--clients N] [--duration SEC] [--ramp-rate N/s] [-
             sim: [--loss P] [--dup P] [--reorder P] [--latency MS] [--jitter MS] [--spoof-flood N] [--no-server-rate-limit]
             udp: [--host H] [--port P] [--threads N] [--drop P] [--transport udp|gns] [--auth-secret HEX]
 ```
+
+### DWRP replication load test
+
+The dedicated benchmark starts a loopback UDP server and real client sockets, then sends and applies DWRP Snapshot and Delta batches:
+
+```powershell
+.\build\Release\dwe_replication_loadgen.exe --clients 128 --entities 256 --timeout 30
+.\scripts\udp_replication_load_test.ps1 -ClientCounts @(128,500,2000,5000)
+```
+
+On Linux, use `./build/dwe_replication_loadgen --clients 128 --entities 256 --timeout 30`.
+The reported throughput is loopback payload throughput, not WAN capacity.
 
 ### Load testing
 
