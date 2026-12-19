@@ -34,8 +34,12 @@ inline ReplicationSendResult send_replication_batch(
     ClientID client,
     dwe::core::SessionId session,
     const ReplicationBatch& batch) {
-    auto chunks = BinaryReplicationCodec::encode(batch);
     ReplicationSendResult result;
+    if (!replication.can_commit(client, batch)) {
+        result.status = dwe::network::SendStatus::Failed;
+        return result;
+    }
+    auto chunks = BinaryReplicationCodec::encode(batch);
     result.total_chunks = chunks.size();
 
     for (const auto& chunk : chunks) {
