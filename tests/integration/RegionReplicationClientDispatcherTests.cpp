@@ -229,6 +229,27 @@ int main() {
                   recovered_after_failure.front() == ordered_packets[1] &&
                   interrupted_outbox.queued({2}) == 0,
               "outbox retries the exact successor snapshot after transport recovery");
+        check(interrupted_outbox.enqueue_batch(
+                  {2}, ReplicationPriority::Normal, ordered_packets),
+              "requeue handoff packets for disconnect-before-delivery scenario");
+        const auto rejected_before_delivery = interrupted_outbox.dispatch(
+            {2}, [](std::span<const std::uint8_t>) { return false; });
+        check(rejected_before_delivery == 0 &&
+                  interrupted_outbox.queued({2}) == 2,
+              "disconnect before DWLU delivery retains the complete old-session batch");
+        check(interrupted_outbox.remove_client({2}) &&
+                  interrupted_outbox.queued({2}) == 0,
+              "retiring the disconnected session discards its stale outbox");
+        ReplicationOutbox replacement_outbox;
+        check(replacement_outbox.configure({3}, 1024 * 1024, 1024 * 1024),
+              "configure replacement session outbox after missed authority update");
+        check(replacement_outbox.enqueue({3}, ReplicationPriority::Critical,
+                                         ordered_packets[1]),
+              "replacement session queues only trusted current-epoch bootstrap snapshot");
+        const auto replacement_packets = replacement_outbox.drain({3});
+        check(replacement_packets.size() == 1 &&
+                  replacement_packets.front() == ordered_packets[1],
+              "replacement session does not replay the missed DWLU or stale old-session queue");
     }
     if (ordered_packets.size() == 2) {
         RegionAuthorityUpdate queued_update;
