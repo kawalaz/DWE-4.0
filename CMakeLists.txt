@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.5.4 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.5.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -187,6 +187,10 @@ add_test(NAME dwe_replication_wire_tests COMMAND dwe_replication_wire_tests)
 add_executable(dwe_replication_receiver_tests tests/unit/ReplicationClientReceiverTests.cpp)
 target_link_libraries(dwe_replication_receiver_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_receiver_tests COMMAND dwe_replication_receiver_tests)
+
+add_executable(dwe_replication_control_tests tests/unit/ReplicationControlTests.cpp)
+target_link_libraries(dwe_replication_control_tests PRIVATE dwe_world)
+add_test(NAME dwe_replication_control_tests COMMAND dwe_replication_control_tests)
 
 add_executable(dwe_replication_transport_tests tests/integration/ReplicationTransportTests.cpp)
 target_link_libraries(dwe_replication_transport_tests PRIVATE dwe_world)

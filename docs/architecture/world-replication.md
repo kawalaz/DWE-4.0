@@ -1,4 +1,4 @@
-# World Replication Core 0.5.4
+# World Replication Core 0.5.5
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
 
@@ -19,6 +19,12 @@ IDs are strongly typed 64-bit values. `EntityHandle` carries an index and genera
 ## Benchmark
 
 Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This executable starts a real loopback UDP server and the requested number of real UDP client sockets in one process. It performs the DWEP handshake, builds and encodes DWRP Snapshot and Delta batches, sends the chunks through reliable-ordered WorldSync, receives and assembles them with one `ReplicationClientReceiver` per authenticated session, and measures delivery latency. Output includes DWRP payload bytes/chunks, payload throughput, p50/p95/p99 end-to-end batch latency, applied-client count and server transport counters. This is a loopback throughput/latency benchmark; it is not an internet-path benchmark, does not measure process CPU directly and does not model geographically distributed clients.
+
+## Application acknowledgements and resynchronization (0.5.5)
+
+`ReplicationControl.h` defines a fixed 14-byte DWRP control payload (`DWRA`, version, kind, 64-bit sequence). `Acknowledgement` means the client application has atomically applied a complete logical batch; it is deliberately separate from DWEP's transport-level reliable delivery. `ResyncRequest` asks the server to send a fresh snapshot when the client cannot continue from its current sequence. These control payloads should be carried on the authenticated reliable-ordered `Control` channel, not mixed into entity snapshot records.
+
+`ReplicationAckTracker` tracks highest sent and highest application-acknowledged sequences per client. It rejects acknowledgements for unsent future sequences and backwards acknowledgements, and keeps a client snapshot-required until the latest sent snapshot is acknowledged. A resync request marks the client snapshot-required again. `ReplicationClientReceiver::acknowledgement()` returns an ACK only after the application callback succeeds. `take_resync_request()` emits the next expected sequence once after a detected gap or failed atomic apply. The caller serializes these control messages and sends them over the authenticated reliable-ordered `Control` channel. The tracker remains an application primitive: session-to-client mapping and scheduling the replacement snapshot are the server integration's responsibility.
 
 ## Follow-up
 
