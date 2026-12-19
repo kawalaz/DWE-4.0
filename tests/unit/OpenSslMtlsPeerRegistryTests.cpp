@@ -1,5 +1,6 @@
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
 #include "dwe/world/OpenSslMtlsConnection.h"
+#include "dwe/world/OpenSslMtlsControlChannel.h"
 #include "dwe/world/ServerControlFrame.h"
 
 #include <algorithm>
@@ -275,10 +276,13 @@ int main() {
 
                 if (connect_status == dwe::network::TcpSocketStatus::Ok &&
                     accept_status == dwe::network::TcpSocketStatus::Ok) {
-                    OpenSslMtlsConnection client_connection(std::move(client_socket),
-                        client_context, MtlsConnectionRole::Client);
-                    OpenSslMtlsConnection server_connection(std::move(server_socket),
-                        server_context, MtlsConnectionRole::Server);
+                    OpenSslMtlsControlChannelLimits channel_limits;
+                    channel_limits.max_pending_frames = 1;
+                    channel_limits.max_pending_bytes = 15;
+                    OpenSslMtlsControlChannel client_connection(std::move(client_socket),
+                        client_context, MtlsConnectionRole::Client, channel_limits);
+                    OpenSslMtlsControlChannel server_connection(std::move(server_socket),
+                        server_context, MtlsConnectionRole::Server, channel_limits);
                     const bool connections_valid =
                         client_connection.valid() && server_connection.valid();
                     check(connections_valid, "create TLS connections over custom TcpSocket BIO");
@@ -307,42 +311,34 @@ int main() {
                           "complete mutual TLS handshake over loopback TCP custom BIO");
 
                     if (!handshake_failed && client_done && server_done) {
-                        const std::array<std::uint8_t, 7> tls_payload{
-                            0x44, 0x57, 0x45, 0x2d, 0x54, 0x4c, 0x53};
-                        std::array<std::uint8_t, 16> tls_received{};
-                        std::size_t tls_sent = 0;
-                        std::size_t tls_read = 0;
+                        const ServerControlFrame status_frame{
+                            ServerControlFrameKind::Status, {0x44, 0x57, 0x45}};
+                        check(client_connection.queue(status_frame),
+                              "queue framed control message within outbound limits");
+                        check(!client_connection.queue(status_frame),
+                              "reject outbound frame when pending-frame limit is reached");
+                        std::vector<ServerControlFrame> received_frames;
                         bool transfer_failed = false;
                         for (int attempt = 0; attempt < 2000 &&
-                             tls_read < tls_payload.size() && !transfer_failed; ++attempt) {
-                            if (tls_sent < tls_payload.size()) {
-                                const auto write_result = client_connection.write(
-                                    std::span<const std::uint8_t>(tls_payload.data() + tls_sent,
-                                        tls_payload.size() - tls_sent));
-                                if (write_result.status == MtlsIoStatus::Complete)
-                                    tls_sent += write_result.bytes;
-                                else if (write_result.status == MtlsIoStatus::Error ||
-                                         write_result.status == MtlsIoStatus::Closed)
-                                    transfer_failed = true;
-                            }
-                            if (tls_read < tls_payload.size()) {
-                                const auto read_result = server_connection.read(
-                                    std::span<std::uint8_t>(tls_received.data() + tls_read,
-                                        tls_received.size() - tls_read));
-                                if (read_result.status == MtlsIoStatus::Complete)
-                                    tls_read += read_result.bytes;
-                                else if (read_result.status == MtlsIoStatus::Error ||
-                                         read_result.status == MtlsIoStatus::Closed)
-                                    transfer_failed = true;
-                            }
-                            if (tls_read < tls_payload.size())
+                             received_frames.empty() && !transfer_failed; ++attempt) {
+                            const auto write_result = client_connection.pump_write();
+                            if (write_result.status == ControlChannelStatus::Error ||
+                                write_result.status == ControlChannelStatus::Closed ||
+                                write_result.status == ControlChannelStatus::ProtocolError)
+                                transfer_failed = true;
+                            const auto read_result = server_connection.pump_read(received_frames);
+                            if (read_result.status == ControlChannelStatus::Error ||
+                                read_result.status == ControlChannelStatus::Closed ||
+                                read_result.status == ControlChannelStatus::ProtocolError)
+                                transfer_failed = true;
+                            if (received_frames.empty())
                                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                         }
-                        check(!transfer_failed && tls_sent == tls_payload.size() &&
-                              tls_read == tls_payload.size() &&
-                              std::equal(tls_payload.begin(), tls_payload.end(),
-                                         tls_received.begin()),
-                              "transfer application bytes through non-blocking encrypted TLS stream");
+                        check(!transfer_failed && received_frames.size() == 1 &&
+                              received_frames.front().kind == status_frame.kind &&
+                              received_frames.front().payload == status_frame.payload &&
+                              client_connection.queued_bytes() == 0,
+                              "deliver bounded DWSC control frame over encrypted mTLS channel");
 
                         OpenSslMtlsPeerRegistry connection_registry(2);
                         const MtlsServerIdentityMap allowed{
