@@ -1,6 +1,26 @@
-# World Replication Core 0.6.1
+# World Replication Core 0.7.0
 
-This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
+This milestone adds a bounded, staged region-state handoff primitive on top of the existing DWRP replication and 0.6.1 region migration control plane.
+
+## Region state handoff (0.7.0)
+
+`RegionStateTransfer.h` defines a versioned binary snapshot payload for one region. A source snapshot carries the region, source server, source ownership epoch and monotonic transfer sequence. Each entity record contains its stable ID, type, lifecycle, revision, transform, world/region/sector/cell identity. Process-local `EntityHandle` values are intentionally not transferred.
+
+`EntityRegistry::snapshot_region` exports a deterministic ID-sorted copy of the region's entities. `make_region_state_transfer` validates entity identity, duplicate IDs, enum ranges, finite transforms and configured entity/payload/chunk limits before splitting the encoded payload into bounded chunks.
+
+The receiver is bound to one local target, expected source and exact source epoch. It rejects wrong targets, stale epochs, replayed sequences and invalid manifests. Chunks may arrive out of order; identical duplicates are idempotent and conflicting duplicates abort the staged transfer. The receiver enforces byte/chunk/entity caps and an expiry deadline. It does not expose partial state. Only after every chunk arrives and the complete payload passes checksum and schema validation does `activate(callback)` offer the snapshot to the host. The callback must atomically install it; if it returns false, the complete snapshot remains staged for retry. The receiver advances its sequence only after callback success.
+
+The payload checksum is FNV-1a for accidental corruption detection only. It is not cryptographic authentication. Carry transfer chunks over an authenticated server-to-server channel and bind the manifest to the authenticated peer; do not treat the checksum as a security boundary.
+
+This milestone provides serialization, bounded chunk staging and an atomic host activation hook. It does **not** yet move bytes between processes, freeze source simulation, coordinate final authority commit, persist transfer state, recover after process crashes, or atomically replace an entity registry on its own. The host must:
+1. stage a migration through `RegionMigrationCoordinator`;
+2. capture and send a snapshot while the source remains authoritative;
+3. import it into isolated target staging through the activation callback;
+4. freeze source writes and send a final catch-up snapshot/delta before commit;
+5. fence the source with the next ownership epoch, then enable target simulation;
+6. resume or abort safely if any earlier step fails.
+
+The current registry and migration coordinator remain in-process, single-threaded primitives. Production multi-process operation still requires authenticated transport, durable ownership leases, cross-server recovery and a distributed fencing/consensus strategy.
 
 ## Coordinated region migration (0.6.1)
 
@@ -8,7 +28,7 @@ This milestone provides deterministic world/replication primitives, a versioned 
 
 The host is responsible for preparing and freezing region state before calling `commit_migration`. Commit preflights the authority's expected owner/epoch, the exact next epoch, and directory target availability before transferring the authority lease. It then publishes the same owner/epoch in the directory. A target that becomes Offline before commit blocks the transfer; a target already reserved while Online may transition to Draining and complete the handoff. Old-owner checks must include the epoch: `is_authority(region, server, epoch)` rejects stale owners after transfer.
 
-All coordinator, authority and directory calls must be serialized on the host's world/control-plane thread. The preflight/commit sequence is not thread-safe against concurrent external mutation, and it is not a distributed atomic transaction. A production multi-process system still needs durable leases, authenticated server-to-server messages, state transfer, consensus or an equivalent fencing authority, and crash recovery.
+All coordinator, authority and directory calls must be serialized on the host's world/control-plane thread. The preflight/commit sequence is not thread-safe against concurrent external mutation, and it is not a distributed atomic transaction.
 
 ## Fair multi-client dispatch (0.5.9)
 
