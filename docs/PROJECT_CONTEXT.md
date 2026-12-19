@@ -819,3 +819,28 @@ Design constraints:
 - Added restart-style test with a fresh directory, an offline lease owner, route recovery, unavailable serving state, and reactivation after the owner returns.
 - Implementation commits: `0a751df1ff94da3a1ab6824ca2835dbde7eddb18` and `699986c323a0f90f5eb2a31dace0bba728d4f6fc`. CI must pass before this milestone is considered verified.
 - No PR or merge; `master` remains untouched.
+
+
+### Bounded authority lease pagination and startup route reconciliation
+
+- Added `RegionAuthorityPage` / `RegionLeaseRecord` and
+  `IRegionAuthorityStore::list_leases_after(after_region, limit)`, using ascending
+  RegionID keyset pagination. The hard page-size range is 1..1024; invalid limits return
+  no page. The in-memory `RegionAuthority` now uses an ordered map and emits bounded
+  pages without materializing the full lease registry.
+- Added `RegionMigrationCoordinator::reconcile_page`. Hosts call it repeatedly with
+  `next_after` until `has_more` is false. Results report processed/reconciled counts
+  and rejected region IDs; a bad/unknown owner does not stall later pages.
+- Offline but locally registered owners are retained as authoritative and route as
+  Unavailable. Unknown/unregistered owners are reported as rejected and are not added
+  to local routing.
+- Pagination is keyset-based and bounded, not a cross-page snapshot. Changes during a
+  scan may require another pass or a backend change stream. A production authority
+  store must implement an indexed keyset query and explicitly document its consistency
+  semantics; startup scheduling/readiness and retries remain host responsibilities.
+- Added unit coverage for ordering, multiple pages, hard limit validation, offline owner
+  preservation, unknown-owner reporting and cursor progress.
+- Implementation commits: `7983c7bf7a114861778af725fcc6ff16a8702622`,
+  `b23760bced921967b57e16f33e75ced83ae6260a`, and
+  `c519fc66b05dcf12de116c13464d350197c11977`. Exact-head CI is pending; no local
+  build was run. No PR or merge; `master` remains untouched.
