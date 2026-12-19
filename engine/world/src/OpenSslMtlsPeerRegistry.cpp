@@ -68,17 +68,20 @@ bool configure_common(SSL_CTX* context, const OpenSslMtlsConfig& config,
     return true;
 }
 
-bool has_client_auth_eku(X509* certificate) {
+bool has_server_to_server_eku(X509* certificate) {
     int critical = 0;
     std::unique_ptr<EXTENDED_KEY_USAGE, decltype(&EXTENDED_KEY_USAGE_free)> usage(
         static_cast<EXTENDED_KEY_USAGE*>(X509_get_ext_d2i(certificate, NID_ext_key_usage, &critical, nullptr)),
         EXTENDED_KEY_USAGE_free);
     if (!usage) return false;
+    bool client_auth = false;
+    bool server_auth = false;
     for (int i = 0; i < sk_ASN1_OBJECT_num(usage.get()); ++i) {
         const ASN1_OBJECT* object = sk_ASN1_OBJECT_value(usage.get(), i);
-        if (OBJ_obj2nid(object) == NID_client_auth) return true;
+        if (OBJ_obj2nid(object) == NID_client_auth) client_auth = true;
+        if (OBJ_obj2nid(object) == NID_server_auth) server_auth = true;
     }
-    return false;
+    return client_auth && server_auth;
 }
 
 bool extract_single_uri_san(X509* certificate, std::string& uri) {
@@ -126,19 +129,20 @@ bool OpenSslMtlsPeerRegistry::bind_after_handshake(
         set_error(error, "TLS session is not established");
         return false;
     }
-    if (SSL_get_verify_result(tls) != X509_V_OK) {
+    if ((SSL_get_verify_mode(tls) & SSL_VERIFY_PEER) == 0 ||
+        SSL_get_verify_result(tls) != X509_V_OK) {
         set_error(error, "peer certificate chain verification failed");
         return false;
     }
 
     std::unique_ptr<X509, decltype(&X509_free)> certificate(
-        SSL_get1_peer_certificate(tls), X509_free);
+        SSL_get_peer_certificate(tls), X509_free);
     if (!certificate) {
         set_error(error, "peer did not present a certificate");
         return false;
     }
-    if (!has_client_auth_eku(certificate.get())) {
-        set_error(error, "peer certificate is not valid for client authentication");
+    if (!has_server_to_server_eku(certificate.get())) {
+        set_error(error, "peer certificate must allow both TLS client and server authentication");
         return false;
     }
 
