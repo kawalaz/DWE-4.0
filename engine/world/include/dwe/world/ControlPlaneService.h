@@ -41,7 +41,8 @@ enum class ControlPlaneServiceEventKind : std::uint8_t {
     PeerConnectFailed,
     CommandRejected,
     WorkerFailed,
-    PeerRemoved
+    PeerRemoved,
+    TlsContextsRotated
 };
 
 struct ControlPlaneServiceEvent {
@@ -169,6 +170,11 @@ public:
     // true means the command was accepted; completion is reported as PeerRemoved,
     // while an unknown peer is reported as CommandRejected.
     bool remove_peer(ServerID server);
+    // Queues a TLS context swap on the I/O owner thread. The service retains
+    // references immediately, so callers may release their refs after this returns.
+    // true means accepted; completion is TlsContextsRotated or CommandRejected.
+    // Existing sessions remain active on their original TLS contexts.
+    bool rotate_tls_contexts(SSL_CTX* server_context, SSL_CTX* client_context);
 
     // Drains up to max_events in FIFO order. Returns immediately.
     std::vector<ControlPlaneServiceEvent> drain_events(std::size_t max_events);
@@ -204,7 +210,32 @@ private:
         std::string last_failure_message;
     };
     struct RemovePeerCommand { ServerID server{}; };
-    using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand>;
+    struct RotateContextsCommand {
+        SSL_CTX* server_context{nullptr};
+        SSL_CTX* client_context{nullptr};
+        RotateContextsCommand(SSL_CTX* server, SSL_CTX* client) noexcept
+            : server_context(server), client_context(client) {}
+        ~RotateContextsCommand() {
+            SSL_CTX_free(server_context);
+            SSL_CTX_free(client_context);
+        }
+        RotateContextsCommand(const RotateContextsCommand&) = delete;
+        RotateContextsCommand& operator=(const RotateContextsCommand&) = delete;
+        RotateContextsCommand(RotateContextsCommand&& other) noexcept
+            : server_context(std::exchange(other.server_context, nullptr)),
+              client_context(std::exchange(other.client_context, nullptr)) {}
+        RotateContextsCommand& operator=(RotateContextsCommand&& other) noexcept {
+            if (this != &other) {
+                SSL_CTX_free(server_context);
+                SSL_CTX_free(client_context);
+                server_context = std::exchange(other.server_context, nullptr);
+                client_context = std::exchange(other.client_context, nullptr);
+            }
+            return *this;
+        }
+    };
+    using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand,
+                                 RotateContextsCommand>;
 
     void run() noexcept;
     bool push_command(Command command);
