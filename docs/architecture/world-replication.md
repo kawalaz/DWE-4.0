@@ -261,3 +261,26 @@ complete batches atomically. No production game host currently owns this loop in
 repository. The DWRE envelope is not authentication; DWEP packet authentication
 protects this client transport hop. A multi-hop forwarding path must preserve the
 envelope and independently authenticate each transport peer.
+## Region replication client dispatcher
+
+`RegionReplicationClientDispatcher.h` is the host-facing drain/dispatch adapter for one
+region replication stream. It drains `ClientConnection::drain_delivered()`, routes
+`WorldSync` messages through `RegionReplicationClientReceiver`, applies complete batches
+through the caller's atomic apply callback, and queues application ACK or resync control
+messages on `Control`.
+
+Messages on other channels are returned in `RegionReplicationDispatchResult::unhandled_messages`;
+the host must continue dispatching them to gameplay, inventory, combat and other handlers.
+Control messages refused by the client send queue are retained and can be retried with
+`flush_pending_control()`. The host should call `expire()` regularly to release incomplete
+chunk assemblies, and can call `flush_pending_control()` on later updates after transient
+send-queue pressure.
+
+`dispatch()`, `update_authority()` and `expire()` are not internally synchronized. The
+host must invoke them on the same serialized client/world consumer thread and provide
+the current region/epoch only from trusted authority or lease state. The dispatcher does
+not discover leases, subscribe to authority changes, own the client connection, or apply
+batches itself. The application callback remains responsible for an atomic world-state
+commit. The integration test `dwe_region_replication_client_dispatcher_tests` exercises
+snapshot application, application ACK delivery, initial-delta resync, wrong-region
+rejection and authority epoch reset over the authenticated loopback transport.
