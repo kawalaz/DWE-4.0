@@ -800,3 +800,12 @@ Design constraints:
 
 
 - Final-delta payload helper now enforces the actual DWHT single-frame budget and rejects oversized encoded batches instead of allowing a later transport encode failure. The raw delta codec can serialize larger bounded batches, but fragmented final-delta delivery is not implemented; snapshot chunking must not be mistaken for delta fragmentation.
+
+
+### Authority-route recovery CI follow-up (2026-12-19)
+
+- CI exposed a test-fixture isolation issue in `RegionMigrationCoordinatorTests.cpp`: an earlier scenario intentionally left server 1 in `Draining`, while the new recovery scenario attempted to assign it as a fresh region owner. The assignment correctly rejected a non-Online owner; the subsequent recovery assertions then failed as a cascade.
+- Restored server 1 to `Online` explicitly before the independent recovery scenario. This changes only test setup; production routing/authority logic is unchanged.
+- Fix commit: `c92e6d3230dabad08d872393065b2317d54820b4` on `feature/mtls-control-plane-service`.
+- Earlier code commits `57dee406d2a9d534a895771d0b77a76a473793b3` and `2bfe34a46868711a8e7c0fdc9fc1c948d855c639` passed required CI. The recovery test commit `c4dd25c43f41a681d7c5dedb6abdbfce7e5aade1` and documentation HEAD `cd52ad5e6dfde32159ed056333680a2adf90b27c` failed only at `dwe_region_migration_coordinator_tests`; compilation succeeded across Linux GCC/Clang, ASAN, and Windows MSVC. OpenSSL mTLS job passed. Recheck CI for the fixture fix before further feature work.
+- `master` remains `99c5bc7713e5ef9aa064345d00d0015f0228f35c`; no PR or merge.
