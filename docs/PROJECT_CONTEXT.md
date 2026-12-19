@@ -592,7 +592,7 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 
 - Extended `ControlPlanePeerHealth` with per-peer disconnect, pre-authentication connect-failure and heartbeat-timeout counters.
 - Added latest failure category, retryability, bounded diagnostic message and age since the last failure.
-- Diagnostics are owned by the service I/O worker and included in the existing sorted, mutex-published peer snapshot; explicit removal and shutdown clear per-peer history.
+- Diagnostics are owned by the service I/O worker and included in the existing sorted, mutex-published peer snapshot; explicit removal and shutdown clear per-peer history. The diagnostics map is bounded by the desired-peer table; failed submissions for arbitrary unknown ServerIDs do not allocate retained per-peer entries.
 - Added loopback mTLS reconnect coverage asserting a disconnect is classified and published as retryable.
 - Limitation: the control-plane manager does not yet provide detailed TLS alert or certificate-verification failure text, so pre-authentication diagnostics currently distinguish retryable versus permanent failures, not exact TLS causes.
 - Implementation commits: `e0b2095` (public snapshot types), `dea4011` (worker tracking), `6237600` (test), `644f502` (architecture documentation).
