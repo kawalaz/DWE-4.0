@@ -1287,14 +1287,20 @@ int main() {
 
             int inbound_authentications = 0;
             int remote_authentications = 0;
+            dwe::core::SessionId inbound_session = 0;
+            dwe::core::SessionId remote_session = 0;
             for (int attempt = 0; attempt < 10000 &&
                  (inbound_authentications == 0 || remote_authentications == 0); ++attempt) {
                 for (const auto& event : inbound_service.drain_events(128))
-                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                         ++inbound_authentications;
+                        inbound_session = event.session;
+                    }
                 for (const auto& event : remote_service.drain_events(128))
-                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                         ++remote_authentications;
+                        remote_session = event.session;
+                    }
                 if (inbound_authentications == 0 || remote_authentications == 0)
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
@@ -1302,6 +1308,13 @@ int main() {
                   inbound_registry.size() == 1 && remote_registry.size() == 1,
                   "both services authenticate the initial inbound/outbound session");
 
+            const auto inbound_auth_peer = inbound_service.authenticated_peer(inbound_session);
+            const auto remote_auth_peer = remote_service.authenticated_peer(remote_session);
+            check(inbound_auth_peer && inbound_auth_peer->session == inbound_session &&
+                  inbound_auth_peer->server == ServerID{10} &&
+                  remote_auth_peer && remote_auth_peer->session == remote_session &&
+                  remote_auth_peer->server == ServerID{10},
+                  "mTLS service exposes authenticated identities for inbound and outbound sessions");
             check(inbound_service.rotate_tls_contexts(rotated_server_context, nullptr),
                   "rotate inbound service server context and schedule inbound retirement");
             check(remote_service.rotate_tls_contexts(nullptr, rotated_client_context),
