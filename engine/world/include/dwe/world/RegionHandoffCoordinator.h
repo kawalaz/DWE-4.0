@@ -136,7 +136,8 @@ public:
     // already-staged snapshot plus final deltas as the target's live region state.
     bool activate_target(const TargetActivateFn& activate) {
         if (phase_ == RegionHandoffPhase::Activated) return true;
-        if (phase_ != RegionHandoffPhase::AuthorityCommitted || !activate || !activate())
+        if (phase_ != RegionHandoffPhase::AuthorityCommitted ||
+            !authority_commit_notified_ || !activate || !activate())
             return false;
         phase_ = RegionHandoffPhase::Activated;
         return true;
