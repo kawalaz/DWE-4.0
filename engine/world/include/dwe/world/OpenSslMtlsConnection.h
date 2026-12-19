@@ -4,6 +4,7 @@
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
 
 #include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 
 #include <cstddef>
 #include <cstdint>
