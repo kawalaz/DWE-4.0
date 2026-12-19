@@ -72,10 +72,16 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
     // Every complete DWSC frame consumes at least its 12-byte header. Restrict
     // this TLS read to the remaining frame budget so a legitimate burst cannot
     // be mistaken for a protocol violation by the bounded decoder.
-    const auto read_limit = max_frames_this_feed == 0 ||
-            max_frames_this_feed > kReadChunkBytes / 12
+    const auto frame_budget = max_frames_this_feed == 0
+        ? limits_.frames.max_frames_per_feed
+        : std::min(max_frames_this_feed, limits_.frames.max_frames_per_feed);
+    if (frame_budget == 0) {
+        close();
+        return {ControlChannelStatus::ProtocolError};
+    }
+    const auto read_limit = frame_budget > kReadChunkBytes / 12
         ? kReadChunkBytes
-        : max_frames_this_feed * 12;
+        : frame_budget * 12;
     const auto result = connection_.read(
         std::span<std::uint8_t>(buffer.data(), read_limit));
     if (result.status == MtlsIoStatus::WantRead)
@@ -98,7 +104,7 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
     // The decoder may have emitted earlier frames before detecting a later bad frame.
     std::vector<ServerControlFrame> decoded;
     if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes),
-                       decoded, max_frames_this_feed)) {
+                       decoded, frame_budget)) {
         close();
         return {ControlChannelStatus::ProtocolError, result.bytes, 0,
                 result.ssl_error, result.native_error};
