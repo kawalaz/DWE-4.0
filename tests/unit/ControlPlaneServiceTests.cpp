@@ -166,7 +166,7 @@ int main() {
     check(!stopping.queue(1, dwe::world::ServerControlFrame{}),
           "service rejects submissions after concurrent shutdown");
 
-    if (failures) std::cerr << failures << " failure(s)\n";
+    if (failures.load()) std::cerr << failures.load() << " failure(s)\n";
     else std::cout << "Control plane service tests: PASS\n";
     return failures ? 1 : 0;
 }
