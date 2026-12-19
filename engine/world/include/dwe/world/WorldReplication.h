@@ -75,10 +75,13 @@ public:explicit SpatialHashGrid(double s=100):grid_(s){}
   const auto r2=radius*radius;
   for(auto x=lo.x;;){
    for(auto y=lo.y;;){
-    for(auto z=lo.z;;){auto i=buckets_.find({x,y,z});if(i!=buckets_.end())for(auto id:i->second){auto q=positions_.find(id.value);if(q!=positions_.end()&&distance_squared(p,q->second)<=r2)out.push_back(id);}if(z==hi.z)break;++z;}
-    if(y==hi.y)break;++y;
+    for(auto z=lo.z;;){auto i=buckets_.find({x,y,z});if(i!=buckets_.end())for(auto id:i->second){auto q=positions_.find(id.value);if(q!=positions_.end()&&distance_squared(p,q->second)<=r2)out.push_back(id);}if(z==hi.z)break;
+     ++z;}
+    if(y==hi.y)break;
+    ++y;
    }
-   if(x==hi.x)break;++x;
+   if(x==hi.x)break;
+   ++x;
   }
   return out;
  }
