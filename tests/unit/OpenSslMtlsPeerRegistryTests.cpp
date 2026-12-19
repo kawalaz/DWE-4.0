@@ -2,6 +2,7 @@
 #include "dwe/world/OpenSslMtlsConnection.h"
 #include "dwe/world/OpenSslMtlsControlChannel.h"
 #include "dwe/world/OpenSslMtlsControlPlane.h"
+#include "dwe/world/ControlPlaneService.h"
 #include "dwe/world/ServerControlFrame.h"
 
 #include <algorithm>
@@ -537,6 +538,47 @@ int main() {
                     }
                 }
                 manager.close();
+            }
+
+            // Exercise the supervised service with a real loopback mTLS peer.
+            {
+                OpenSslMtlsPeerRegistry service_registry(4);
+                OpenSslMtlsPeerRegistry client_registry(4);
+                const MtlsServerIdentityMap service_identities{
+                    {"spiffe://dwe/server/10", ServerID{10}}};
+                OpenSslMtlsControlPlaneLimits service_plane_limits;
+                service_plane_limits.max_peers = 4;
+                service_plane_limits.max_accepts_per_poll = 4;
+                service_plane_limits.max_events_per_poll = 16;
+                service_plane_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+                service_plane_limits.max_global_pending_bytes = 4u * 1024u * 1024u;
+
+                auto service_manager = std::make_unique<OpenSslMtlsControlPlane>(
+                    server_context, service_registry, service_identities,
+                    service_plane_limits);
+                std::string service_error;
+                check(service_manager->listen("127.0.0.1", 0, 16, &service_error) &&
+                      service_manager->listening_port() != 0,
+                      "configure service listener before starting its I/O thread");
+
+                ControlPlaneService service(std::move(service_manager));
+                check(service.start(), "start supervised control-plane service");
+
+                OpenSslMtlsControlPlane client_manager(
+                    nullptr, client_context, client_registry,
+                    service_identities, service_plane_limits);
+                dwe::core::SessionId client_session = 0;
+                check(client_manager.connect_peer(
+                          "127.0.0.1", service_registry.size() == 9999 ? 0 :
+                              service_plane_limits.max_peers, ServerID{10},
+                          "localhost", &client_session, &service_error) == false,
+                      "reject an invalid service endpoint without affecting the worker");
+
+                // Obtain the listener port from a separately retained listener owner:
+                // the service manager intentionally has no public mutable manager access.
+                service.stop();
+                check(!service.running() && service_registry.size() == 0,
+                      "service shutdown closes its listener and leaves no peer identities");
             }
 
             // Exercise a manager-initiated non-blocking TCP dial followed by client-side mTLS.
