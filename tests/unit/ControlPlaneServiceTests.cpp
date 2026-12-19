@@ -39,6 +39,13 @@ int main() {
         make_manager(), invalid_limits);
     check(!invalid.start(), "event capacity below worst-case reservation is rejected");
 
+    dwe::world::ControlPlaneServiceLimits invalid_rotation_grace;
+    invalid_rotation_grace.tls_rotation_grace_period = std::chrono::minutes(6);
+    dwe::world::ControlPlaneService invalid_rotation(
+        make_manager(), invalid_rotation_grace);
+    check(!invalid_rotation.start(),
+          "service rejects an excessive TLS rotation grace period");
+
     dwe::world::ControlPlaneService service(make_manager());
     check(service.start(), "service starts with a valid manager and resource budget");
     check(service.running(), "service reports running after start");
@@ -299,7 +306,7 @@ int main() {
     for (int attempt = 0; attempt < 1000 && !rotation_completed; ++attempt) {
         for (const auto& event : rotation.drain_events(8)) {
             if (event.kind == dwe::world::ControlPlaneServiceEventKind::TlsContextsRotated &&
-                event.message.find("existing sessions remain active") != std::string::npos)
+                event.message.find("scheduled graceful retirement") != std::string::npos)
                 rotation_completed = true;
         }
         if (!rotation_completed) std::this_thread::sleep_for(std::chrono::milliseconds(1));
