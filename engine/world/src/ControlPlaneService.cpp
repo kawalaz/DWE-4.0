@@ -298,6 +298,17 @@ bool ControlPlaneService::remove_peer(ServerID server) {
     return push_command(RemovePeerCommand{server});
 }
 
+bool ControlPlaneService::rotate_tls_contexts(
+    SSL_CTX* server_context, SSL_CTX* client_context) {
+    if (!server_context && !client_context) return false;
+    if (server_context && SSL_CTX_up_ref(server_context) != 1) return false;
+    if (client_context && SSL_CTX_up_ref(client_context) != 1) {
+        SSL_CTX_free(server_context);
+        return false;
+    }
+    return push_command(RotateContextsCommand{server_context, client_context});
+}
+
 std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
     std::size_t max_events) {
     std::vector<ControlPlaneServiceEvent> result;
@@ -444,6 +455,14 @@ void ControlPlaneService::run() noexcept {
                     failed = !control_plane_->queue(send->session, send->frame);
                     rejected.session = send->session;
                     if (failed) rejected.message = "control-plane queue rejected the frame";
+                } else if (auto* rotate = std::get_if<RotateContextsCommand>(&command)) {
+                    std::string error;
+                    failed = !control_plane_->rotate_contexts(
+                        rotate->server_context, rotate->client_context, &error);
+                    rejected.kind = ControlPlaneServiceEventKind::TlsContextsRotated;
+                    rejected.message = failed ? error :
+                        "TLS contexts rotated; existing sessions remain active";
+                    bound_message(rejected.message);
                 } else if (auto* remove = std::get_if<RemovePeerCommand>(&command)) {
                     rejected.server = remove->server;
                     const auto key = remove->server.value;
@@ -476,7 +495,8 @@ void ControlPlaneService::run() noexcept {
                     pending_command_bytes_ = retained_command_bytes <= pending_command_bytes_
                         ? pending_command_bytes_ - retained_command_bytes : 0;
                     if (pending_command_count_ > 0) --pending_command_count_;
-                    if (failed || rejected.kind == ControlPlaneServiceEventKind::PeerRemoved) {
+                    if (failed || rejected.kind == ControlPlaneServiceEventKind::PeerRemoved ||
+                        rejected.kind == ControlPlaneServiceEventKind::TlsContextsRotated) {
                         if (failed) {
                             ++command_execution_rejections_;
                             rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
