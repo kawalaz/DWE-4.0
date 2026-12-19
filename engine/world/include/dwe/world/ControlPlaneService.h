@@ -3,6 +3,7 @@
 #include "dwe/world/OpenSslMtlsControlPlane.h"
 #include "dwe/world/ControlPlaneHeartbeat.h"
 #include "dwe/world/OutboundPeerReconnectPolicy.h"
+#include "dwe/world/AuthenticatedServerTransport.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -144,7 +145,7 @@ struct ControlPlaneServiceHealth {
 // SSL_CTX objects and identity map must outlive the service. Producers submit bounded
 // commands; consumers drain bounded immutable events. No manager method is called by
 // producer/consumer threads.
-class ControlPlaneService {
+class ControlPlaneService : public IAuthenticatedServerTransport {
 public:
     ControlPlaneService(std::unique_ptr<OpenSslMtlsControlPlane> control_plane,
                         ControlPlaneServiceLimits service_limits = {},
@@ -161,6 +162,9 @@ public:
     ControlPlaneServiceHealth health() const;
     // Returns a stable, sorted snapshot of desired outbound peers; never reads worker-owned maps.
     std::vector<ControlPlanePeerHealth> peer_health() const;
+    // Returns only sessions authenticated by the mTLS manager and still active.
+    std::optional<AuthenticatedServerPeer> authenticated_peer(
+        dwe::core::SessionId session) const override;
 
     // true means the command was accepted into the bounded queue, not that the
     // network operation succeeded. Immediate dial rejection is CommandRejected;
@@ -300,6 +304,8 @@ private:
     std::size_t published_scheduled_retries_{0};
     std::size_t published_exhausted_retry_peers_{0};
     std::vector<ControlPlanePeerHealth> published_peer_health_;
+    std::unordered_map<dwe::core::SessionId, AuthenticatedServerPeer>
+        published_authenticated_peers_;
     std::chrono::steady_clock::time_point started_at_{};
     std::chrono::steady_clock::time_point stopped_at_{};
     std::string worker_failure_message_;
