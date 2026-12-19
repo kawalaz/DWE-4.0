@@ -115,6 +115,26 @@ public:
         return true;
     }
 
+    // Rebuild this process-local route from an authoritative lease read.
+    // Older epochs and same-epoch owner conflicts are rejected; equal matching epochs
+    // clear stale migration state, while newer epochs replace the local route.
+    bool reconcile_authority(RegionID region, ServerID owner, std::uint64_t epoch) {
+        if (!region || !owner || epoch == 0 || !can_remain_owner(owner)) return false;
+        auto it = regions_.find(region.value);
+        if (it == regions_.end()) {
+            regions_.emplace(region.value,
+                             RegionRoute{region, owner, epoch, RegionRouteStatus::Active, {}});
+            return true;
+        }
+        if (epoch < it->second.epoch ||
+            (epoch == it->second.epoch && owner != it->second.owner)) return false;
+        it->second.owner = owner;
+        it->second.epoch = epoch;
+        it->second.status = RegionRouteStatus::Active;
+        it->second.migration_target = {};
+        return true;
+    }
+
     std::optional<RegionRoute> lookup(RegionID region) const {
         auto it = regions_.find(region.value);
         if (it == regions_.end()) return std::nullopt;
