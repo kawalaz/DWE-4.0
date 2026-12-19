@@ -384,3 +384,15 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Keep all control-plane manager methods on the service's single I/O owner thread; never run DNS/TCP/TLS operations on the world simulation thread.
 - Do not route Heartbeat/Status/Handoff semantics until service lifecycle and bounded event handoff are tested.
 - Do not create a PR or merge unless explicitly requested.
+
+
+### ControlPlaneService implementation update (2026-12-19)
+- Added `engine/world/include/dwe/world/ControlPlaneService.h` and `engine/world/src/ControlPlaneService.cpp`.
+- Added bounded producer command queue (connect/send), dedicated manager I/O thread, bounded FIFO event drain, and manager close on the I/O owner thread.
+- Event capacity is validated to reserve a worst-case poll batch (`max_events_per_poll + 2 * max_peers`) plus one full command batch, preventing silent loss of command-rejection and manager events under queue backpressure.
+- Default service event capacity is 2048; callers using larger manager limits must raise it accordingly.
+- Added `tests/unit/ControlPlaneServiceTests.cpp` for null-manager startup rejection and invalid queue budget validation; registered under optional `DWE_WITH_MTLS` test target.
+- Listener setup is expected before `start()`; `stop()` closes the manager on the I/O thread and the service instance is terminal after stop.
+- Current branch HEAD before this documentation update: `a03ad78958da422aeffff34bc9275344b6602fc6`; exact-head CI run #50484529483 was queued (GCC, Clang, Windows MSVC, ASAN and OpenSSL jobs). Do not report the new service implementation as CI-green until an exact final HEAD run succeeds.
+- Concurrent master activity added a separate `ControlPlaneService.cpp` and test but did not add the public header or CMake integration. Current branch is 9 ahead / 2 behind master; do not merge blindly. Review/reconcile the two master commits before PR creation.
+- No local build was run. No PR was created and no merge was performed.
