@@ -56,6 +56,31 @@ int main() {
           "reject frame command exceeding aggregate byte budget");
     byte_bounded.stop();
 
+    dwe::world::ControlPlaneServiceLimits tiny_desired_budget;
+    tiny_desired_budget.max_desired_peer_bytes = 1;
+    dwe::world::ControlPlaneService desired_byte_bounded(
+        make_manager(), tiny_desired_budget);
+    check(desired_byte_bounded.start(),
+          "service starts with a non-zero desired endpoint memory budget");
+    check(desired_byte_bounded.connect_peer(
+              "127.0.0.1", 9000, dwe::world::ServerID{7}),
+          "accept desired peer command before worker-side endpoint accounting");
+    bool desired_budget_rejected = false;
+    for (int attempt = 0; attempt < 1000 && !desired_budget_rejected; ++attempt) {
+        for (const auto& event : desired_byte_bounded.drain_events(8)) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected &&
+                event.server == dwe::world::ServerID{7} &&
+                event.message.find("desired outbound endpoint memory budget") !=
+                    std::string::npos)
+                desired_budget_rejected = true;
+        }
+        if (!desired_budget_rejected)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(desired_budget_rejected,
+          "reject desired peer endpoints that exceed retained endpoint memory budget");
+    desired_byte_bounded.stop();
+
     dwe::world::ControlPlaneServiceLimits tiny_event_budget;
     tiny_event_budget.max_event_bytes = 1;
     dwe::world::ControlPlaneService event_byte_bounded(
