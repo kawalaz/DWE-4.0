@@ -750,6 +750,42 @@ int main() {
                       service_registry.size() == 1,
                       "service automatically redials and reauthenticates after backoff");
 
+                check(reconnect_service.remove_peer(ServerID{10}),
+                      "queue explicit removal of an authenticated desired peer");
+                bool removed = false;
+                for (int attempt = 0; attempt < 4000 && !removed; ++attempt) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerRemoved &&
+                            event.server == ServerID{10})
+                            removed = true;
+                    }
+                    if (!removed)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(removed && service_registry.size() == 0,
+                      "explicit peer removal closes the session and releases local identity");
+
+                bool unexpected_reauthentication = false;
+                const auto no_retry_deadline =
+                    std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
+                while (std::chrono::steady_clock::now() < no_retry_deadline) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated &&
+                            event.server == ServerID{10})
+                            unexpected_reauthentication = true;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(!unexpected_reauthentication && service_registry.size() == 0,
+                      "removed desired peer is not automatically reconnected");
+
+                check(!reconnect_service.remove_peer(ServerID{10}),
+                      "reject invalid or empty peer-removal identity at API boundary");
+
                 reconnect_service.stop();
                 reconnect_acceptor.close();
                 check(!reconnect_service.running() && service_registry.size() == 0,
