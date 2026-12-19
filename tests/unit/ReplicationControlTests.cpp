@@ -119,6 +119,8 @@ int main() {
           "matching epoch-1 snapshot ACK accepted");
     check(epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 2),
           "successor authority epoch installed");
+    check(!epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 1),
+          "replication authority scope cannot roll back to an older epoch");
     check(epoch_tracker.snapshot_required(ClientID{8}) &&
               epoch_tracker.highest_sent(ClientID{8}) == 0 &&
               epoch_tracker.last_acknowledged(ClientID{8}) == 0,
