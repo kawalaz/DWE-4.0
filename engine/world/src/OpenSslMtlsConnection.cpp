@@ -232,7 +232,6 @@ void OpenSslMtlsConnection::close() noexcept {
     if (ssl_) {
         SSL_free(ssl_); // Frees the BIO before the socket member is destroyed.
         ssl_ = nullptr;
-        bio_state_ = nullptr; // BIO does not own the state; release it below.
     }
     if (bio_state_) {
         delete bio_state_;
