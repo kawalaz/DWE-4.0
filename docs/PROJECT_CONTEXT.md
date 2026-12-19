@@ -396,3 +396,22 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Current branch HEAD before this documentation update: `a03ad78958da422aeffff34bc9275344b6602fc6`; exact-head CI run #50484529483 was queued (GCC, Clang, Windows MSVC, ASAN and OpenSSL jobs). Do not report the new service implementation as CI-green until an exact final HEAD run succeeds.
 - Concurrent master activity added a separate `ControlPlaneService.cpp` and test but did not add the public header or CMake integration. Current branch is 9 ahead / 2 behind master; do not merge blindly. Review/reconcile the two master commits before PR creation.
 - No local build was run. No PR was created and no merge was performed.
+
+
+### ControlPlaneService review update (2026-12-19)
+- Reviewed the service worker lifecycle and found that an unexpected exception could end the worker while leaving `started_` true. That could make `running()` report a live service and allow producers to enqueue commands with no consumer.
+- Added `worker_exited_` state. The worker now closes the manager on its owner thread, marks itself exited, rejects later commands, and emits a `WorkerFailed` event when event capacity permits.
+- `stop()` now joins an already-exited worker as well as a running one, and stop-before-start is terminal. This avoids leaving a joinable thread behind after an independent worker failure.
+- Clarified API semantics: a successful `connect_peer()` or `queue()` return means only that the command entered the bounded queue; later network rejection is delivered as `CommandRejected`. Commands still pending when stop begins are cancelled.
+- Expanded `ControlPlaneServiceTests.cpp` to cover valid manager startup, duplicate start rejection, shutdown, terminal restart rejection, stop-before-start, and event-capacity validation using a real manager object with no configured TLS context.
+- Updated `docs/architecture/inter-server-control-plane.md` to reflect worker failure and cancellation semantics.
+- Latest branch HEAD observed: `f0a39733b84006b95a4a863106ea7b6fb671fc20`. Exact-head CI run #50485391609 was queued at the last check; earlier runs for commits `961d207` and `ab25f63` were still in progress. Re-check the exact latest head and its CI before claiming a pass.
+- Latest compare observed: 19 commits ahead and 2 behind master; master SHA `99c5bc7713e5ef9aa064345d00d0015f0228f35c`. Do not merge blindly; reconcile the two master-side ControlPlaneService additions before any PR.
+- No local build was run. No PR was created and no merge was performed.
+
+### Next safe steps
+1. Wait for exact-head CI for the latest branch commit and fix any failures.
+2. Add a real service-level loopback mTLS integration test (not only the existing direct manager tests).
+3. Review queue backpressure and stop semantics under concurrent producers/consumer; add stress coverage.
+4. Integrate `OutboundPeerReconnectPolicy` only after the manager can distinguish transient transport failures from permanent TLS identity/configuration failures.
+5. Reconcile master divergence by comparing the independently added `ControlPlaneService.cpp` and test changes before opening a PR. Never merge directly to master without explicit user approval.
