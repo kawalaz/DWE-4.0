@@ -313,7 +313,10 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (write.status == ControlChannelStatus::Error ||
             write.status == ControlChannelStatus::Closed ||
             write.status == ControlChannelStatus::ProtocolError) {
-            schedule_remove(session, false, ControlPlaneFailureReason::TransportClosed,
+            schedule_remove(session, false,
+                    write.status == ControlChannelStatus::ProtocolError
+                        ? ControlPlaneFailureReason::Protocol
+                        : ControlPlaneFailureReason::TransportClosed,
                     "TLS control-channel write failed or closed");
             continue;
         }
