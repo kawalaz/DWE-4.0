@@ -42,7 +42,9 @@ enum class ControlPlaneServiceEventKind : std::uint8_t {
     CommandRejected,
     WorkerFailed,
     PeerRemoved,
-    TlsContextsRotated
+    TlsContextsRotated,
+    PeerRetirementStarted,
+    PeerRetired
 };
 
 struct ControlPlaneServiceEvent {
@@ -171,6 +173,10 @@ public:
     // true means the command was accepted; completion is reported as PeerRemoved,
     // while an unknown peer is reported as CommandRejected.
     bool remove_peer(ServerID server);
+    // Gracefully retires an authenticated desired outbound peer. The session is closed
+    // with bounded TLS close_notify and the desired peer reconnect policy will redial it.
+    // Completion is reported as PeerRetired; initiation as PeerRetirementStarted.
+    bool retire_peer(ServerID server);
     // Queues a TLS context swap on the I/O owner thread. The service retains
     // references immediately, so callers may release their refs after this returns.
     // true means accepted; completion is TlsContextsRotated or CommandRejected.
@@ -211,6 +217,7 @@ private:
         std::string last_failure_message;
     };
     struct RemovePeerCommand { ServerID server{}; };
+    struct RetirePeerCommand { ServerID server{}; };
     struct RotateContextsCommand {
         SSL_CTX* server_context{nullptr};
         SSL_CTX* client_context{nullptr};
@@ -236,7 +243,7 @@ private:
         }
     };
     using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand,
-                                 RotateContextsCommand>;
+                                 RetirePeerCommand, RotateContextsCommand>;
 
     void run() noexcept;
     bool push_command(Command command);
