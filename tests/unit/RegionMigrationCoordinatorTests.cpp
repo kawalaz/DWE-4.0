@@ -235,6 +235,47 @@ int main() {
     check(empty_bootstrap.advance().ready(),
           "empty authority registry completes bootstrap successfully");
 
+    // The host-facing admission helper fails closed until bootstrap completes,
+    // and rejects stale epochs, non-owners, migrating routes and offline owners.
+    RegionAuthority admission_authority;
+    WorldRegionDirectory admission_directory;
+    RegionMigrationCoordinator admission_migration(admission_authority, admission_directory);
+    check(admission_directory.register_server({31}), "register admission owner");
+    check(admission_directory.register_server({32}), "register admission peer");
+    check(admission_migration.assign_region({301}, {31}), "assign admission test region");
+    RegionRoutingBootstrap admission_bootstrap(admission_migration);
+    RegionRoutingAdmissionGate admission_gate(admission_bootstrap, admission_migration);
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed before bootstrap starts");
+    admission_bootstrap.start();
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed while bootstrap is reconciling");
+    check(admission_bootstrap.advance().ready(), "admission bootstrap completes");
+    check(admission_gate.can_serve_region({301}, {31}, 1),
+          "ready owner with current epoch may serve region");
+    check(!admission_gate.can_serve_region({301}, {32}, 1),
+          "non-owner cannot serve region");
+    check(!admission_gate.can_serve_region({301}, {31}, 2),
+          "stale or future epoch cannot serve region");
+    check(admission_migration.begin_migration({301}, {31}, {32}, 1),
+          "begin migration for admission gate test");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "migrating route is not admitted for serving");
+    check(admission_migration.abort_migration({301}, {31}, 1),
+          "abort admission gate migration");
+    check(admission_directory.set_server_availability({31}, ServerAvailability::Offline),
+          "take admission owner offline");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "offline owner cannot serve region");
+    RegionRoutingBootstrap failed_admission_bootstrap(rejected_migration, rejected_config);
+    failed_admission_bootstrap.start();
+    check(failed_admission_bootstrap.advance().state == RegionRoutingBootstrapState::Failed,
+          "failed admission bootstrap remains failed");
+    RegionRoutingAdmissionGate failed_admission_gate(failed_admission_bootstrap,
+                                                       rejected_migration);
+    check(!failed_admission_gate.can_serve_region({21}, {8}, 1),
+          "failed bootstrap never opens region admission");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
