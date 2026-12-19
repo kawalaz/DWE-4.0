@@ -53,42 +53,54 @@ public:
         sessions_.erase(it->second);
         clients_.erase(it);
         last_send_.erase(client.value);
+        pending_batches_.erase(client.value);
         replication_.remove_client(client);
         tracker_.remove_client(client);
         return true;
     }
 
-    // Initial synchronization and recovery both use this path.
+    // Initial synchronization and recovery both use this path. If transport admission
+    // fails partway through a chunked batch, the exact same logical batch is retained and
+    // retried; a new sequence is never allocated for a retry.
     ReplicationSendResult send_snapshot(ClientID client) {
-        auto session = session_for(client);
-        if (!session || !replication_.force_snapshot(client)) return failed_result();
-        auto batch = replication_.build(client, entities_, spatial_);
-        if (batch.kind != ReplicationKind::Snapshot) return failed_result();
-        auto result = send_replication_batch(server_, replication_, client, *session, batch);
-        if (result.complete()) {
-            if (!tracker_.note_sent(client, batch.sequence, true))
-                result.status = dwe::network::SendStatus::Failed;
-            else
-                last_send_[client.value] = Clock::now();
+        auto pending = pending_batches_.find(client.value);
+        if (pending == pending_batches_.end()) {
+            if (!replication_.force_snapshot(client)) return failed_result();
+            auto batch = replication_.build(client, entities_, spatial_);
+            if (batch.kind != ReplicationKind::Snapshot) return failed_result();
+            pending_batches_.emplace(client.value, std::move(batch));
+        } else if (pending->second.kind != ReplicationKind::Snapshot) {
+            return failed_result();
         }
-        return result;
+        return transmit_pending(client);
     }
 
     // Deltas are held until the preceding logical batch has been applied and ACKed.
+    // Failed transport sends retain the same batch for retry through flush_pending().
     ReplicationSendResult send_delta(ClientID client) {
-        auto session = session_for(client);
-        if (!session || tracker_.snapshot_required(client) ||
-            tracker_.has_unacknowledged(client)) return failed_result();
-        auto batch = replication_.build(client, entities_, spatial_);
-        if (batch.kind != ReplicationKind::Delta) return failed_result();
-        auto result = send_replication_batch(server_, replication_, client, *session, batch);
-        if (result.complete()) {
-            if (!tracker_.note_sent(client, batch.sequence, false))
-                result.status = dwe::network::SendStatus::Failed;
-            else
-                last_send_[client.value] = Clock::now();
+        auto pending = pending_batches_.find(client.value);
+        if (pending == pending_batches_.end()) {
+            if (tracker_.snapshot_required(client) ||
+                tracker_.has_unacknowledged(client)) return failed_result();
+            auto batch = replication_.build(client, entities_, spatial_);
+            if (batch.kind != ReplicationKind::Delta) return failed_result();
+            pending_batches_.emplace(client.value, std::move(batch));
+        } else if (pending->second.kind != ReplicationKind::Delta) {
+            return failed_result();
         }
-        return result;
+        return transmit_pending(client);
+    }
+
+    // Retry batches that were only partially admitted by the transport.
+    std::size_t flush_pending() {
+        std::vector<ClientID> pending;
+        pending.reserve(pending_batches_.size());
+        for (const auto& entry : pending_batches_)
+            pending.push_back(ClientID{entry.first});
+        std::size_t completed = 0;
+        for (const auto client : pending)
+            if (transmit_pending(client).complete()) ++completed;
+        return completed;
     }
 
     ReplicationControlStatus handle_message(
@@ -104,6 +116,7 @@ public:
                 last_send_.erase(client.value);
         } else if (status == ReplicationControlStatus::ResyncRequested) {
             last_send_.erase(client.value);
+            pending_batches_.erase(client.value);
             auto result = send_snapshot(client);
             if (!result.complete()) return ReplicationControlStatus::Rejected;
         }
@@ -114,6 +127,7 @@ public:
     // Call from the server tick. Timed-out application deliveries are recovered with a
     // new full snapshot; DWEP transport ACKs alone do not satisfy this deadline.
     std::size_t poll_timeouts(Clock::time_point now = Clock::now()) {
+        flush_pending();
         std::vector<ClientID> timed_out;
         timed_out.reserve(last_send_.size());
         for (const auto& entry : last_send_) {
@@ -127,6 +141,7 @@ public:
             if (acknowledged == UINT64_MAX ||
                 !tracker_.request_resync(client, acknowledged + 1)) continue;
             last_send_.erase(client.value);
+            pending_batches_.erase(client.value);
             if (send_snapshot(client).complete()) ++recovered;
         }
         return recovered;
@@ -150,6 +165,24 @@ private:
         return it->second;
     }
 
+    ReplicationSendResult transmit_pending(ClientID client) {
+        auto session = session_for(client);
+        auto pending = pending_batches_.find(client.value);
+        if (!session || pending == pending_batches_.end()) return failed_result();
+        const auto batch = pending->second;
+        auto result = send_replication_batch(server_, replication_, client, *session, batch);
+        if (result.complete()) {
+            if (!tracker_.note_sent(client, batch.sequence,
+                                    batch.kind == ReplicationKind::Snapshot)) {
+                result.status = dwe::network::SendStatus::Failed;
+                return result;
+            }
+            pending_batches_.erase(pending);
+            last_send_[client.value] = Clock::now();
+        }
+        return result;
+    }
+
     static ReplicationSendResult failed_result() {
         ReplicationSendResult result;
         result.status = dwe::network::SendStatus::Failed;
@@ -165,6 +198,7 @@ private:
     std::unordered_map<dwe::core::SessionId, ClientID> sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> clients_;
     std::unordered_map<std::uint64_t, Clock::time_point> last_send_;
+    std::unordered_map<std::uint64_t, ReplicationBatch> pending_batches_;
 };
 
 } // namespace dwe::world
