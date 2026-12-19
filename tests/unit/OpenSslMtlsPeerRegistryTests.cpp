@@ -304,6 +304,43 @@ int main() {
                           "complete mutual TLS handshake over loopback TCP custom BIO");
 
                     if (!handshake_failed && client_done && server_done) {
+                        const std::array<std::uint8_t, 7> tls_payload{
+                            0x44, 0x57, 0x45, 0x2d, 0x54, 0x4c, 0x53};
+                        std::array<std::uint8_t, 16> tls_received{};
+                        std::size_t tls_sent = 0;
+                        std::size_t tls_read = 0;
+                        bool transfer_failed = false;
+                        for (int attempt = 0; attempt < 2000 &&
+                             tls_read < tls_payload.size() && !transfer_failed; ++attempt) {
+                            if (tls_sent < tls_payload.size()) {
+                                const auto write_result = client_connection.write(
+                                    std::span<const std::uint8_t>(tls_payload.data() + tls_sent,
+                                        tls_payload.size() - tls_sent));
+                                if (write_result.status == MtlsIoStatus::Complete)
+                                    tls_sent += write_result.bytes;
+                                else if (write_result.status == MtlsIoStatus::Error ||
+                                         write_result.status == MtlsIoStatus::Closed)
+                                    transfer_failed = true;
+                            }
+                            if (tls_read < tls_payload.size()) {
+                                const auto read_result = server_connection.read(
+                                    std::span<std::uint8_t>(tls_received.data() + tls_read,
+                                        tls_received.size() - tls_read));
+                                if (read_result.status == MtlsIoStatus::Complete)
+                                    tls_read += read_result.bytes;
+                                else if (read_result.status == MtlsIoStatus::Error ||
+                                         read_result.status == MtlsIoStatus::Closed)
+                                    transfer_failed = true;
+                            }
+                            if (tls_read < tls_payload.size())
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                        check(!transfer_failed && tls_sent == tls_payload.size() &&
+                              tls_read == tls_payload.size() &&
+                              std::equal(tls_payload.begin(), tls_payload.end(),
+                                         tls_received.begin()),
+                              "transfer application bytes through non-blocking encrypted TLS stream");
+
                         OpenSslMtlsPeerRegistry connection_registry(2);
                         const MtlsServerIdentityMap allowed{
                             {"spiffe://dwe/server/10", ServerID{10}}};
