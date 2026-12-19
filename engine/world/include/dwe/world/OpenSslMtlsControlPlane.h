@@ -16,6 +16,7 @@ struct OpenSslMtlsControlPlaneLimits {
     OpenSslMtlsControlChannelLimits channel{};
     std::size_t max_peers{256};
     std::size_t max_accepts_per_poll{16};
+    // Caps decoded frame events; lifecycle events are additionally bounded by max_peers.
     std::size_t max_events_per_poll{256};
     std::size_t max_event_bytes_per_poll{4u * 1024u * 1024u};
     std::size_t max_global_pending_bytes{64u * 1024u * 1024u};
