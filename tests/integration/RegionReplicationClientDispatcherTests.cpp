@@ -181,7 +181,8 @@ int main() {
     const auto successor_entity = region_entities.create(
         EntityType::Actor, {1}, region, {15.0, 0.0, 3.0});
     SpatialHashGrid region_spatial(10.0);
-    check(region_spatial.upsert(successor_entity, {15.0, 0.0, 3.0}),
+    region_spatial.upsert(successor_entity, {15.0, 0.0, 3.0});
+    check(region_spatial.query({0, 0, 0}, 100.0).size() == 1,
           "index successor-owned entity for initial snapshot");
     ReplicationManager successor_replication;
     check(successor_replication.add_client({1}, {0, 0, 0}, 100),
