@@ -75,6 +75,7 @@ inline ReplicationSendResult queue_replication_batch(
     auto chunks = BinaryReplicationCodec::encode(batch);
     result.total_chunks = chunks.size();
     if (!outbox.enqueue_batch(client, priority, std::move(chunks))) {
+        replication.discard_uncommitted(client, batch);
         result.status = dwe::network::SendStatus::QueueFull;
         return result;
     }
