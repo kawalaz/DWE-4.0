@@ -1356,6 +1356,9 @@ int main() {
             check(inbound_authentications >= 2 && remote_authentications >= 2 &&
                   inbound_registry.size() == 1 && remote_registry.size() == 1,
                   "remote desired peer reconnects with replacement certificate after inbound retirement");
+            check(!inbound_service.authenticated_peer(inbound_session) &&
+                  !remote_service.authenticated_peer(remote_session),
+                  "retired session identities are removed from the authenticated transport view");
 
             remote_service.stop();
             inbound_service.stop();
