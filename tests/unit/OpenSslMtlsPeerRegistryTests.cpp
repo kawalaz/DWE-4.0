@@ -1316,7 +1316,7 @@ int main() {
                   !inbound_retired || !remote_retired); ++attempt) {
                 for (const auto& event : inbound_service.drain_events(128)) {
                     if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
-                        event.message.find("1 inbound authenticated session") != std::string::npos)
+                        event.message.find("1 authenticated inbound session") != std::string::npos)
                         inbound_rotation_reported = true;
                     if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
                         inbound_retired = true;
@@ -1325,7 +1325,7 @@ int main() {
                 }
                 for (const auto& event : remote_service.drain_events(128)) {
                     if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
-                        event.message.find("1 outbound") != std::string::npos)
+                        event.message.find("1 authenticated outbound session") != std::string::npos)
                         remote_rotation_reported = true;
                     if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
                         remote_retired = true;
