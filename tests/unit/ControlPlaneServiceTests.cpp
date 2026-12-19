@@ -1,9 +1,11 @@
 #include "dwe/world/ControlPlaneService.h"
 
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <memory>
 #include <thread>
+#include <vector>
 
 int main() {
     int failures = 0;
@@ -56,6 +58,92 @@ int main() {
     dwe::world::ControlPlaneService stopped_before_start(make_manager());
     stopped_before_start.stop();
     check(!stopped_before_start.start(), "stop before start makes service terminal");
+
+    // Multiple producers submit commands while a separate consumer drains events.
+    // Session 1 is not connected, so every accepted frame command deterministically
+    // produces CommandRejected rather than depending on network timing.
+    dwe::world::ControlPlaneServiceLimits stress_limits;
+    stress_limits.command_capacity = 32;
+    stress_limits.max_command_bytes = 256u * 1024u;
+    stress_limits.event_capacity = 512;
+    dwe::world::ControlPlaneService concurrent(make_manager(), stress_limits);
+    check(concurrent.start(), "concurrency service starts");
+    constexpr int producer_count = 4;
+    constexpr int commands_per_producer = 500;
+    std::atomic<int> producers_done{0};
+    std::atomic<std::size_t> accepted{0};
+    std::atomic<std::size_t> drained{0};
+    std::vector<std::thread> producers;
+    for (int p = 0; p < producer_count; ++p) {
+        producers.emplace_back([&] {
+            for (int i = 0; i < commands_per_producer; ++i) {
+                if (concurrent.queue(1, dwe::world::ServerControlFrame{}))
+                    accepted.fetch_add(1, std::memory_order_relaxed);
+                else
+                    std::this_thread::yield();
+            }
+            producers_done.fetch_add(1, std::memory_order_release);
+        });
+    }
+    std::thread consumer([&] {
+        while (producers_done.load(std::memory_order_acquire) != producer_count ||
+               drained.load(std::memory_order_relaxed) <
+                   accepted.load(std::memory_order_relaxed)) {
+            auto events = concurrent.drain_events(64);
+            for (const auto& event : events) {
+                if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected)
+                    drained.fetch_add(1, std::memory_order_relaxed);
+                else
+                    failures += 1;
+            }
+            if (events.empty()) std::this_thread::yield();
+        }
+    });
+    for (auto& producer : producers) producer.join();
+    const auto drain_deadline = std::chrono::steady_clock::now() +
+                                std::chrono::seconds(10);
+    while (drained.load(std::memory_order_relaxed) <
+               accepted.load(std::memory_order_relaxed) &&
+           std::chrono::steady_clock::now() < drain_deadline) {
+        auto events = concurrent.drain_events(64);
+        for (const auto& event : events) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected)
+                drained.fetch_add(1, std::memory_order_relaxed);
+            else
+                check(false, "concurrent queue emits only expected rejection events");
+        }
+        if (events.empty()) std::this_thread::yield();
+    }
+    consumer.join();
+    check(drained.load() == accepted.load(),
+          "all accepted concurrent commands produce one rejection event");
+    concurrent.stop();
+    check(!concurrent.running(), "concurrent service stops cleanly");
+
+    // Stop while producers are actively submitting. Once stop returns, all new
+    // submissions must be rejected and every producer must be able to join.
+    dwe::world::ControlPlaneService stopping(make_manager(), stress_limits);
+    check(stopping.start(), "shutdown stress service starts");
+    std::atomic<int> ready{0};
+    std::atomic<bool> begin{false};
+    std::vector<std::thread> active_producers;
+    for (int p = 0; p < producer_count; ++p) {
+        active_producers.emplace_back([&] {
+            ready.fetch_add(1, std::memory_order_release);
+            while (!begin.load(std::memory_order_acquire)) std::this_thread::yield();
+            while (stopping.running()) {
+                (void)stopping.queue(1, dwe::world::ServerControlFrame{});
+            }
+        });
+    }
+    while (ready.load(std::memory_order_acquire) != producer_count)
+        std::this_thread::yield();
+    begin.store(true, std::memory_order_release);
+    stopping.stop();
+    for (auto& producer : active_producers) producer.join();
+    check(!stopping.running(), "stop during concurrent submissions joins cleanly");
+    check(!stopping.queue(1, dwe::world::ServerControlFrame{}),
+          "service rejects submissions after concurrent shutdown");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Control plane service tests: PASS\n";
