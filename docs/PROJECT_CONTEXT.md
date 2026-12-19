@@ -994,3 +994,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated `docs/architecture/world-replication.md` with the ordering contract and limits.
 - Commits: `c8c24ef` (outbox publisher), `c361f0e` (ordering test), `1b8188e` (architecture documentation). Exact-head CI is pending; no local build was run.
 - Still missing: production host orchestration/session enumeration, real-network end-to-end migration test combining durable lease commit, DWLU, and successor snapshot, and durable distributed authority backend. No PR or merge; `master` untouched.
+
+
+### Loopback UDP region authority handoff — verified
+
+- Exact branch head `e68b137da4b4525db5197ce71444b90107ea7d39` passed GitHub Actions run #961 (run ID `50544541148`): Linux GCC, Linux Clang, Linux GCC ASAN, Windows MSVC, and mTLS/OpenSSL jobs all succeeded. The experimental GNS adapter job was skipped.
+- Extended `tests/integration/RegionReplicationClientDispatcherTests.cpp` to combine the region admission gate, committed in-process migration 91→92, DWLU epoch 2 publication, successor snapshot enqueue in the same `ReplicationOutbox` priority lane, and actual delivery over the loopback UDP session.
+- The integration scenario starts from an applied epoch-1 snapshot, verifies its application ACK, then sends DWLU(epoch 2), an intentionally stale epoch-1 snapshot, and the successor's epoch-2 snapshot on reliable-ordered `WorldSync`. It verifies one authority update applied, one stale envelope rejected, the successor snapshot applied, and the new epoch's sequence baseline restarted at 1.
+- The first test commit exposed an incorrect fixture assertion: `SpatialHashGrid::upsert` returns void. The test now verifies the inserted entity with `query(...).size() == 1`. Exact-head CI is green after this correction.
+- Architecture documentation was updated with the loopback scenario and its limits. This proves the client-visible UDP handoff ordering/fencing path; it does not prove production host orchestration, durable cross-process lease commit, reconnect/bootstrap recovery, crash recovery, or exactly-once processing. The test authority and migration coordinator remain in-process fixtures.
+- Next engineering slice: add explicit fault-path coverage for bounded outbox overflow/atomic batch admission and transport rejection retention, then exercise client disconnect/reconnect with trusted authority bootstrap and fresh snapshot. Inspect existing APIs before extending them; do not assume a disconnected dispatcher can resume its old session. The host must create a new dispatcher for a new authenticated session and restore the expected region/epoch from trusted routing state.
+- No PR or merge was created; `master` remains untouched.
