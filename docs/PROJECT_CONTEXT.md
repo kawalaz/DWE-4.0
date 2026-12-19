@@ -879,3 +879,14 @@ Tests were added to `tests/unit/RegionMigrationCoordinatorTests.cpp` for pre-sta
 Extended `RegionRoutingAdmissionGate` with `commit_if_authoritative(region, server, expected_epoch, callback)`. It rechecks bootstrap Ready, Active route, exact local owner/epoch, and the live authority-store lease immediately before invoking a synchronous callback. The callback receives region/server/epoch so the host can pass the expected epoch to its durable mutation backend. `can_serve_region` now also checks the current authority-store lease, not only the process-local route.
 
 Tests cover accepted current-epoch callback, epoch mismatch, migration staging, and authority CAS occurring before local route reconciliation; rejected callbacks are never invoked. Important limitation: this is not automatic world mutation wiring. Hosts must route all authoritative mutations through it, deferred work must revalidate at execution, and persistent multi-process storage must compare the epoch atomically with the write to close cross-process TOCTOU races. CI has not yet run for this extension.
+
+
+### Region-scoped entity mutation service — implementation added
+
+- Added `RegionEntityMutationService.h` as a concrete host-facing wrapper for entity create, update and destroy.
+- Each operation passes through `RegionRoutingAdmissionGate::commit_if_authoritative`, checks region ownership for existing entities, and synchronizes the `EntityRegistry` with the `SpatialHashGrid` used by replication interest queries.
+- Added unit coverage for current-owner create/update/destroy, spatial-index movement/removal, wrong-region rejection, non-owner and stale/future epoch rejection, non-finite transforms, migration staging, and an authority transfer that precedes local route reconciliation.
+- Registered `dwe_region_entity_mutation_service_tests` in the root CMake test configuration.
+- Important boundary: this is an explicit host integration path, not a global lock on the low-level `EntityRegistry` APIs. All authoritative host writes must use this service or an equivalent fenced transaction; calls and related registry/spatial/routing operations must be serialized on the world thread. Persistent multi-process storage must compare the epoch atomically with the durable write. Replication publication is not yet universally gated.
+- Implementation commits: `ca5d63e7920c65d0acb4faf91eee8f38ac2f86ee`, `25c86138818ef4fca82893ecd64774e1458d9c2a`, and `b66d6eebc342cb3c4394b0fd9e399b53c45ec9e5`. Exact-head CI is pending; no local build was run.
+- No PR or merge was created; `master` remains untouched.
