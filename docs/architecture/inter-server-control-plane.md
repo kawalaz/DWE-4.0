@@ -27,11 +27,11 @@ Certificate revocation and rotation need an explicit deployment policy. CRL/OCSP
 
 ## Framing and resource bounds
 
-TLS provides an ordered byte stream, not application message boundaries. The application protocol therefore needs a fixed header with a version and bounded payload length, followed by exactly that many bytes. The decoder must:
+TLS provides an ordered byte stream, not application message boundaries. `ServerControlFrameCodec` now defines a fixed 12-byte header with magic, version, kind, reserved flags and bounded payload length. `ServerControlFrameDecoder` incrementally accepts partial and coalesced stream reads. The decoder must:
 
-- handle partial header and payload reads;
-- reject unsupported versions, unknown message kinds and lengths above the configured maximum before allocation;
-- cap per-peer and global buffered bytes, pending frames and concurrent peers;
+- handle partial header and payload reads (implemented by the incremental decoder);
+- reject unsupported versions, unknown message kinds and lengths above the configured maximum before allocation (implemented);
+- cap per-peer and global buffered bytes, pending frames and concurrent peers (the codec caps frame size and frames emitted per feed; connection-wide/global accounting remains pending);
 - apply read/write deadlines and bounded backpressure;
 - close peers on protocol violations without allowing unbounded error responses.
 
