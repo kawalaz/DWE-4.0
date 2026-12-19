@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.9 - Fair Multi-client Dispatch
+# DWE Foundation 0.6.0 - World Region Directory
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -24,6 +24,14 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - Per-client packet budgets prevent one busy client from consuming the entire dispatch pass; a total packet budget caps work per tick.
 - A transport rejection retains that client's packet and ends only its turn. The scheduler continues dispatching other clients.
 - The round-robin cursor rotates between calls to avoid persistent preference for the lowest client ID.
+
+### Multi-server region directory (0.6.0)
+
+- Added `WorldRegionDirectory`: explicit `RegionID -> ServerID + ownership epoch` routing records.
+- Server availability distinguishes Online, Draining and Offline; draining servers cannot receive new region assignments.
+- Region migration routing is staged: the source remains authoritative while Migrating, and the directory changes owner only after the existing `RegionAuthority::transfer` succeeds and the exact next epoch is supplied.
+- Stale owners, stale epochs, duplicate commits and invalid migration targets are rejected. Offline owners resolve as Unavailable rather than being silently reassigned.
+- This is an in-process control-plane directory, not distributed consensus, health-check infrastructure or an automatic network router.
 
 ### Sustained replication workload and telemetry (0.5.7)
 
@@ -248,5 +256,4 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-0.5.3: add a DWRP-specific UDP load workload, receiver acknowledgements/resynchronization for unreliable snapshots, and replication throughput/latency metrics. Then 0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
-channel-priority limiting, an authenticated key exchange (or the verified GNS transport), and the first CI run on MSVC.
+Next: connect the region directory to a real cross-server control-plane service, implement durable state handoff and fencing, then add authenticated inter-server routing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
