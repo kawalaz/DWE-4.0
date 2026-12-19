@@ -521,3 +521,13 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added policy tests for unrepresentable configuration and near-maximum clock deadlines.
 - Branch HEAD before this update: `6064ab13e7bf2470c5df98e2789a655c802c7f65`; latest CI run #50489952395 passed all configured jobs (GCC, Clang, MSVC, ASAN, and mTLS OpenSSL; experimental GNS skipped). The new overflow-hardening commits require a fresh exact-head CI run.
 - Current branch comparison before this update: 106 commits ahead and 2 behind `master`. No local build was run; no PR or merge was created.
+
+
+### ControlPlaneService health snapshot (2026-12-19)
+- Added thread-safe `ControlPlaneService::health()` and `ControlPlaneServiceHealth`.
+- Snapshot reports lifecycle flags (started/stopping/stopped/worker_exited), worker failure state and diagnostic, uptime, queued/pending command counts and retained command bytes, queued event count and retained event bytes, and last-published desired/active peer counts.
+- Queue and lifecycle fields are copied under the service mutex. Desired/active peer counts are published by the I/O owner thread; they are an operational snapshot, not direct access to manager internals.
+- Uptime is frozen at worker exit and remains stable after shutdown. The host still owns alert thresholds, event consumption, configuration reload, and coordinated shutdown.
+- Added unit assertions for healthy-running and clean-stopped snapshots; updated the inter-server control-plane architecture document.
+- The previous exact-head reconnect deadline CI run #50490653548 passed (GCC, Clang, MSVC, ASAN, and mTLS OpenSSL; experimental GNS skipped).
+- Health snapshot changes are committed after that run and require fresh exact-head CI. No local build was run. No PR or merge was created.
