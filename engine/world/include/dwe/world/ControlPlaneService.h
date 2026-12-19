@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/OpenSslMtlsControlPlane.h"
+#include "dwe/world/ControlPlaneHeartbeat.h"
 #include "dwe/world/OutboundPeerReconnectPolicy.h"
 
 #include <chrono>
@@ -29,6 +30,7 @@ struct ControlPlaneServiceLimits {
     // Aggregate retained event memory, including frame payloads and bounded messages.
     std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
+    ControlPlaneHeartbeatLimits heartbeat{};
     OutboundPeerReconnectLimits reconnect{};
 };
 
@@ -86,6 +88,7 @@ struct ControlPlaneServiceHealth {
     // scheduled/exhausted values are current peer gauges.
     std::uint64_t reconnect_attempts{0};
     std::uint64_t successful_reauthentications{0};
+    std::uint64_t heartbeat_timeouts{0};
     std::size_t scheduled_retries{0};
     std::size_t peers_with_exhausted_retries{0};
     std::chrono::milliseconds uptime{0};
@@ -179,6 +182,7 @@ private:
     std::size_t published_active_desired_peers_{0};
     std::uint64_t published_reconnect_attempts_{0};
     std::uint64_t published_successful_reauthentications_{0};
+    std::uint64_t published_heartbeat_timeouts_{0};
     std::size_t published_scheduled_retries_{0};
     std::size_t published_exhausted_retry_peers_{0};
     std::vector<ControlPlanePeerHealth> published_peer_health_;
