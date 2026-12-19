@@ -576,3 +576,11 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Exact-head CI for this heartbeat implementation is pending; no local build was run. Re-check the latest branch HEAD and Actions before claiming success.
 - Production alerting, certificate revocation, durable handoff ACKs, ownership leases and crash recovery remain separate work.
 - No PR or merge has been created; master remains untouched.
+
+
+### Control-plane queue diagnostics (2026-12-19)
+- Extended `ControlPlaneServiceHealth` with lifetime `command_admission_rejections` and `command_execution_rejections` counters plus `event_queue_high_watermark` and `event_bytes_high_watermark`.
+- Admission rejections count `push_command()` refusal due to lifecycle state or bounded command count/byte limits. Worker execution rejections count accepted commands later rejected by the I/O owner (e.g. unknown desired peer or failed outbound setup).
+- Event high-water marks capture the maximum queued event count and accounted retained event bytes observed during the service lifetime. They complement, and do not replace, current queue gauges.
+- Updated unit coverage for pre-start rejection, bounded admission rejection, worker-side rejection, and event queue peaks.
+- Implementation commits: `f29c14b`, `463a2a9`, `ff3d141`. Exact-head CI is pending; no local build was run. No PR or merge was created; master remains unchanged.
