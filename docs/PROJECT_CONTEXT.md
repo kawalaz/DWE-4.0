@@ -1113,3 +1113,16 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Fix commits: 6242cd156b806dafc167db4cee8aea6017415d67 and
   496dd5fac273fa3a917728bcae984de75ede67dd. Exact-head CI is pending; no local
   build was run. Branch remains feature/mtls-control-plane-service; master untouched.
+
+
+### Client replication baseline after same-epoch resynchronization — test added
+
+- Extended `tests/unit/ReplicationClientReceiverTests.cpp` with a recovery path after
+  an established receiver detects a sequence gap: a newer replacement snapshot is
+  applied, a delayed pre-resync delta is rejected without rolling back the baseline,
+  and the next contiguous delta is accepted.
+- Documented that a newer snapshot may reset the application baseline within the same
+  ownership epoch. The host apply callback must still replace world state atomically.
+- Test commit: ee7bb03eb09ce91b0f17658935685a1316100f05. Architecture documentation
+  commit: 3720e12afd5244a473b2d1462ea3791211067f86. Exact-head CI pending; no local
+  build was run. Branch remains feature/mtls-control-plane-service; master untouched.
