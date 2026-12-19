@@ -1000,6 +1000,9 @@ int main() {
                 bool mismatch_accept_authenticated = false;
                 bool mismatch_connect_failed = false;
                 bool mismatch_failure_retryable = true;
+                ControlPlaneFailureReason mismatch_failure_reason =
+                    ControlPlaneFailureReason::None;
+                std::string mismatch_failure_diagnostic;
                 for (int attempt = 0; attempt < 4000 &&
                      mismatch_dialer.peer_count() != 0; ++attempt) {
                     dial_events.clear();
@@ -1011,6 +1014,8 @@ int main() {
                             event.session == mismatch_session) {
                             mismatch_connect_failed = true;
                             mismatch_failure_retryable = event.retryable;
+                            mismatch_failure_reason = event.failure_reason;
+                            mismatch_failure_diagnostic = event.diagnostic;
                         }
                     }
                     for (const auto& event : accept_events) {
@@ -1026,6 +1031,10 @@ int main() {
                       "reject and unbind a peer whose verified identity differs from the dial target");
                 check(mismatch_connect_failed && !mismatch_failure_retryable,
                       "report an outbound identity mismatch as a permanent connection failure");
+                check(mismatch_failure_reason == ControlPlaneFailureReason::PeerIdentity &&
+                      mismatch_failure_diagnostic.find("does not match expected ServerID") !=
+                          std::string::npos,
+                      "report a structured peer-identity failure reason and diagnostic");
                 mismatch_dialer.close();
                 mismatch_acceptor.close();
             }
