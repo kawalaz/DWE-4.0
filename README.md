@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.2 - World Replication Core + DWEP bridge
+# DWE Foundation 0.5.3 - Fair Replication Outbox + Client Receive Path
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -18,15 +18,15 @@ The first standalone world-replication foundation is available as `dwe_world`:
 The replication core and DWEP application bridge are implemented, but real gameplay integration and DWRP-specific UDP capacity measurements are still pending. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
 
 
-### Replication wire and transport layer (0.5.2)
+### Replication wire and transport layer (0.5.3)
 
 - `ReplicationWire.h`: DWRP v2 binary Snapshot/Delta codec, 64-bit batch sequences, millimetre/centimetre transform quantization, varint encoding and DWEP-safe chunking.
 - Bounded chunk assembly with out-of-order delivery, timeout/memory limits, idempotent duplicate handling and conflicting-duplicate rejection.
 - `ReplicationManager::build` is non-committing; `commit` advances client revisions only after the complete batch has been accepted by the reliable channel queue.
 - `ReplicationServerBridge.h` sends all DWRP chunks through authenticated DWEP `WorldSync` (reliable-ordered), then commits the batch. It intentionally avoids `Snapshot` for fragmented batches because that channel is newest-wins.
-- Per-client priority outbox with byte token-bucket budgeting.
+- Per-client weighted 8:4:2:1 priority scheduler (Critical/High/Normal/Low) with byte token-bucket budgeting, atomic all-chunk admission, and retry-safe transport dispatch.
 - Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
-- `dwe_replication_wire_tests` and `dwe_world_replication_tests` cover wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, coordinate validation, priority scheduling and stale-owner rejection.
+- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.\n- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
 - `scripts/udp_replication_load_test.ps1` runs real UDP session tests at 128/500/2000 clients. It uses the existing echo load generator, not DWRP replication payloads.
 
 ## What 0.4.1 fixes
