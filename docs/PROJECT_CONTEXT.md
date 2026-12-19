@@ -439,3 +439,11 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - An earlier loopback-test commit `e41758d2dad7f605b34f9e4082e366c8bf86bcf1` failed only the mTLS integration test because the temporary service test attempted to connect using an intentionally invalid port/expectation (`dwe_mtls_tests`: `reject an invalid service endpoint without affecting the worker`). GCC, Clang, MSVC and ASAN jobs passed for that obsolete head.
 - The faulty temporary test block was replaced in commit `10204238d5f8a2f62bafccc534608b8e0b9b095d` with an actual outbound loopback mTLS client, valid ephemeral listener port, authentication checks and bidirectional frame exchange. A later follow-up passes the explicit plane limits into the service in `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`.
 - Current branch head at this note: `03b6f26aa931e1063a442a3187bd39cafa8dce00`; exact-head CI run #50485858116 is queued. The corrected test is not yet verified by a completed exact-head CI run.
+
+
+### Concurrent ControlPlaneService hardening (2026-12-19)
+- Fresh exact-head CI for `8322025e96f0edd8d075285c5881cafec7a73dc7` passed in run #50485893543: Linux GCC, Linux Clang, Windows MSVC, Linux GCC ASAN and mTLS OpenSSL jobs succeeded; experimental GNS was skipped.
+- Review found the command item-count limit only counted `commands_` (waiting commands), not the worker-owned batch after swap. The byte budget already covered queued plus in-flight commands, but count semantics did not. Added `pending_command_count_` so the configured count bound covers both queued and in-flight commands.
+- Expanded `ControlPlaneServiceTests.cpp` with four concurrent producers and a concurrent event consumer, checking one rejection event per accepted command; also added shutdown while producer threads are submitting and post-stop rejection checks. Tests use an unconnected session to avoid external network timing.
+- Updated architecture docs to state the default 1024-command aggregate bound.
+- New changes are committed sequentially on `feature/mtls-control-plane-service`. Exact-head CI has not yet been checked for these new commits. No local build was run. Branch remains divergent from master (35 ahead / 2 behind at the last comparison); do not merge blindly or create a PR without explicit request.
