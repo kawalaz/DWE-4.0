@@ -1075,3 +1075,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This supplements the existing queue-capacity rollback scenario. It does not change the direct-send partial acceptance contract: packets accepted before a later chunk failure may already be visible, so receiver timeout/resync remains necessary.
 - Implementation/test commit: `d071ea518e2c6c45abfdc4274f497bcc2f029868`. Architecture documentation commit: `fb954d2cf9b1404032f352f741f04d4453d3ed59`. Exact-head CI is pending; no local build was run.
 - Branch remains `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
+
+### Encoding rollback test fixture correction
+
+- CI for the first encoding-failure regression exposed a fixture issue, not a production-code failure: the deliberately out-of-range entity was placed outside the test client's replication view distance, so the batch contained no entity and the codec correctly had nothing invalid to encode.
+- Moved the test client's view origin to the entity's location so the invalid transform is actually included in the batch. The follow-up repair moves the entity back into the representable range and retries with the same sequence.
+- Fix commit: `cdccc2b8494c68230a37b09e86438600722f8690`. CI is pending; do not treat the regression as verified until the exact branch HEAD passes all platforms.
