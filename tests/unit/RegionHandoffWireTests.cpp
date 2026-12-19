@@ -108,7 +108,8 @@ int main() {
     check(!RegionHandoffWireCodec::decode(too_large, decoded, small),
           "enforce per-frame byte limit");
 
-    RegionHandoffPeerDirectory peers({20}, 2);
+    // One remote peer is allowed; the second distinct peer must be rejected until unbind().
+    RegionHandoffPeerDirectory peers({20}, 1);
     TestAuthenticatedServerTransport transport;
     check(!peers.bind_from_transport(100, transport), "fail closed when transport has no verified identity");
     transport.identities.emplace(100, AuthenticatedServerPeer{100, {10}});
