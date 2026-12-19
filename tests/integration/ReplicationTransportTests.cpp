@@ -166,6 +166,37 @@ int main() {
                !coordinator.has_unacknowledged(client_id);
     }), "server resumes replication after replacement snapshot ACK");
 
+    check(registry.update(entity_id, {30, 0, 0}, {3, 0, 0}),
+          "server entity updated before ACK-timeout scenario");
+    spatial.upsert(entity_id, {30, 0, 0});
+    const auto unacknowledged_delta = coordinator.send_delta(client_id);
+    check(unacknowledged_delta.complete(), "next delta is sent after replacement snapshot ACK");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 4;
+    }), "client applies delta whose application ACK will be withheld");
+    const auto timed_out_sequence = receiver.last_applied_sequence();
+    const auto recovered = coordinator.poll_timeouts(
+        ReplicationSessionCoordinator::Clock::now() + 1s);
+    check(recovered == 1, "application ACK timeout triggers automatic snapshot recovery");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 5;
+    }), "client applies timeout-triggered replacement snapshot");
+    check(receiver.last_applied_sequence() > timed_out_sequence,
+          "timeout recovery advances the application sequence");
+    check(client_world.at(entity_id.value).state.position.x == 30.0,
+          "timeout snapshot contains latest authoritative entity state");
+    const auto timeout_ack = receiver.acknowledgement();
+    check(timeout_ack.has_value(), "receiver exposes timeout-recovery snapshot ACK");
+    const auto timeout_ack_wire = ReplicationControlCodec::encode(*timeout_ack);
+    check(client.send(ChannelId::Control, timeout_ack_wire) == SendStatus::Ok,
+          "client queues timeout-recovery snapshot ACK");
+    check(pump_until(server, client, [&] {
+        return !coordinator.snapshot_required(client_id) &&
+               !coordinator.has_unacknowledged(client_id);
+    }), "timeout-recovery snapshot is acknowledged");
+
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);
 
