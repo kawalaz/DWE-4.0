@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
             auto& client = clients[found->second];
             if (!client.receiver && client.connection->session_id() == session.session_id) {
                 client.receiver = std::make_unique<ReplicationClientReceiver>(session.session_id);
-                if (!manager.add_client(client.id, {0, 0, 0}, 10000.0)) {
+                if (!manager.add_client(client.id, {0, 0, 0}, 500.0)) {
                     std::cerr << "Could not register replication client " << client.id.value << "\n";
                     return EXIT_FAILURE;
                 }
@@ -254,7 +254,7 @@ int main(int argc, char** argv) {
 
     const auto changed = std::min<std::size_t>(entity_ids.size(), 32);
     for (std::size_t i = 0; i < changed; ++i) {
-        const Vec3 position{500.0 + static_cast<double>(i), 10.0, 0.0};
+        const Vec3 position{250.0 + static_cast<double>(i), 10.0, 0.0};
         registry.update(entity_ids[i], position, {1.0, 0.0, 0.0});
         spatial.upsert(entity_ids[i], position);
     }
