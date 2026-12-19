@@ -1,4 +1,5 @@
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
+#include "dwe/world/OpenSslMtlsConnection.h"
 #include "dwe/world/ServerControlFrame.h"
 
 #include <chrono>
@@ -6,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <openssl/ec.h>
 #include <openssl/pem.h>
@@ -236,6 +238,88 @@ int main() {
         check(contexts_ok, "configure TLS endpoints with explicit CA and mutual certificates");
 
         if (contexts_ok) {
+            // Exercise the non-blocking custom BIO against real loopback TCP sockets.
+            dwe::network::TcpSocket listener;
+            std::string listen_error;
+            const bool listener_ok = listener.listen("127.0.0.1", 0, 16, &listen_error);
+            check(listener_ok && listener.local_port() != 0,
+                  "create non-blocking loopback listener for TLS runtime");
+            if (listener_ok) {
+                dwe::network::TcpSocket client_socket;
+                int socket_error = 0;
+                auto connect_status = client_socket.connect("127.0.0.1", listener.local_port(),
+                                                              &socket_error);
+                for (int attempt = 0; connect_status == dwe::network::TcpSocketStatus::InProgress &&
+                                      attempt < 2000; ++attempt) {
+                    connect_status = client_socket.finish_connect(&socket_error);
+                    if (connect_status == dwe::network::TcpSocketStatus::InProgress)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(connect_status == dwe::network::TcpSocketStatus::Ok,
+                      "complete non-blocking TCP connect before TLS");
+
+                dwe::network::TcpSocket server_socket;
+                auto accept_status = dwe::network::TcpSocketStatus::WouldBlock;
+                for (int attempt = 0; connect_status == dwe::network::TcpSocketStatus::Ok &&
+                                      accept_status == dwe::network::TcpSocketStatus::WouldBlock &&
+                                      attempt < 2000; ++attempt) {
+                    accept_status = listener.accept(server_socket, nullptr, nullptr, &socket_error);
+                    if (accept_status == dwe::network::TcpSocketStatus::WouldBlock)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(accept_status == dwe::network::TcpSocketStatus::Ok,
+                      "accept TCP socket for TLS server runtime");
+
+                if (connect_status == dwe::network::TcpSocketStatus::Ok &&
+                    accept_status == dwe::network::TcpSocketStatus::Ok) {
+                    OpenSslMtlsConnection client_connection(std::move(client_socket),
+                        client_context, MtlsConnectionRole::Client);
+                    OpenSslMtlsConnection server_connection(std::move(server_socket),
+                        server_context, MtlsConnectionRole::Server);
+                    check(client_connection.valid() && server_connection.valid(),
+                          "create TLS connections over custom TcpSocket BIO");
+
+                    bool client_done = false;
+                    bool server_done = false;
+                    for (int attempt = 0; attempt < 10000 &&
+                         (!client_done || !server_done); ++attempt) {
+                        if (!client_done) {
+                            const auto step = client_connection.advance_handshake();
+                            client_done = step.status == MtlsIoStatus::Complete;
+                            check(step.status != MtlsIoStatus::Error &&
+                                  step.status != MtlsIoStatus::Closed,
+                                  "client TLS handshake remains non-blocking");
+                        }
+                        if (!server_done) {
+                            const auto step = server_connection.advance_handshake();
+                            server_done = step.status == MtlsIoStatus::Complete;
+                            check(step.status != MtlsIoStatus::Error &&
+                                  step.status != MtlsIoStatus::Closed,
+                                  "server TLS handshake remains non-blocking");
+                        }
+                        if (!client_done || !server_done)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    check(client_done && server_done,
+                          "complete mutual TLS handshake over loopback TCP custom BIO");
+
+                    if (client_done && server_done) {
+                        OpenSslMtlsPeerRegistry connection_registry(2);
+                        const MtlsServerIdentityMap allowed{
+                            {"spiffe://dwe/server/10", ServerID{10}}};
+                        check(server_connection.bind_authenticated_peer(
+                                  connection_registry, 200, allowed),
+                              "bind authenticated identity through TLS connection wrapper");
+                        check(connection_registry.authenticated_peer(200).has_value(),
+                              "TLS connection registers peer after handshake");
+                        server_connection.close();
+                        check(!connection_registry.authenticated_peer(200).has_value(),
+                              "TLS connection close automatically unbinds peer identity");
+                    }
+                }
+                listener.close();
+            }
+
             SSL* server_tls = SSL_new(server_context);
             SSL* client_tls = SSL_new(client_context);
             BIO* client_bio = nullptr;
