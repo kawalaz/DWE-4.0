@@ -340,11 +340,11 @@ void ControlPlaneService::run() noexcept {
                         reconnect_policy_.forget(remove->server);
                         const auto active = desired_sessions_.find(key);
                         if (active != desired_sessions_.end()) {
+                            rejected.session = active->second;
                             (void)control_plane_->close_peer(active->second);
                             desired_sessions_.erase(active);
                         }
                         rejected.kind = ControlPlaneServiceEventKind::PeerRemoved;
-                        rejected.session = active == desired_sessions_.end() ? 0 : active->second;
                     }
                 }
                 {
