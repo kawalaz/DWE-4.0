@@ -31,6 +31,21 @@ enum class ControlPlaneEventKind : std::uint8_t {
     PeerConnectFailed
 };
 
+enum class ControlPlaneFailureReason : std::uint8_t {
+    None,
+    TcpConnect,
+    TcpConnectTimeout,
+    TlsHandshake,
+    TlsHandshakeTimeout,
+    CertificateVerification,
+    PeerCertificate,
+    PeerIdentity,
+    Protocol,
+    TransportClosed,
+    ResourceLimit,
+    Unknown
+};
+
 struct ControlPlaneEvent {
     ControlPlaneEventKind kind{ControlPlaneEventKind::FrameReceived};
     dwe::core::SessionId session{0};
@@ -38,6 +53,13 @@ struct ControlPlaneEvent {
     ServerControlFrame frame{};
     // Meaningful only for PeerConnectFailed; false denotes a permanent/configuration failure.
     bool retryable{false};
+    ControlPlaneFailureReason failure_reason{ControlPlaneFailureReason::None};
+    int ssl_error{0};
+    int native_error{0};
+    unsigned long openssl_error{0};
+    long certificate_verify_result{X509_V_OK};
+    // Bounded, sanitized diagnostic text; never contains certificate/private-key material.
+    std::string diagnostic;
 };
 
 struct ControlPlanePollResult {
@@ -102,10 +124,19 @@ private:
     };
 
     dwe::core::SessionId allocate_session() noexcept;
-    void disconnect_peer(dwe::core::SessionId session,
+    struct PendingRemoval {
+        dwe::core::SessionId session{0};
+        bool retryable{false};
+        ControlPlaneFailureReason reason{ControlPlaneFailureReason::Unknown};
+        int ssl_error{0};
+        int native_error{0};
+        unsigned long openssl_error{0};
+        long certificate_verify_result{X509_V_OK};
+        std::string diagnostic;
+    };
+    void disconnect_peer(const PendingRemoval& removal,
                          std::vector<ControlPlaneEvent>& events,
-                         ControlPlanePollResult& result,
-                         bool retryable = false);
+                         ControlPlanePollResult& result);
 
     SSL_CTX* server_context_{nullptr};
     SSL_CTX* client_context_{nullptr};
