@@ -154,6 +154,8 @@ public:
         auto it = clients_.find(client_id.value);
         if (it == clients_.end() || !region || ownership_epoch == 0) return false;
         auto& state = it->second;
+        if (state.region == region && ownership_epoch < state.ownership_epoch)
+            return false;
         if (state.region == region && state.ownership_epoch == ownership_epoch) return true;
         state.region = region;
         state.ownership_epoch = ownership_epoch;
