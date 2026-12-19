@@ -36,6 +36,13 @@ int main() {
         limits.max_events_per_poll = 16;
         limits.max_event_bytes_per_poll = 64u * 1024u;
         limits.max_global_pending_bytes = 128u * 1024u;
+        dwe::world::OpenSslMtlsControlPlane unverified_manager(
+            context, registry, identities, limits);
+        error.clear();
+        check(!unverified_manager.listen("127.0.0.1", 0, 16, &error),
+              "reject a TLS context that does not require client certificates");
+
+        SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
         dwe::world::OpenSslMtlsControlPlane manager(
             context, registry, identities, limits);
         error.clear();
