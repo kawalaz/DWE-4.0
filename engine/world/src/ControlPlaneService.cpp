@@ -29,6 +29,18 @@ void bound_message(std::string& message) {
     }
 }
 
+ControlPlaneFailureReason classify_immediate_dial_failure(const std::string& message) noexcept {
+    if (message.find("TCP connection could not be started") != std::string::npos)
+        return ControlPlaneFailureReason::TcpConnect;
+    if (message.find("capacity") != std::string::npos ||
+        message.find("budget") != std::string::npos)
+        return ControlPlaneFailureReason::ResourceLimit;
+    if (message.find("identity") != std::string::npos ||
+        message.find("ServerID") != std::string::npos)
+        return ControlPlaneFailureReason::PeerIdentity;
+    return ControlPlaneFailureReason::Unknown;
+}
+
 ControlPlanePeerFailureKind peer_failure_kind(ControlPlaneFailureReason reason) noexcept {
     switch (reason) {
         case ControlPlaneFailureReason::TlsHandshake:
@@ -406,18 +418,24 @@ void ControlPlaneService::run() noexcept {
                     }
                     rejected.server = connect->expected_server;
                     rejected.retryable = retryable;
-                    rejected.message = std::move(error);
+                    if (failed) {
+                        rejected.failure_reason = classify_immediate_dial_failure(error);
+                        rejected.message = error;
+                    }
                     if (failed && desired_peers_.find(key) != desired_peers_.end()) {
                         // Keep diagnostics bounded by the desired-peer table. Rejected
                         // attempts for arbitrary unknown ServerIDs must not grow this map.
                         auto& diagnostics = peer_diagnostics_[key];
                         ++diagnostics.connect_failure_count;
-                        diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                        diagnostics.last_failure_reason = rejected.failure_reason;
+                        diagnostics.last_failure = peer_failure_kind(rejected.failure_reason);
                         diagnostics.last_failure_retryable = retryable;
                         diagnostics.last_failure_at = OutboundPeerReconnectPolicy::Clock::now();
-                        diagnostics.last_failure_message = retryable
-                            ? "outbound dial was rejected by the transport (retryable)"
-                            : "outbound dial failed before authentication (permanent)";
+                        diagnostics.last_failure_message = error.empty()
+                            ? (retryable
+                                ? "outbound dial was rejected by the transport (retryable)"
+                                : "outbound dial failed before authentication (permanent)")
+                            : error;
                     }
                     bound_message(rejected.message);
                 } else if (auto* send = std::get_if<QueueCommand>(&command)) {
@@ -648,12 +666,15 @@ void ControlPlaneService::run() noexcept {
                 } else {
                     auto& diagnostics = peer_diagnostics_[key];
                     ++diagnostics.connect_failure_count;
-                    diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                    diagnostics.last_failure_reason = classify_immediate_dial_failure(error);
+                    diagnostics.last_failure = peer_failure_kind(diagnostics.last_failure_reason);
                     diagnostics.last_failure_retryable = retryable;
                     diagnostics.last_failure_at = retry_now;
-                    diagnostics.last_failure_message = retryable
-                        ? "retry dial failed before authentication (retryable)"
-                        : "retry dial failed before authentication (permanent)";
+                    diagnostics.last_failure_message = error.empty()
+                        ? (retryable
+                            ? "retry dial failed before authentication (retryable)"
+                            : "retry dial failed before authentication (permanent)")
+                        : error;
                     if (retryable)
                         reconnect_policy_.schedule_retry(server, retry_now);
                     else
