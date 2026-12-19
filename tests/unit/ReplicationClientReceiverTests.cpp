@@ -117,6 +117,41 @@ int main() {
           resync->sequence == 3, "sequence gap requests next expected snapshot sequence");
     check(!receiver.take_resync_request(), "resync request is emitted only once");
 
+    // A replacement snapshot establishes a new baseline within the same ownership epoch.
+    ReplicationBatch replacement_snapshot;
+    replacement_snapshot.kind = ReplicationKind::Snapshot;
+    replacement_snapshot.sequence = 5;
+    const auto replacement_wire = BinaryReplicationCodec::encode(replacement_snapshot);
+    message.data = replacement_wire.front();
+    check(receiver.accept(message, [](const ReplicationBatch& batch) {
+              return batch.kind == ReplicationKind::Snapshot && batch.sequence == 5;
+          }) == ReplicationReceiveStatus::Applied,
+          "fresh snapshot restores receiver after a sequence gap");
+    check(receiver.last_applied_sequence() == 5,
+          "replacement snapshot advances the applied sequence baseline");
+
+    ReplicationBatch stale_delta;
+    stale_delta.kind = ReplicationKind::Delta;
+    stale_delta.sequence = 3;
+    const auto stale_delta_wire = BinaryReplicationCodec::encode(stale_delta);
+    message.data = stale_delta_wire.front();
+    check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::PendingOrRejected,
+          "delayed pre-resync delta is rejected after replacement snapshot");
+    check(receiver.last_applied_sequence() == 5,
+          "stale pre-resync delta cannot roll back the receiver baseline");
+
+    ReplicationBatch post_resync_delta;
+    post_resync_delta.kind = ReplicationKind::Delta;
+    post_resync_delta.sequence = 6;
+    const auto post_resync_wire = BinaryReplicationCodec::encode(post_resync_delta);
+    message.data = post_resync_wire.front();
+    check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::Applied,
+          "next contiguous delta applies after replacement snapshot");
+    check(receiver.last_applied_sequence() == 6,
+          "receiver resumes contiguous sequence after resynchronization");
+
     ReplicationBatch premature_delta;
     premature_delta.kind = ReplicationKind::Delta;
     premature_delta.sequence = 1;
