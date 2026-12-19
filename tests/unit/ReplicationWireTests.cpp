@@ -56,4 +56,34 @@ ck(!ordered_commits.commit({80},ordered_a),"older completion cannot roll committ
 ck(!ordered_commits.commit({80},ordered_b),"duplicate newer commit is rejected");
 auto ordered_c=ordered_commits.build({80},reservation_entities,reservation_spatial);
 ck(ordered_c.sequence==3&&ordered_c.kind==ReplicationKind::Delta&&ordered_c.entities.empty(),"out-of-order rejection preserves committed revision baseline");
+
+ReplicationManager lifecycle_manager;ck(lifecycle_manager.add_client({81},{0,0,0},500),"lifecycle replication client");
+EntityRegistry lifecycle_entities;SpatialHashGrid lifecycle_spatial;
+auto lifecycle_entity=lifecycle_entities.create(EntityType::Actor,{1},{1},{10,0,0});
+lifecycle_spatial.upsert(lifecycle_entity,{10,0,0});
+ReplicationOutbox lifecycle_outbox;ck(lifecycle_outbox.configure({81},100000,2400),"lifecycle outbox configure");
+auto lifecycle_snapshot=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_snapshot.kind==ReplicationKind::Snapshot&&lifecycle_snapshot.entities.size()==1,"first lifecycle batch is full snapshot");
+ck(queue_replication_batch(lifecycle_outbox,lifecycle_manager,{81},lifecycle_snapshot).complete(),"initial lifecycle snapshot is admitted and committed");
+ck(lifecycle_entities.update(lifecycle_entity,{20,0,0}),"mutate replicated entity");
+auto lifecycle_delta=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_delta.kind==ReplicationKind::Delta&&lifecycle_delta.entities.size()==1&&lifecycle_delta.entities[0].state.revision==2,"entity revision change appears in delta");
+ReplicationOutbox lifecycle_reject;ck(lifecycle_reject.configure({81},100000,1),"tiny lifecycle outbox configure");
+auto lifecycle_refused=queue_replication_batch(lifecycle_reject,lifecycle_manager,{81},lifecycle_delta);
+ck(lifecycle_refused.status==dwe::network::SendStatus::QueueFull&&lifecycle_reject.queued({81})==0,"delta admission rejection leaves outbox empty");
+auto lifecycle_retry=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_retry.sequence==lifecycle_delta.sequence&&lifecycle_retry.kind==ReplicationKind::Delta&&lifecycle_retry.entities.size()==1&&lifecycle_retry.entities[0].state.revision==2,"rejected delta retries same sequence and revision");
+ck(queue_replication_batch(lifecycle_outbox,lifecycle_manager,{81},lifecycle_retry).complete(),"retried delta commits successfully");
+auto lifecycle_unchanged=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_unchanged.kind==ReplicationKind::Delta&&lifecycle_unchanged.entities.empty()&&lifecycle_unchanged.despawns.empty(),"unchanged entity produces empty delta after commit");
+ck(lifecycle_entities.destroy(lifecycle_entity),"destroy replicated entity");
+lifecycle_spatial.remove(lifecycle_entity);
+auto lifecycle_despawn=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_despawn.kind==ReplicationKind::Delta&&lifecycle_despawn.despawns.size()==1&&lifecycle_despawn.despawns[0]==lifecycle_entity,"removed entity produces despawn delta");
+ck(queue_replication_batch(lifecycle_outbox,lifecycle_manager,{81},lifecycle_despawn).complete(),"despawn delta is admitted and committed");
+auto lifecycle_after_despawn=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_after_despawn.entities.empty()&&lifecycle_after_despawn.despawns.empty(),"committed despawn is not repeated");
+ck(lifecycle_manager.force_snapshot({81}),"force snapshot invalidates replication baseline");
+auto lifecycle_resync=lifecycle_manager.build({81},lifecycle_entities,lifecycle_spatial);
+ck(lifecycle_resync.kind==ReplicationKind::Snapshot&&lifecycle_resync.sequence==lifecycle_after_despawn.sequence+1&&lifecycle_resync.entities.empty(),"resync emits fresh snapshot without resurrecting destroyed entities");
 ck(!box.enqueue({1},static_cast<ReplicationPriority>(255),std::vector<std::uint8_t>(10,3)),"invalid priority rejected");ck(box.remove_client({1})&&box.queued({1})==0,"client outbox cleanup");if(f)std::cerr<<f<<" failure(s)\n";else std::cout<<"Replication wire tests: PASS\n";return f?1:0;}
