@@ -562,7 +562,7 @@ int main() {
                       "configure service listener before starting its I/O thread");
                 const auto service_port = service_manager->listening_port();
 
-                ControlPlaneService service(std::move(service_manager));
+                ControlPlaneService service(std::move(service_manager), {}, service_plane_limits);
                 check(service.start(), "start supervised control-plane service");
 
                 OpenSslMtlsControlPlane client_manager(
