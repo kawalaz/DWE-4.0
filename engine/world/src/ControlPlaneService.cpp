@@ -21,6 +21,7 @@ bool ControlPlaneService::start() {
     const auto peers = plane_limits_.max_peers;
     if (started_ || stopping_ || stopped_ || worker_exited_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
+        service_limits_.max_command_bytes == 0 ||
         service_limits_.poll_interval.count() <= 0 ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
         return false;
@@ -60,6 +61,7 @@ void ControlPlaneService::stop() noexcept {
         stopping_ = false;
         stopped_ = true;
         commands_.clear();
+        pending_command_bytes_ = 0;
     }
 }
 
@@ -68,12 +70,34 @@ bool ControlPlaneService::running() const noexcept {
     return started_ && !stopping_ && !worker_exited_;
 }
 
+std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept {
+    constexpr auto overhead = sizeof(Command);
+    if (const auto* connect = std::get_if<ConnectCommand>(&command)) {
+        if (connect->host.size() > std::numeric_limits<std::size_t>::max() - overhead ||
+            connect->server_name.size() > std::numeric_limits<std::size_t>::max() -
+                                              overhead - connect->host.size())
+            return std::numeric_limits<std::size_t>::max();
+        return overhead + connect->host.size() + connect->server_name.size();
+    }
+    const auto* send = std::get_if<QueueCommand>(&command);
+    if (!send || send->frame.payload.size() >
+                     std::numeric_limits<std::size_t>::max() - overhead)
+        return std::numeric_limits<std::size_t>::max();
+    return overhead + send->frame.payload.size();
+}
+
 bool ControlPlaneService::push_command(Command command) {
+    const auto bytes = command_bytes(command);
     {
+
         std::lock_guard lock(mutex_);
         if (!started_ || stopping_ || stopped_ || worker_exited_ ||
-            commands_.size() >= service_limits_.command_capacity) return false;
+            commands_.size() >= service_limits_.command_capacity ||
+            bytes > service_limits_.max_command_bytes ||
+            pending_command_bytes_ > service_limits_.max_command_bytes - bytes)
+            return false;
         commands_.push_back(std::move(command));
+        pending_command_bytes_ += bytes;
     }
     wake_.notify_one();
     return true;
@@ -87,7 +111,10 @@ bool ControlPlaneService::connect_peer(std::string host, std::uint16_t port,
 }
 
 bool ControlPlaneService::queue(dwe::core::SessionId session, ServerControlFrame frame) {
-    if (session == 0) return false;
+    if (session == 0 ||
+        frame.payload.size() > plane_limits_.channel.frames.max_frame_bytes ||
+        frame.payload.size() > std::numeric_limits<std::uint32_t>::max())
+        return false;
     return push_command(QueueCommand{session, std::move(frame)});
 }
 
@@ -141,6 +168,12 @@ void ControlPlaneService::run() noexcept {
                     failed = !control_plane_->queue(send->session, send->frame);
                     rejected.session = send->session;
                     if (failed) rejected.message = "control-plane queue rejected the frame";
+                }
+                {
+                    std::lock_guard lock(mutex_);
+                    const auto bytes = command_bytes(command);
+                    pending_command_bytes_ = bytes <= pending_command_bytes_
+                        ? pending_command_bytes_ - bytes : 0;
                 }
                 if (failed) {
                     std::lock_guard lock(mutex_);
