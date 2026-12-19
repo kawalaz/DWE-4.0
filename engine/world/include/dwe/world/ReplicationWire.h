@@ -105,7 +105,7 @@ public:
 };
 
 class ReplicationOutbox {
- struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::size_t schedule_cursor{0};std::chrono::steady_clock::time_point last{};ReplicationLoadMetrics* metrics{nullptr};std::uint64_t metrics_client_id{0};};
+ struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::size_t schedule_cursor{0};std::chrono::steady_clock::time_point last{};ReplicationLoadMetrics* metrics{nullptr};std::uint64_t metrics_client_id{0};bool reject_low_priority_when_slow{false};};
  std::unordered_map<std::uint64_t,Client>clients_;
  static constexpr std::array<std::size_t,15> schedule_{{0,0,0,0,0,0,0,0,1,1,1,1,2,2,3}};
  static bool valid_packet(const std::vector<std::uint8_t>&d){return !d.empty()&&d.size()<=dwe::core::kMaxChannelDataSize;}
@@ -131,6 +131,7 @@ public:
  // the first part of a logical replication batch.
  bool enqueue_batch(ClientID id,ReplicationPriority p,std::vector<std::vector<std::uint8_t>>batch){
   auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4)return false;auto&c=i->second;
+  if(c.reject_low_priority_when_slow&&c.metrics&&c.metrics->is_slow(c.metrics_client_id)&&p>=ReplicationPriority::Normal)return false;
   std::size_t bytes=0;for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();}
   if(c.queued_bytes>c.max_queued_bytes||bytes>c.max_queued_bytes-c.queued_bytes)return false;
   auto&q=c.q[std::size_t(p)];const auto old_size=q.size();
@@ -145,6 +146,7 @@ public:
  template<class Send> std::size_t dispatch(ClientID id,Send&&send,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){
   auto i=clients_.find(id.value);if(i==clients_.end())return 0;return dispatch_impl(i->second,std::forward<Send>(send),now,max_packets);
  }
+ bool set_slow_client_backpressure(ClientID id,bool enabled=true){auto i=clients_.find(id.value);if(i==clients_.end())return false;i->second.reject_low_priority_when_slow=enabled;return true;}
  bool remove_client(ClientID id){auto i=clients_.find(id.value);if(i==clients_.end())return false;if(i->second.metrics)i->second.metrics->remove_client(id.value);clients_.erase(i);return true;}
  std::size_t queued(ClientID id)const{auto i=clients_.find(id.value);if(i==clients_.end())return 0;std::size_t n=0;for(auto&q:i->second.q)n+=q.size();return n;}
  std::size_t queued_bytes(ClientID id)const{auto i=clients_.find(id.value);return i==clients_.end()?0:i->second.queued_bytes;}
