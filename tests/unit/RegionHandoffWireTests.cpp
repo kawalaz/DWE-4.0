@@ -176,6 +176,10 @@ int main() {
           "adapter rejects non-handoff control frame");
     check(adapter.unbind_session(100) && adapter.peer_count() == 0,
           "adapter removes disconnected session binding");
+    check(adapter.bind_session(100), "rebind active authenticated session");
+    transport.identities.erase(100);
+    check(!adapter.bind_session(100) && adapter.peer_count() == 0,
+          "adapter drops stale binding when mTLS identity is no longer published");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff wire tests: PASS\n";
