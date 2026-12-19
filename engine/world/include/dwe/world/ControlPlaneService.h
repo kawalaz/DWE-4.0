@@ -30,7 +30,7 @@ struct ControlPlaneServiceLimits {
     // Aggregate retained event memory, including frame payloads and bounded messages.
     std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
-    // Grace period before authenticated desired outbound sessions are retired after client-context rotation.
+    // Grace period before authenticated sessions are retired after context rotation.
     std::chrono::milliseconds tls_rotation_grace_period{30000};
     ControlPlaneHeartbeatLimits heartbeat{};
     OutboundPeerReconnectLimits reconnect{};
@@ -183,9 +183,9 @@ public:
     // Queues a TLS context swap on the I/O owner thread. The service retains
     // references immediately, so callers may release their refs after this returns.
     // true means accepted; completion is TlsContextsRotated or CommandRejected.
-    // Client-context rotation schedules exact authenticated desired outbound sessions
-    // for graceful retirement after tls_rotation_grace_period; server-only rotation
-    // does not retire outbound sessions. Existing inbound sessions are not forced closed.
+    // Client-context rotation schedules exact authenticated desired outbound sessions;
+    // server-context rotation schedules exact authenticated inbound sessions. Both use
+    // graceful retirement after tls_rotation_grace_period. Remote peers reconnect outbound.
     bool rotate_tls_contexts(SSL_CTX* server_context, SSL_CTX* client_context);
 
     // Drains up to max_events in FIFO order. Returns immediately.
