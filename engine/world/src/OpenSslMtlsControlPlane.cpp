@@ -1,6 +1,5 @@
 #include "dwe/world/OpenSslMtlsControlPlane.h"
 
-#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -74,6 +73,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
     std::vector<dwe::core::SessionId> remove;
     remove.reserve(peers_.size());
     std::size_t event_bytes = 0;
+    std::size_t frame_events = 0;
 
     for (auto& [session, peer] : peers_) {
         auto& channel = *peer.channel;
@@ -105,11 +105,9 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             }
             peer.authenticated = true;
             peer.server = identity->server;
-            if (events.size() < limits_.max_events_per_poll) {
-                events.push_back({ControlPlaneEventKind::PeerAuthenticated,
-                                  session, peer.server, {}});
-                ++result.authenticated;
-            }
+            events.push_back({ControlPlaneEventKind::PeerAuthenticated,
+                              session, peer.server, {}});
+            ++result.authenticated;
         }
 
         if (!peer.authenticated) continue;
@@ -125,7 +123,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         // Leave unread TLS records in the kernel when the caller's bounded event
         // batch is full. This applies backpressure instead of growing an internal queue.
         const auto max_frame = limits_.channel.frames.max_frame_bytes;
-        if (!has_event_capacity(events, event_bytes) ||
+        if (frame_events >= limits_.max_events_per_poll ||
             max_frame > limits_.max_event_bytes_per_poll -
                 std::min(event_bytes, limits_.max_event_bytes_per_poll)) continue;
 
@@ -141,6 +139,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             event_bytes += frame.payload.size();
             events.push_back({ControlPlaneEventKind::FrameReceived, session,
                               peer.server, std::move(frame)});
+            ++frame_events;
             ++result.received_frames;
         }
     }
@@ -199,22 +198,14 @@ dwe::core::SessionId OpenSslMtlsControlPlane::allocate_session() noexcept {
     return 0;
 }
 
-bool OpenSslMtlsControlPlane::has_event_capacity(
-    const std::vector<ControlPlaneEvent>& events, std::size_t bytes_used) const noexcept {
-    return events.size() < limits_.max_events_per_poll &&
-           bytes_used < limits_.max_event_bytes_per_poll;
-}
-
 void OpenSslMtlsControlPlane::disconnect_peer(
     dwe::core::SessionId session, std::vector<ControlPlaneEvent>& events,
     ControlPlanePollResult& result) {
     const auto found = peers_.find(session);
     if (found == peers_.end()) return;
     if (found->second.authenticated) {
-        if (events.size() < limits_.max_events_per_poll) {
-            events.push_back({ControlPlaneEventKind::PeerDisconnected,
-                              session, found->second.server, {}});
-        }
+        events.push_back({ControlPlaneEventKind::PeerDisconnected,
+                          session, found->second.server, {}});
         ++result.disconnected;
     }
     if (found->second.channel) found->second.channel->close();
