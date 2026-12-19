@@ -12,7 +12,7 @@ int main() {
     const auto check = [&failures](bool condition, const char* message) {
         if (!condition) {
             ++failures;
-            std::cerr << "FAIL: " << message << '\\n';
+            std::cerr << "FAIL: " << message << '\n';
         }
     };
 
@@ -76,6 +76,6 @@ int main() {
     invalid.timeout = invalid.interval;
     check(!Monitor(invalid).valid(), "timeout must exceed heartbeat interval");
 
-    if (failures == 0) std::cout << "Control plane heartbeat tests: PASS\\n";
+    if (failures == 0) std::cout << "Control plane heartbeat tests: PASS\n";
     return failures == 0 ? 0 : 1;
 }
