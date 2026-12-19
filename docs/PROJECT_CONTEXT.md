@@ -1081,3 +1081,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - CI for the first encoding-failure regression exposed a fixture issue, not a production-code failure: the deliberately out-of-range entity was placed outside the test client's replication view distance, so the batch contained no entity and the codec correctly had nothing invalid to encode.
 - Moved the test client's view origin to the entity's location so the invalid transform is actually included in the batch. The follow-up repair moves the entity back into the representable range and retries with the same sequence.
 - Fix commit: `cdccc2b8494c68230a37b09e86438600722f8690`. CI is pending; do not treat the regression as verified until the exact branch HEAD passes all platforms.
+
+
+### Multiple outstanding replication sequence reservations — test added
+
+- Added unit coverage for two outstanding ReplicationManager reservations: a non-tail discard is rejected, tail discard succeeds, the released sequence is reused, and the earlier batch can still commit before the replacement tail batch.
+- Added out-of-order completion coverage: committing the newer batch first is allowed, the older completion is rejected, duplicate commits are rejected, and the next delta retains the committed revision baseline.
+- Updated docs/architecture/world-replication.md with the precise contract and serialized-producer limitation. Sequence allocation/commit/discard are not thread-safe; this is not an out-of-order delivery protocol.
+- Test commit: 9b8184258ed79b16714f845abcb45bb322dba10b. Architecture documentation commit: 18a68ae7619a937db31ad677faa27759ce8c93f4. Exact-head CI is pending; no local build was run.
+- Branch remains feature/mtls-control-plane-service; no PR or merge was created and master remains untouched.
