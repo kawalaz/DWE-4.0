@@ -797,12 +797,21 @@ int main() {
                           ServerID{99}, "localhost", &mismatch_session, &outbound_error),
                       "start outbound dial with an intentionally incorrect expected identity");
                 bool mismatch_accept_authenticated = false;
+                bool mismatch_connect_failed = false;
+                bool mismatch_failure_retryable = true;
                 for (int attempt = 0; attempt < 4000 &&
                      mismatch_dialer.peer_count() != 0; ++attempt) {
                     dial_events.clear();
                     accept_events.clear();
                     mismatch_dialer.poll(dial_events);
                     mismatch_acceptor.poll(accept_events);
+                    for (const auto& event : dial_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerConnectFailed &&
+                            event.session == mismatch_session) {
+                            mismatch_connect_failed = true;
+                            mismatch_failure_retryable = event.retryable;
+                        }
+                    }
                     for (const auto& event : accept_events) {
                         if (event.kind == ControlPlaneEventKind::PeerAuthenticated)
                             mismatch_accept_authenticated = true;
@@ -814,6 +823,8 @@ int main() {
                       mismatch_dialer.authenticated_peer_count() == 0 &&
                       mismatch_dial_registry.size() == 0,
                       "reject and unbind a peer whose verified identity differs from the dial target");
+                check(mismatch_connect_failed && !mismatch_failure_retryable,
+                      "report an outbound identity mismatch as a permanent connection failure");
                 mismatch_dialer.close();
                 mismatch_acceptor.close();
             }
