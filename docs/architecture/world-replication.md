@@ -465,3 +465,23 @@ regression covers a gap after an established baseline, a replacement snapshot, a
 stale pre-resync delta, and the next valid delta. This protects the receiver's sequence
 state; atomic replacement of the host's actual world state remains the responsibility
 of the application callback.
+
+## Session coordinator ACK fencing across a region ownership handoff
+
+The loopback replication transport integration test now exercises the server-side
+`ReplicationSessionCoordinator::set_client_scope()` transition on an authenticated
+client session. The old owner sends an epoch-1 snapshot and leaves its application ACK
+outstanding. The coordinator then binds the same client to epoch 2, which resets the
+delivery tracker, forces a fresh snapshot, and clears any pending old-scope delivery
+state. The client applies the successor snapshot and then submits the delayed epoch-1
+ACK over the real Control channel. The coordinator rejects it, keeps the successor
+snapshot unacknowledged, and refuses to send a delta. Only the epoch-2 ACK releases
+the delivery gate and permits the next contiguous delta.
+
+This verifies the coordinator's session-to-client identity lookup, scoped control
+codec, epoch validation, delivery reset, and ACK-gated successor publication together
+over loopback UDP. It remains an in-process integration fixture: production host
+orchestration must call `set_client_scope(client, region, ownership_epoch)` for each
+authenticated session before publishing the successor snapshot, and must serialize
+that call with the session's replication producer. The test does not provide durable
+cross-process authority storage or prove that every production host invokes the API.
