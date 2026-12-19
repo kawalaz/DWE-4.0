@@ -1,6 +1,10 @@
-# World Replication Core 0.5.8
+# World Replication Core 0.5.9
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
+
+## Fair multi-client dispatch (0.5.9)
+
+`ReplicationOutbox::dispatch_all` visits configured clients in stable round-robin order, with independent per-client packet budgets and a total dispatch budget. If a transport rejects a packet, that client's current turn stops and its packet remains queued; the scheduler still visits the other clients. The cursor advances across calls so the lowest client ID does not permanently receive first service. The host should use this entry point when it wants the outbox itself to provide fair multi-client dispatch rather than manually calling `dispatch` for each client.
 
 ## Per-client backpressure and telemetry (0.5.8)
 
