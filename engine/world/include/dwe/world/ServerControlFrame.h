@@ -83,6 +83,7 @@ public:
         if (failed_ || limits_.max_frame_bytes == 0 || limits_.max_frames_per_feed == 0) return false;
 
         std::size_t offset = 0;
+        std::size_t produced = 0;
         while (offset < input.size()) {
             if (header_.size() < kHeaderBytes) {
                 const auto count = std::min(kHeaderBytes - header_.size(), input.size() - offset);
@@ -105,11 +106,12 @@ public:
                 payload_.clear();
                 payload_.reserve(expected_payload_);
                 if (expected_payload_ == 0) {
-                    if (completed.size() >= limits_.max_frames_per_feed) {
+                    if (produced >= limits_.max_frames_per_feed) {
                         failed_ = true;
                         return false;
                     }
                     completed.push_back({current_kind_, {}});
+                    ++produced;
                     reset_frame();
                 }
             }
@@ -125,6 +127,7 @@ public:
                         return false;
                     }
                     completed.push_back({current_kind_, std::move(payload_)});
+                    ++produced;
                     reset_frame();
                 }
             }
