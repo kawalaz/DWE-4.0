@@ -553,7 +553,7 @@ int main() {
                 outbound_limits.max_global_pending_bytes = 128u * 1024u;
 
                 OpenSslMtlsControlPlane dialer(
-                    server_context, client_context, dialing_registry,
+                    nullptr, client_context, dialing_registry,
                     outbound_identities, outbound_limits);
                 OpenSslMtlsControlPlane acceptor(
                     server_context, client_context, accepting_registry,
@@ -666,7 +666,7 @@ int main() {
                 OpenSslMtlsPeerRegistry mismatch_dial_registry(2);
                 OpenSslMtlsPeerRegistry mismatch_accept_registry(2);
                 OpenSslMtlsControlPlane mismatch_dialer(
-                    server_context, client_context, mismatch_dial_registry,
+                    nullptr, client_context, mismatch_dial_registry,
                     outbound_identities, outbound_limits);
                 OpenSslMtlsControlPlane mismatch_acceptor(
                     server_context, client_context, mismatch_accept_registry,
