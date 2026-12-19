@@ -660,3 +660,15 @@ Design constraints:
 - Next implementation should add a bounded non-blocking TLS shutdown state machine in connection/channel/manager: retiring state, bounded per-poll shutdown progress, WANT_READ/WANT_WRITE handling, finite deadline, peer registry cleanup, and explicit queued-frame drain/discard policy.
 - Only after that should service-level rotation snapshot exact pre-rotation session IDs and schedule their retirement after a grace period. Replacement sessions must not be retired accidentally. Outbound desired peers can reconnect through the existing retry policy; inbound peers rely on the remote side's retry behavior.
 - This is a design/documentation clarification only; no graceful session retirement or reauthentication code has been implemented.
+
+
+### TLS session retirement primitive — implementation in progress (2026-12-19)
+
+- Added `OpenSslMtlsControlChannel::begin_shutdown()` and `pump_shutdown()`. Beginning retirement explicitly discards queued application frames and pending decoded input; new queue/read/write operations are rejected while the channel is shutting down.
+- Added `OpenSslMtlsControlPlane::retire_peer(session)` for authenticated sessions. It marks the peer retiring, drives `SSL_shutdown()` on subsequent owner-thread `poll()` calls, and removes the peer after close_notify completion, shutdown failure, or deadline expiry.
+- Added `OpenSslMtlsControlPlaneLimits::shutdown_timeout`, default 5 seconds and hard-capped at 1 minute. Zero and excessive values are rejected by both listener and outbound setup validation.
+- Retirement emits `PeerDisconnected` with `ControlPlaneFailureReason::AdministrativeShutdown`; service peer-health classification now exposes `AdministrativeShutdown`. Existing service reconnect handling treats this as retryable for desired outbound peers.
+- `close_peer()` remains immediate. Service-level retirement command, rotation grace period, old-session snapshot, and automatic rotation-driven reauthentication are not implemented yet.
+- Tests added for invalid zero/excessive shutdown deadlines and unknown session retirement. These are validation tests, not yet an end-to-end TLS close_notify exchange test.
+- Architecture documentation records the explicit queued-frame discard policy and shutdown deadline.
+- CI for the implementation is queued/in progress; no local build was run. Do not mark this milestone complete until exact branch-head CI passes and an end-to-end shutdown test is added.
