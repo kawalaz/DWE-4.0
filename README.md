@@ -26,7 +26,8 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - `ReplicationServerBridge.h` sends all DWRP chunks through authenticated DWEP `WorldSync` (reliable-ordered), then commits the batch. It intentionally avoids `Snapshot` for fragmented batches because that channel is newest-wins.
 - Per-client weighted 8:4:2:1 priority scheduler (Critical/High/Normal/Low) with byte token-bucket budgeting, atomic all-chunk admission, and retry-safe transport dispatch.
 - Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
-- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.\n- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
+- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.
+- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
 - `scripts/udp_replication_load_test.ps1` runs the DWRP-specific UDP loopback benchmark at 128/500/2000 clients.
 
 ## What 0.4.1 fixes
