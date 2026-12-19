@@ -14,7 +14,7 @@ OpenSslMtlsControlChannel::OpenSslMtlsControlChannel(
       limits_(limits), decoder_(limits.frames) {}
 
 bool OpenSslMtlsControlChannel::queue(const ServerControlFrame& frame) {
-    if (!connection_.valid() || !connection_.handshake_complete() ||
+    if (shutting_down_ || !connection_.valid() || !connection_.handshake_complete() ||
         limits_.max_write_chunk_bytes == 0 ||
         limits_.max_pending_frames == 0 || limits_.max_pending_bytes == 0 ||
         writes_.size() >= limits_.max_pending_frames) return false;
@@ -30,6 +30,7 @@ bool OpenSslMtlsControlChannel::queue(const ServerControlFrame& frame) {
 }
 
 ControlChannelResult OpenSslMtlsControlChannel::pump_write() {
+    if (shutting_down_) return {ControlChannelStatus::Closed};
     if (!connection_.valid()) return {ControlChannelStatus::Closed};
     if (!connection_.handshake_complete()) return {ControlChannelStatus::Error};
     if (writes_.empty()) return {ControlChannelStatus::Idle};
@@ -65,6 +66,7 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_write() {
 
 ControlChannelResult OpenSslMtlsControlChannel::pump_read(
     std::vector<ServerControlFrame>& completed, std::size_t max_frames_this_feed) {
+    if (shutting_down_) return {ControlChannelStatus::Closed};
     if (!connection_.valid()) return {ControlChannelStatus::Closed};
     if (!connection_.handshake_complete()) return {ControlChannelStatus::Error};
 
@@ -134,6 +136,33 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
                      std::make_move_iterator(decoded.begin()),
                      std::make_move_iterator(decoded.end()));
     return {ControlChannelStatus::Progress, result.bytes, frame_count, 0, 0};
+}
+
+ControlChannelResult OpenSslMtlsControlChannel::pump_shutdown() {
+    if (!shutting_down_) return {ControlChannelStatus::Error};
+    if (!connection_.valid()) return {ControlChannelStatus::Closed};
+    const auto result = connection_.advance_shutdown();
+    switch (result.status) {
+    case MtlsIoStatus::Closed:
+        return {ControlChannelStatus::Closed, 0, 0, result.ssl_error, result.native_error};
+    case MtlsIoStatus::WantRead:
+        return {ControlChannelStatus::WantRead, 0, 0, result.ssl_error, result.native_error};
+    case MtlsIoStatus::WantWrite:
+        return {ControlChannelStatus::WantWrite, 0, 0, result.ssl_error, result.native_error};
+    case MtlsIoStatus::Complete:
+        return {ControlChannelStatus::Closed, 0, 0, result.ssl_error, result.native_error};
+    case MtlsIoStatus::Error:
+        return {ControlChannelStatus::Error, 0, 0, result.ssl_error, result.native_error};
+    }
+    return {ControlChannelStatus::Error};
+}
+
+void OpenSslMtlsControlChannel::begin_shutdown() noexcept {
+    if (shutting_down_) return;
+    shutting_down_ = true;
+    writes_.clear();
+    pending_read_bytes_.clear();
+    queued_bytes_ = 0;
 }
 
 void OpenSslMtlsControlChannel::close() noexcept {
