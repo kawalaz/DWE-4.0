@@ -985,15 +985,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - CI pending for the DWLU milestone; latest implementation commits are recorded in Git.
 
 
-### DWLU server publication adapter (in progress)
+### DWLU server publication adapter (ordered outbox milestone)
 
-- Added `publish_region_authority_update()` and `send_region_authority_update()`
-  to `RegionReplicationServerBridge.h`. They fence publication through the active
-  region admission gate and send DWLU over the same reliable-ordered `WorldSync`
-  channel as replication.
-- The host must call after durable lease transfer, once per interested client session,
-  serialized before new-owner replication for that session. Success is queue admission,
-  not delivery. Session enumeration and orchestration remain host responsibilities.
-- Added publication coverage: former owner is rejected after transfer; committed new
-  owner can publish the matching region/epoch.
-- Commits: `64a0a038` (publisher), `ddbb0e9e` (test). CI pending.
+- CI run #954 for `ac2491e15e655622cba452851c98bf93ea7ae6b8` completed successfully.
+- Added `queue_region_authority_update()` to `RegionReplicationServerBridge.h`. It fences the committed epoch through the admission gate, encodes DWLU, and atomically enqueues it into the client's bounded `ReplicationOutbox`.
+- The host must enqueue DWLU and the successor's first region snapshot on the same serialized world thread and in the same `ReplicationPriority` lane. The outbox is FIFO within a lane; this guarantees DWLU-before-snapshot for those two packets. Do not mix the direct `send_region_authority_update()` path with deferred outbox publication for the same stream.
+- Extended `RegionReplicationPublicationTests.cpp` to verify that after lease commit the new owner can enqueue DWLU, invalidate the old replication baseline, enqueue its initial snapshot, and drain the two packets in the expected order with the committed epoch.
+- Updated `docs/architecture/world-replication.md` with the ordering contract and limits.
+- Commits: `c8c24ef` (outbox publisher), `c361f0e` (ordering test), `1b8188e` (architecture documentation). Exact-head CI is pending; no local build was run.
+- Still missing: production host orchestration/session enumeration, real-network end-to-end migration test combining durable lease commit, DWLU, and successor snapshot, and durable distributed authority backend. No PR or merge; `master` untouched.
