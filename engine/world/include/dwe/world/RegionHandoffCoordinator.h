@@ -14,7 +14,7 @@ namespace dwe::world {
 // This coordinates in-process primitives; it is not a distributed transaction.
 enum class RegionHandoffPhase : std::uint8_t {
     Idle, Preparing, SnapshotStaged, SourceFrozen, FinalDeltaStaged,
-    AuthorityCommitted, Activated, Aborted
+    AuthorityCommitted, Activated, AbortPendingRelease, Aborted
 };
 
 class RegionHandoffCoordinator {
@@ -136,10 +136,14 @@ public:
         if (phase_ == RegionHandoffPhase::Aborted) return true;
         if (phase_ == RegionHandoffPhase::AuthorityCommitted ||
             phase_ == RegionHandoffPhase::Activated ||
-            phase_ == RegionHandoffPhase::Idle || !unfreeze || !unfreeze())
+            phase_ == RegionHandoffPhase::Idle || !unfreeze)
             return false;
-        if (!migration_.abort_migration(region_, source_, source_epoch_))
-            return false;
+        if (phase_ != RegionHandoffPhase::AbortPendingRelease) {
+            if (!migration_.abort_migration(region_, source_, source_epoch_))
+                return false;
+            phase_ = RegionHandoffPhase::AbortPendingRelease;
+        }
+        if (!unfreeze()) return false;
         phase_ = RegionHandoffPhase::Aborted;
         return true;
     }
