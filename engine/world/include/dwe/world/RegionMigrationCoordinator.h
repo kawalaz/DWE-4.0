@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace dwe::world {
 
@@ -12,6 +13,14 @@ namespace dwe::world {
 // All calls must be serialized on the host's world/control-plane thread. A production
 // multi-process deployment must inject a shared, linearizable IRegionAuthorityStore; the
 // default RegionAuthority implementation is intentionally in-memory and process-local.
+struct RegionReconciliationPageResult {
+    RegionID next_after{};
+    bool has_more{false};
+    std::size_t processed{0};
+    std::size_t reconciled{0};
+    std::vector<RegionID> rejected_regions;
+};
+
 class RegionMigrationCoordinator {
 public:
     RegionMigrationCoordinator(IRegionAuthorityStore& authority, WorldRegionDirectory& directory)
@@ -65,6 +74,30 @@ public:
     bool reconcile_region(RegionID region) {
         const auto lease = authority_.lease(region);
         return lease && directory_.reconcile_authority(region, lease->owner, lease->epoch);
+    }
+
+    // Reconcile one bounded keyset page. Rejected region IDs are returned to the host
+    // for diagnostics/retry; the cursor still advances so one bad lease cannot stall startup.
+    // Call repeatedly with the returned next_after while has_more is true.
+    std::optional<RegionReconciliationPageResult> reconcile_page(
+        RegionID after_region, std::size_t limit) {
+        const auto page = authority_.list_leases_after(after_region, limit);
+        if (!page) return std::nullopt;
+
+        RegionReconciliationPageResult result;
+        result.next_after = page->next_after;
+        result.has_more = page->has_more;
+        result.processed = page->leases.size();
+        result.rejected_regions.reserve(page->leases.size());
+        for (const auto& record : page->leases) {
+            if (directory_.reconcile_authority(record.region, record.lease.owner,
+                                               record.lease.epoch)) {
+                ++result.reconciled;
+            } else {
+                result.rejected_regions.push_back(record.region);
+            }
+        }
+        return result;
     }
 
     bool abort_migration(RegionID region, ServerID expected_owner,
