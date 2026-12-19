@@ -1,3 +1,9 @@
+## 0.5.8 - Per-client Backpressure and Outbox Telemetry
+
+- Connected `ReplicationOutbox` enqueue, successful dispatch, and rejected-send retry events to optional per-client `ReplicationLoadMetrics` telemetry.
+- Preserved independent per-client queues, token buckets, byte caps and scheduling cursors; a failed dispatch leaves only that client's packet queued.
+- Added regression coverage for queue byte/count accounting, retry retention, dequeue accounting and client cleanup.
+
 ## 0.5.7 - Sustained Replication Load
 
 - Extended the real UDP DWRP load generator with configurable multi-tick Delta workloads.

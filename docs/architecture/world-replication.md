@@ -1,12 +1,16 @@
-# World Replication Core 0.5.7
+# World Replication Core 0.5.8
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
+
+## Per-client backpressure and telemetry (0.5.8)
+
+`ReplicationOutbox::configure` can attach a `ReplicationLoadMetrics` instance to a client. Successful atomic enqueue operations add packet count/bytes to that client's backlog; successful transport dispatch removes them. A transport rejection increments retry telemetry and leaves the packet queued without spending byte tokens. Removing the outbox client also removes its attached metrics entry. Each client retains an independent queue, byte cap, token bucket and scheduler cursor, so a blocked or rate-limited client does not prevent the host from dispatching another client. The host still needs to call `dispatch` per client and serialize access to the shared metrics object. `set_slow_client_backpressure` optionally rejects new Normal/Low batches for a client classified as slow while continuing to admit Critical/High batches. This is admission backpressure, not packet dropping: rejected batches remain the caller's responsibility to reschedule.
 
 ## Sustained replication workload and telemetry (0.5.7)
 
 The dedicated UDP load generator accepts --ticks N (default 10). After the initial Snapshot it updates a bounded set of entities and sends one Delta per tick. The next tick starts only after all connected receivers have applied the previous batch, so this measures sustained sequential replication progress over real loopback UDP sockets. Example: dwe_replication_loadgen --clients 500 --entities 256 --ticks 100 --timeout 30.
 
-ReplicationLoadMetrics is a single-threaded, per-client telemetry primitive intended to be called from the serialized world/network tick. It tracks queued batch count/bytes, sent and acknowledged batches, outstanding sends, retry and ACK-timeout counters, and last/max/EWMA application ACK latency. Slow-client classification is configurable by queue depth, queued bytes, EWMA ACK latency and consecutive ACK timeouts. The load generator currently exercises the send/apply latency path and reports the slow-client count and maximum ACK EWMA; it does not yet drive the bounded ReplicationOutbox, simulate WAN congestion, attribute DWEP retransmissions, or sample process CPU. Those remain follow-up work rather than implied benchmark capabilities.
+ReplicationLoadMetrics is a single-threaded, per-client telemetry primitive intended to be called from the serialized world/network tick. It tracks queued batch count/bytes, sent and acknowledged batches, outstanding sends, retry and ACK-timeout counters, and last/max/EWMA application ACK latency. Slow-client classification is configurable by queue depth, queued bytes, EWMA ACK latency and consecutive ACK timeouts. The load generator currently exercises the send/apply latency path and reports the slow-client count and maximum ACK EWMA; it does not yet simulate WAN congestion, attribute DWEP retransmissions, or sample process CPU. The outbox now feeds queue and transport-rejection telemetry when configured with the metrics object.
 
 ## Identity and world layout
 

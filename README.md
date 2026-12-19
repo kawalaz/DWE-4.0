@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.7 - Sustained Replication Load
+# DWE Foundation 0.5.8 - Per-client Backpressure
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -234,6 +234,10 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 - **Not verified on Windows/MSVC** (nothing was built or run there) and not on a real network. The CI workflow is untested.
 - The server is a single-threaded receive loop; replication, region ownership and persistence are future milestones.
 - The echo server is a test handler, not gameplay. Do not expose this development server to the public internet.
+
+## Per-client backpressure telemetry (0.5.8)
+
+`ReplicationOutbox::configure` accepts an optional `ReplicationLoadMetrics*`. With it attached, queue admission, accepted transport dispatch and rejected-send retries update that client's backlog and retry counters. A failed send keeps the packet queued and does not consume byte tokens. The outbox keeps client queues and rate budgets independent; the host schedules each client's dispatch separately. Enable `set_slow_client_backpressure` to defer new Normal/Low batches for a slow client while preserving Critical/High admission. The caller must retry deferred batches. This is not WAN congestion control.
 
 ## Next
 
