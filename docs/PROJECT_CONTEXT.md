@@ -725,9 +725,11 @@ Design constraints:
 - Exact tested commit: `3346277cad2231b60f10834e43ad607e00cdd175`; GitHub Actions run `50522282552` completed successfully: Linux GCC, Linux Clang, Windows MSVC, OpenSSL mTLS and GCC ASAN all passed; experimental GNS skipped.
 - No local build was run. No PR or merge was created; master remains untouched.
 
-### Next milestone: inbound session retirement after server-context rotation
+### Inbound TLS session retirement after server-context rotation — implementation in progress
 
-- Current rotation scheduling covers authenticated desired outbound sessions only. Server-context replacement does not currently snapshot/retire established inbound sessions.
-- Next investigate and implement bounded tracking of authenticated inbound `(ServerID, SessionId)` pairs on the I/O worker. On successful server-context replacement, snapshot exact inbound session IDs and schedule graceful retirement after the configured bounded grace period. Revalidate exact sessions before retirement; never retire a replacement session accidentally.
-- Inbound peers do not have a local desired outbound retry record. The remote peer's desired-peer reconnect policy must reconnect after receiving `close_notify`; document this as coordinated peer behavior, not locally guaranteed reauthentication.
-- Add integration coverage where the accepting side rotates its server context and gracefully retires the captured inbound session, and the remote desired outbound side reconnects with its current client context. Test disconnects, overlapping rotations and bounded tracking against the manager peer limit.
+- Added worker-owned `inbound_sessions_`, keyed by exact `SessionId` and populated only for authenticated sessions that are not the current desired outbound session. Its size is naturally bounded by the manager's active peer limit.
+- Successful server-context rotation snapshots those exact inbound sessions into `pending_inbound_tls_retirements_`, with the configured bounded grace deadline. At expiry, the worker revalidates the session-to-`ServerID` mapping, removes heartbeat monitoring, and invokes bounded manager `retire_peer()`. Disconnects clear both tracking maps; worker shutdown clears all candidates.
+- Repeated server-context rotations refresh the deadline for inbound sessions that have not started retirement. The remote desired-peer service owns reconnect behavior; the inbound service only sends graceful `close_notify`.
+- Extended the real loopback mTLS integration test with two services: the inbound service rotates its server context, the remote desired outbound service rotates to a replacement client certificate, both retire the exact old session, and the remote peer authenticates again.
+- Exact-head CI is pending for this inbound-rotation implementation. No local build was run. After CI, inspect failures and add overlapping-rotation/disconnect coverage if required.
+- No PR or merge was created; master remains untouched.
