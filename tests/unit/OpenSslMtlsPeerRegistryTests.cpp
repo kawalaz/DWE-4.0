@@ -760,6 +760,8 @@ int main() {
                     std::chrono::milliseconds(100);
                 reconnect_service_limits.reconnect.jitter_percent = 0;
                 reconnect_service_limits.reconnect.max_attempts = 3;
+                reconnect_service_limits.tls_rotation_grace_period =
+                    std::chrono::milliseconds(20);
                 ControlPlaneService reconnect_service(
                     std::move(reconnect_manager), reconnect_service_limits,
                     reconnect_plane_limits);
@@ -915,6 +917,49 @@ int main() {
                 check(retirement_health.reconnect_attempts == 2 &&
                       retirement_health.successful_reauthentications == 2,
                       "health metrics count graceful retirement reconnect and reauthentication");
+
+                check(reconnect_service.rotate_tls_contexts(nullptr, client_context),
+                      "queue client TLS context rotation for automatic peer reauthentication");
+                bool rotation_reported = false;
+                bool rotation_retired_old_session = false;
+                bool rotation_reauthenticated = false;
+                bool rotation_close_notify_received = false;
+                for (int attempt = 0; attempt < 10000 && !rotation_reauthenticated; ++attempt) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerDisconnected &&
+                            event.failure_reason ==
+                                ControlPlaneFailureReason::AdministrativeShutdown)
+                            rotation_close_notify_received = true;
+                    }
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.server != ServerID{10}) continue;
+                        if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                            event.message.find("1 authenticated outbound session") !=
+                                std::string::npos)
+                            rotation_reported = true;
+                        if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
+                            rotation_retired_old_session = true;
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                            ++authenticated_events;
+                            if (authenticated_events >= 4)
+                                rotation_reauthenticated = true;
+                        }
+                    }
+                    if (!rotation_reauthenticated)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(rotation_reported && rotation_retired_old_session,
+                      "rotation schedules and gracefully retires the captured old session");
+                check(rotation_close_notify_received,
+                      "remote peer observes close_notify for rotation-driven retirement");
+                check(rotation_reauthenticated && service_registry.size() == 1,
+                      "rotation reconnects the desired peer using the replacement client context");
+                const auto rotation_health = reconnect_service.health();
+                check(rotation_health.reconnect_attempts == 3 &&
+                      rotation_health.successful_reauthentications == 3,
+                      "health metrics include rotation-driven reconnect and reauthentication");
 
                 check(reconnect_service.remove_peer(ServerID{10}),
                       "queue explicit removal of an authenticated desired peer");
