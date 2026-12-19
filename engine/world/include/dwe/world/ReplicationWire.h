@@ -131,7 +131,7 @@ public:
  // All chunks are admitted or none are. This prevents a bounded queue from retaining only
  // the first part of a logical replication batch.
  bool enqueue_batch(ClientID id,ReplicationPriority p,std::vector<std::vector<std::uint8_t>>batch){
-  auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4)return false;auto&c=i->second;
+  auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4||batch.empty())return false;auto&c=i->second;
   if(c.reject_low_priority_when_slow&&c.metrics&&c.metrics->is_slow(c.metrics_client_id)&&p>=ReplicationPriority::Normal)return false;
   std::size_t bytes=0;std::vector<std::size_t> packet_sizes;packet_sizes.reserve(batch.size());for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();packet_sizes.push_back(d.size());}
   if(c.queued_bytes>c.max_queued_bytes||bytes>c.max_queued_bytes-c.queued_bytes)return false;
