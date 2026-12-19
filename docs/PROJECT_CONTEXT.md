@@ -902,3 +902,37 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Boundary: this is sender-side host integration. Direct generic replication APIs can bypass it. DWRP wire messages do not yet carry region/ownership epoch, so receiver/forwarder fencing for packets queued before a transfer remains future work. Calls must be serialized with entity, route and authority changes; this does not create a distributed transaction.
 - Commits: `cb26bc54e94395235db96928b2b0f2abcf1c58ee`, `96a4d6c128633f3c2d6121d373f02535ba999437`, `efeb5b07461654897b35680e5029a0b46f1e8be2`, `e9e07141176313d3b47fc086005ed051f88f1d63`, `0bc35f222306da5ac34ce63b10980de435a6763c`, and this documentation update. CI is pending; no local build was run.
 - No PR or merge; `master` untouched.
+
+## 2026-12-19 update — epoch-fenced region replication receive integration
+
+- Verified GitHub Actions CI run #932 (`50539910301`) for commit
+  `1b66c700b196c9be15c293d11f86d644f3e781c2`: completed with conclusion
+  `success`. The test fragmentation fixture now accounts for the 26-byte DWRE
+  envelope overhead.
+- Added `tests/integration/RegionReplicationTransportTests.cpp`. It starts a real
+  loopback UDP server and client, completes the authenticated DWEP handshake, sends
+  reliable-ordered `WorldSync` messages carrying DWRE-wrapped DWRP snapshots, and
+  consumes them with `RegionReplicationClientReceiver`.
+- Integration coverage verifies rejection of a stale epoch and wrong region before
+  application, application ACK availability only after a successful snapshot apply,
+  authority update clearing the old sequence baseline, rejection of the old epoch
+  after the update, and successful initialization from a fresh snapshot at the new
+  epoch.
+- Registered the integration executable as
+  `dwe_region_replication_transport_tests` in root CMake with a 30-second timeout.
+- Updated `docs/architecture/world-replication.md` with the receive contract and
+  concurrency rule: `accept()` and `update_authority()` must execute on the same
+  serialized consumer thread. The epoch must come from a trusted lease/routing source.
+- Important limitation: this verifies the real network receive path in an integration
+  test and provides a host-facing adapter; it does not automatically hook
+  `ClientConnection` or create a production game-host receive loop. The application
+  still drains and dispatches messages, applies batches atomically, and updates the
+  expected epoch from trusted authority state. No production host currently owns this
+  loop in the repository. DWRE is not authentication.
+- Commits in this step: `48ddce961e46959bcf5c778e96874cbb0198986b`
+  (integration test), `5955e338a514da4a09c76c23657a1df46caf7f8c`
+  (CMake registration), and `9d0fb4196b84ccc1761a501d1f7989ab81628d41`
+  (architecture documentation). Exact-head CI is not yet verified; no local build
+  was run.
+- Branch: `feature/mtls-control-plane-service`. No PR or merge was created and
+  `master` remains untouched.
