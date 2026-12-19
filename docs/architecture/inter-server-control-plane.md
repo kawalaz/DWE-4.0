@@ -4,6 +4,8 @@
 
 The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation now provides OpenSSL client/server context configuration and a peer registry that accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. No TCP listener or stream I/O runtime exists yet.
 
+A first non-blocking connection primitive now exists on the feature branch: `OpenSslMtlsConnection` owns an already-connected `TcpSocket`, drives `SSL_do_handshake` incrementally, exposes non-blocking TLS read/write/shutdown steps, and uses a custom OpenSSL BIO backed by `TcpSocket`. The custom BIO avoids passing a 64-bit Windows `SOCKET` through OpenSSL's `SSL_set_fd(int)` interface. It can bind the verified peer identity to `OpenSslMtlsPeerRegistry` after handshake and unbind it when the connection closes. This is a transport primitive, not yet a complete listener or production control-plane service.
+
 The next implementation is a dedicated TCP + mutual TLS (mTLS) control plane. This is separate from gameplay traffic:
 
 - **Data plane:** existing DWEP over UDP (and experimental GNS) for player/gameplay sessions and replication.
@@ -45,7 +47,7 @@ Only the TLS adapter may create the authenticated peer assertion supplied to `IA
 
 ## Build and verification plan
 
-OpenSSL is optional (`DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional `dwe_mtls` target uses `find_package(OpenSSL 1.1.1 COMPONENTS SSL Crypto)` and imported targets. `OpenSslMtlsPeerRegistry` configures mutual peer verification and maps a verified URI SAN to `ServerID`; it deliberately does not own sockets or perform handshakes.
+OpenSSL is optional (`DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional `dwe_mtls` target uses `find_package(OpenSSL 1.1.1 COMPONENTS SSL Crypto)` and imported targets. `OpenSslMtlsPeerRegistry` configures mutual peer verification and maps a verified URI SAN to `ServerID`. The branch-local `OpenSslMtlsConnection` owns a connected TCP socket and SSL session, but listener management, DNS/configuration lifecycle, handshake deadlines, connection limits, bounded application queues, and event delivery are still pending.
 
 Required tests include:
 
