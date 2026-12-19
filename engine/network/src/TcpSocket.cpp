@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstring>
 #include <string>
 
@@ -203,7 +204,7 @@ TcpSocketStatus TcpSocket::accept(TcpSocket& peer, std::string* peer_address,
     if (native_error) *native_error = 0;
     if (peer_address) peer_address->clear();
     if (peer_port) *peer_port = 0;
-    if (!is_open()) return TcpSocketStatus::Error;
+    if (!is_open() || &peer == this) return TcpSocketStatus::Error;
 
     sockaddr_storage address{};
 #ifdef _WIN32
