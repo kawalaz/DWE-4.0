@@ -1,6 +1,6 @@
 # World Replication Core 0.5.0
 
-This milestone provides deterministic in-process world and replication primitives. It deliberately does not change DWEP v3 or send native C++ structs over the network. A versioned, endian-defined codec and channel integration are the next step.
+This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
 
 ## Identity and world layout
 
@@ -14,7 +14,7 @@ IDs are strongly typed 64-bit values. `EntityHandle` carries an index and genera
 
 `SpatialHashGrid` indexes entity positions by fixed-size 3D cells and performs exact spherical distance filtering after bucket lookup. `ReplicationManager` maintains a known-entity revision set per client. The first build is a snapshot; later builds contain changed/new entities and despawn IDs for entities that leave the client's interest set. A state revision must increase whenever replicated state changes.
 
-`estimated_bytes` is an accounting estimate, not serialized wire size. No compression, quantization, prioritization, bandwidth budget, or packet fragmentation is applied yet. Batches must be encoded explicitly before passing them to DWEP channels.
+`estimated_bytes` is an accounting estimate, not serialized wire size. The DWRP codec applies transform quantization and varint encoding, chunks logical batches to the DWEP application limit, and the per-client outbox applies weighted priority scheduling and byte budgets.
 
 ## Benchmark
 
