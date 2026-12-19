@@ -110,7 +110,9 @@ public:
  // client state backwards. A successful reliable-channel enqueue is the intended commit point.
  bool commit(ClientID id,const ReplicationBatch&batch){
   auto i=clients_.find(id.value);if(i==clients_.end()||batch.sequence==0||batch.sequence>i->second.sequence||batch.sequence<=i->second.last_committed_sequence)return false;
-  auto&c=i->second;for(const auto&e:batch.entities){if(!e.id)return false;c.revisions[e.id.value]=e.state.revision;}
+  for(const auto&e:batch.entities)if(!e.id)return false;
+  for(auto entity_id:batch.despawns)if(!entity_id)return false;
+  auto&c=i->second;for(const auto&e:batch.entities)c.revisions[e.id.value]=e.state.revision;
   for(auto entity_id:batch.despawns)c.revisions.erase(entity_id.value);
   c.initialized=true;c.last_committed_sequence=batch.sequence;return true;
  }
