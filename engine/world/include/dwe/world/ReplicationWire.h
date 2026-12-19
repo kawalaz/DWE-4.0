@@ -107,6 +107,7 @@ public:
 class ReplicationOutbox {
  struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::size_t schedule_cursor{0};std::chrono::steady_clock::time_point last{};ReplicationLoadMetrics* metrics{nullptr};std::uint64_t metrics_client_id{0};bool reject_low_priority_when_slow{false};};
  std::unordered_map<std::uint64_t,Client>clients_;
+ std::uint64_t dispatch_cursor_client_{0};
  static constexpr std::array<std::size_t,15> schedule_{{0,0,0,0,0,0,0,0,1,1,1,1,2,2,3}};
  static bool valid_packet(const std::vector<std::uint8_t>&d){return !d.empty()&&d.size()<=dwe::core::kMaxChannelDataSize;}
  static void refill(Client&c,std::chrono::steady_clock::time_point now){auto dt=std::chrono::duration<double>(now-c.last).count();if(dt>0){c.tokens=std::min(c.burst,c.tokens+dt*c.rate);c.last=now;}}
@@ -145,6 +146,30 @@ public:
  // Dispatch leaves the front packet queued and does not spend tokens when the transport rejects it.
  template<class Send> std::size_t dispatch(ClientID id,Send&&send,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){
   auto i=clients_.find(id.value);if(i==clients_.end())return 0;return dispatch_impl(i->second,std::forward<Send>(send),now,max_packets);
+ }
+ // Dispatches clients in stable round-robin order. A transport rejection stops only
+ // that client's current turn; the scheduler continues with the remaining clients.
+ template<class Send> std::size_t dispatch_all(Send&&send,
+   std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),
+   std::size_t max_packets_per_client=8,std::size_t max_total_packets=256){
+  if(clients_.empty()||!max_packets_per_client||!max_total_packets)return 0;
+  std::vector<std::uint64_t> ids;ids.reserve(clients_.size());
+  for(const auto&entry:clients_)ids.push_back(entry.first);
+  std::sort(ids.begin(),ids.end());
+  auto start=std::upper_bound(ids.begin(),ids.end(),dispatch_cursor_client_);
+  std::size_t index=start==ids.end()?0:std::size_t(start-ids.begin());
+  std::size_t sent=0;
+  for(std::size_t visited=0;visited<ids.size()&&sent<max_total_packets;++visited){
+   const auto id=ids[(index+visited)%ids.size()];
+   dispatch_cursor_client_=id;
+   auto found=clients_.find(id);
+   if(found==clients_.end())continue;
+   const auto budget=std::min(max_packets_per_client,max_total_packets-sent);
+   sent+=dispatch_impl(found->second,[&](std::span<const std::uint8_t>packet){
+    return send(ClientID{id},packet);
+   },now,budget);
+  }
+  return sent;
  }
  bool set_slow_client_backpressure(ClientID id,bool enabled=true){auto i=clients_.find(id.value);if(i==clients_.end())return false;i->second.reject_low_priority_when_slow=enabled;return true;}
  bool remove_client(ClientID id){auto i=clients_.find(id.value);if(i==clients_.end())return false;if(i->second.metrics)i->second.metrics->remove_client(id.value);clients_.erase(i);return true;}
