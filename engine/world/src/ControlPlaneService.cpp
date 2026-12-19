@@ -112,7 +112,8 @@ bool ControlPlaneService::connect_peer(std::string host, std::uint16_t port,
 
 bool ControlPlaneService::queue(dwe::core::SessionId session, ServerControlFrame frame) {
     if (session == 0 ||
-        frame.payload.size() > plane_limits_.channel.frames.max_frame_bytes ||
+        plane_limits_.channel.frames.max_frame_bytes < 12u ||
+        frame.payload.size() > plane_limits_.channel.frames.max_frame_bytes - 12u ||
         frame.payload.size() > std::numeric_limits<std::uint32_t>::max())
         return false;
     return push_command(QueueCommand{session, std::move(frame)});
@@ -154,6 +155,7 @@ void ControlPlaneService::run() noexcept {
             }
 
             for (auto& command : commands) {
+                const auto retained_command_bytes = command_bytes(command);
                 ControlPlaneServiceEvent rejected;
                 rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
                 bool failed = false;
@@ -171,9 +173,8 @@ void ControlPlaneService::run() noexcept {
                 }
                 {
                     std::lock_guard lock(mutex_);
-                    const auto bytes = command_bytes(command);
-                    pending_command_bytes_ = bytes <= pending_command_bytes_
-                        ? pending_command_bytes_ - bytes : 0;
+                    pending_command_bytes_ = retained_command_bytes <= pending_command_bytes_
+                        ? pending_command_bytes_ - retained_command_bytes : 0;
                 }
                 if (failed) {
                     std::lock_guard lock(mutex_);
