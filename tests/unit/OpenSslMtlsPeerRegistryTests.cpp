@@ -867,7 +867,55 @@ int main() {
                       connected_peers.front().retry_attempts == 0,
                       "per-peer health reports authenticated session after reauthentication");
 
-                // Graceful TLS close_notify round-trip is covered below.
+                check(reconnect_service.retire_peer(ServerID{10}),
+                      "admit graceful retirement for an authenticated desired peer");
+                bool retirement_started = false;
+                bool retirement_completed = false;
+                bool retiring_health_observed = false;
+                bool acceptor_received_close_notify = false;
+                bool reauthenticated_after_retirement = false;
+                for (int attempt = 0; attempt < 10000 &&
+                     !reauthenticated_after_retirement; ++attempt) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerDisconnected &&
+                            event.failure_reason ==
+                                ControlPlaneFailureReason::AdministrativeShutdown)
+                            acceptor_received_close_notify = true;
+                    }
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.server != ServerID{10}) continue;
+                        if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted)
+                            retirement_started = true;
+                        if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
+                            retirement_completed = true;
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                            ++authenticated_events;
+                            if (authenticated_events >= 3)
+                                reauthenticated_after_retirement = true;
+                        }
+                    }
+                    const auto retiring_snapshot = reconnect_service.peer_health();
+                    if (!retiring_snapshot.empty() &&
+                        retiring_snapshot.front().state == ControlPlanePeerState::Retiring)
+                        retiring_health_observed = true;
+                    if (!reauthenticated_after_retirement)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(retirement_started && retirement_completed,
+                      "service reports graceful TLS retirement start and completion");
+                check(retiring_health_observed,
+                      "peer health exposes the Retiring state during TLS shutdown");
+                check(acceptor_received_close_notify,
+                      "remote manager reciprocates TLS close_notify before closing");
+                check(reauthenticated_after_retirement && service_registry.size() == 1,
+                      "desired outbound peer reconnects and reauthenticates after graceful retirement");
+                const auto retirement_health = reconnect_service.health();
+                check(retirement_health.reconnect_attempts == 2 &&
+                      retirement_health.successful_reauthentications == 2,
+                      "health metrics count graceful retirement reconnect and reauthentication");
+
                 check(reconnect_service.remove_peer(ServerID{10}),
                       "queue explicit removal of an authenticated desired peer");
                 bool removed = false;
