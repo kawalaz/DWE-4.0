@@ -1,7 +1,8 @@
 ## Unreleased
 
 - Added optional `DWE_WITH_MTLS` OpenSSL client/server TLS context configuration and a fail-closed authenticated peer registry. Peer binding requires a completed TLS handshake, verified certificate chain, both clientAuth/serverAuth EKUs and exactly one URI SAN mapped through an explicit allow-list to `ServerID`.
-- Added a dedicated optional CI build/test job for the mTLS adapter. TCP accept/connect, stream framing, deadlines, backpressure, certificate revocation and production cross-process handoff remain unimplemented.
+- Added a bounded, versioned control-plane stream-frame codec with incremental decoding for fragmented/coalesced TCP reads, pre-allocation payload caps and per-feed frame limits.
+- Added a dedicated optional CI build/test job for the mTLS adapter. TCP accept/connect, socket I/O, deadlines, connection-wide backpressure, certificate revocation and production cross-process handoff remain unimplemented.
 
 ## Unreleased
 
