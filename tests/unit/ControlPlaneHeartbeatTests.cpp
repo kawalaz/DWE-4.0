@@ -12,7 +12,7 @@ int main() {
     const auto check = [&failures](bool condition, const char* message) {
         if (!condition) {
             ++failures;
-            std::cerr << "FAIL: " << message << '\n';
+            std::cerr << "FAIL: " << message << '\\n';
         }
     };
 
@@ -23,29 +23,38 @@ int main() {
     Monitor monitor(limits);
     const auto start = Monitor::Clock::time_point{} + 1s;
     check(monitor.valid(), "valid heartbeat limits accepted");
-    check(monitor.authenticated(7, dwe::world::ServerID{7}, start), "authenticated peer registered");
-    check(monitor.authenticated(8, dwe::world::ServerID{8}, start), "second peer fits capacity");
-    check(!monitor.authenticated(9, start), "peer capacity is bounded");
+    check(monitor.authenticated(7, dwe::world::ServerID{7}, start),
+          "authenticated peer registered");
+    check(monitor.authenticated(8, dwe::world::ServerID{8}, start),
+          "second peer fits capacity");
+    check(!monitor.authenticated(9, dwe::world::ServerID{9}, start),
+          "peer capacity is bounded");
+    monitor.disconnected(8);
 
-    monitor.disconnected(8);\n\n    auto actions = monitor.poll(start + 9ms);
+    auto actions = monitor.poll(start + 9ms);
     check(actions.empty(), "no ping before interval");
     actions = monitor.poll(start + 10ms);
     check(actions.size() == 1 && actions[0].session == 7 &&
           !actions[0].timed_out, "ping emitted at interval");
     const auto ping = actions.empty() ? dwe::world::ServerControlFrame{} : actions[0].frame;
 
-    dwe::world::ServerControlFrame pong;
-    check(monitor.on_frame(7, ping, &pong, start + 11ms) == Result::Invalid,
-          "peer cannot acknowledge its own ping with a ping frame");
+    auto bad_pong = ping;
+    bad_pong.payload[0] = 1;
+    bad_pong.payload[8] ^= 0x01;
+    check(monitor.on_frame(7, bad_pong, nullptr, start + 11ms) == Result::Invalid,
+          "unknown pong sequence is rejected");
 
-    // A remote ping is answered with the same sequence and pong type.
-    check(monitor.authenticated(8, dwe::world::ServerID{8}, start + 11ms),\n          "peer can be registered for inbound ping handling");\n    auto remote_ping = ping;
+    check(monitor.authenticated(8, dwe::world::ServerID{8}, start + 11ms),
+          "peer can be registered for inbound ping handling");
+    auto remote_ping = ping;
     remote_ping.payload[0] = 0;
+    dwe::world::ServerControlFrame pong;
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::PongRequired,
           "incoming ping requests a pong");
     check(pong.kind == dwe::world::ServerControlFrameKind::Heartbeat &&
           pong.payload.size() == 9 && pong.payload[0] == 1,
           "pong has bounded fixed-size payload");
+    monitor.disconnected(8);
 
     auto remote_pong = ping;
     remote_pong.payload[0] = 1;
@@ -61,12 +70,12 @@ int main() {
     check(actions.size() == 1 && actions[0].timed_out,
           "missing pong produces timeout");
     monitor.disconnected(7);
-    check(monitor.peer_count() == 1, "disconnect releases monitor state");
+    check(monitor.peer_count() == 0, "disconnect releases monitor state");
 
     dwe::world::ControlPlaneHeartbeatLimits invalid;
     invalid.timeout = invalid.interval;
     check(!Monitor(invalid).valid(), "timeout must exceed heartbeat interval");
 
-    if (failures == 0) std::cout << "Control plane heartbeat tests: PASS\n";
+    if (failures == 0) std::cout << "Control plane heartbeat tests: PASS\\n";
     return failures == 0 ? 0 : 1;
 }
