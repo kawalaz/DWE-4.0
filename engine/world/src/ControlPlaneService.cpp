@@ -152,11 +152,13 @@ std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept 
             return std::numeric_limits<std::size_t>::max();
         return overhead + connect->host.capacity() + connect->server_name.capacity();
     }
-    const auto* send = std::get_if<QueueCommand>(&command);
-    if (!send || send->frame.payload.capacity() >
-                     std::numeric_limits<std::size_t>::max() - overhead)
-        return std::numeric_limits<std::size_t>::max();
-    return overhead + send->frame.payload.capacity();
+    if (const auto* send = std::get_if<QueueCommand>(&command)) {
+        if (send->frame.payload.capacity() >
+            std::numeric_limits<std::size_t>::max() - overhead)
+            return std::numeric_limits<std::size_t>::max();
+        return overhead + send->frame.payload.capacity();
+    }
+    return overhead;
 }
 
 std::size_t ControlPlaneService::event_bytes(
@@ -199,6 +201,11 @@ bool ControlPlaneService::queue(dwe::core::SessionId session, ServerControlFrame
         frame.payload.size() > std::numeric_limits<std::uint32_t>::max())
         return false;
     return push_command(QueueCommand{session, std::move(frame)});
+}
+
+bool ControlPlaneService::remove_peer(ServerID server) {
+    if (!server) return false;
+    return push_command(RemovePeerCommand{server});
 }
 
 std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
@@ -315,13 +322,38 @@ void ControlPlaneService::run() noexcept {
                     failed = !control_plane_->queue(send->session, send->frame);
                     rejected.session = send->session;
                     if (failed) rejected.message = "control-plane queue rejected the frame";
+                } else if (auto* remove = std::get_if<RemovePeerCommand>(&command)) {
+                    rejected.server = remove->server;
+                    const auto key = remove->server.value;
+                    const auto desired = desired_peers_.find(key);
+                    if (desired == desired_peers_.end()) {
+                        failed = true;
+                        rejected.message = "desired peer is not registered";
+                    } else {
+                        const auto retained_bytes =
+                            sizeof(std::pair<const std::uint64_t, DesiredPeer>) +
+                            desired->second.host.capacity() +
+                            desired->second.server_name.capacity();
+                        desired_peer_bytes_ = retained_bytes <= desired_peer_bytes_
+                            ? desired_peer_bytes_ - retained_bytes : 0;
+                        desired_peers_.erase(desired);
+                        reconnect_policy_.forget(remove->server);
+                        const auto active = desired_sessions_.find(key);
+                        if (active != desired_sessions_.end()) {
+                            (void)control_plane_->close_peer(active->second);
+                            desired_sessions_.erase(active);
+                        }
+                        rejected.kind = ControlPlaneServiceEventKind::PeerRemoved;
+                        rejected.session = active == desired_sessions_.end() ? 0 : active->second;
+                    }
                 }
                 {
                     std::lock_guard lock(mutex_);
                     pending_command_bytes_ = retained_command_bytes <= pending_command_bytes_
                         ? pending_command_bytes_ - retained_command_bytes : 0;
                     if (pending_command_count_ > 0) --pending_command_count_;
-                    if (failed) {
+                    if (failed || rejected.kind == ControlPlaneServiceEventKind::PeerRemoved) {
+                        if (failed) rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
                         const auto bytes = event_bytes(rejected);
                         if (events_.size() < service_limits_.event_capacity &&
                             bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
