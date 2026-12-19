@@ -18,7 +18,7 @@ IDs are strongly typed 64-bit values. `EntityHandle` carries an index and genera
 
 ## Benchmark
 
-Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This executable starts a real loopback UDP server and the requested number of real UDP client sockets in one process. It performs the DWEP handshake, builds and encodes DWRP Snapshot and Delta batches, sends the chunks through reliable-ordered WorldSync, receives and assembles them with one `ReplicationClientReceiver` per authenticated session, and measures delivery latency. Output includes DWRP payload bytes/chunks, payload throughput, p50/p95/p99 end-to-end batch latency, applied-client count and server transport counters. This is a loopback capacity/CPU benchmark; it is not an internet-path benchmark and does not model geographically distributed clients.
+Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This executable starts a real loopback UDP server and the requested number of real UDP client sockets in one process. It performs the DWEP handshake, builds and encodes DWRP Snapshot and Delta batches, sends the chunks through reliable-ordered WorldSync, receives and assembles them with one `ReplicationClientReceiver` per authenticated session, and measures delivery latency. Output includes DWRP payload bytes/chunks, payload throughput, p50/p95/p99 end-to-end batch latency, applied-client count and server transport counters. This is a loopback throughput/latency benchmark; it is not an internet-path benchmark, does not measure process CPU directly and does not model geographically distributed clients.
 
 ## Follow-up
 
