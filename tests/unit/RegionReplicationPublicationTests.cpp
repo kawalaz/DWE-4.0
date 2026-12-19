@@ -133,6 +133,37 @@ int main() {
           published.region == RegionID{800} && published.ownership_epoch == 2,
           "new owner publishes DWLU only after committed lease transfer");
 
+    check(queue_region_authority_update(
+              gate, {800}, {82}, 2, outbox, {1}, ReplicationPriority::Normal) ==
+              dwe::network::SendStatus::Ok,
+          "new owner queues DWLU in the client replication outbox");
+    check(region_replication.force_snapshot({1}),
+          "handoff invalidates the old owner's replication baseline");
+    const auto successor_snapshot = queue_region_replication_batch(
+        gate, {800}, {82}, 2, region_replication, {1},
+        entities, spatial, outbox, ReplicationPriority::Normal);
+    check(successor_snapshot.complete(),
+          "new owner queues its first snapshot after the authority fence");
+    const auto handoff_packets = outbox.drain({1});
+    check(handoff_packets.size() == 2,
+          "handoff fence and first successor snapshot are both queued");
+    if (handoff_packets.size() == 2) {
+        RegionAuthorityUpdate ordered_update;
+        check(RegionAuthorityUpdateCodec::decode(handoff_packets[0], ordered_update) &&
+              ordered_update.region == RegionID{800} &&
+              ordered_update.ownership_epoch == 2,
+              "outbox preserves DWLU as the first packet in the handoff lane");
+        RegionReplicationEnvelopeView successor_envelope;
+        check(RegionReplicationEnvelopeCodec::decode_for_epoch(
+                  handoff_packets[1], {800}, 2, successor_envelope),
+              "successor snapshot follows DWLU with the committed epoch");
+        ReplicationBatch successor_batch;
+        check(BinaryReplicationCodec::decode(successor_envelope.payload, successor_batch) &&
+              successor_batch.kind == ReplicationKind::Snapshot &&
+              successor_batch.sequence == successor_snapshot.batch.sequence,
+              "second packet is the successor's initial snapshot");
+    }
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region replication publication tests: PASS\n";
     return failures ? 1 : 0;
