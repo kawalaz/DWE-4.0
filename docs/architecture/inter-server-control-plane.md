@@ -151,3 +151,12 @@ This provides a concrete serialization boundary for the host to pass decoded `Re
 
 
 The current `FinalDelta` envelope is a single DWHT frame, so `encode_final_delta_payload` explicitly rejects a serialized delta that exceeds the channel frame budget. The lower-level delta codec can encode a larger bounded batch for future fragmentation, but it must not be sent as one frame. Fragmented final-delta transport is a separate follow-up; snapshot chunking does not implicitly apply to final deltas.
+
+
+### Fragmented final-delta transport
+
+DWHT now defines FinalDeltaChunk fragments for replication deltas that exceed a single channel frame. Each fragment carries the delta sequence, zero-based chunk index, total chunk count, total encoded-delta byte length, and one fixed-size slice. All non-final slices use the configured max_chunk_bytes; the final slice contains the remainder. The wire codec validates the count/length relationship and rejects malformed or oversized fragments before reassembly.
+
+The RegionHandoffFinalDeltaChunkCodec serializes a bounded ReplicationBatch::Delta and splits it into those payloads. RegionHandoffFinalDeltaAssembler accepts out-of-order fragments, rejects duplicates and metadata changes, reserves the declared total size before allocation, and enforces global, per-peer, transfer-count and timeout limits. Completion returns the encoded delta and its sequence for RegionHandoffReplicationCodec::decode_delta. Incomplete transfers release their reservations on expiry or session cleanup.
+
+The dispatcher only forwards final-delta fragments after the snapshot manifest's declared chunks and bytes have been received. The host callback must feed those fragments into a session-scoped assembler, clear that assembler on peer teardown, and decode/apply the completed delta on its serialized world/control-plane integration path. This is bounded transport/reassembly only; it does not yet invoke RegionHandoffCoordinator, commit authority, or provide durable/exactly-once delivery.
