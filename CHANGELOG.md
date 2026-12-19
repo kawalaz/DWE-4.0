@@ -1,3 +1,9 @@
+## 0.5.7 - Sustained Replication Load
+
+- Extended the real UDP DWRP load generator with configurable multi-tick Delta workloads.
+- Added per-client replication backlog, outstanding batch, retry, ACK timeout and ACK-latency EWMA telemetry.
+- Added configurable slow-client detection thresholds and unit coverage for telemetry accounting.
+
 ## 0.5.6 - Automatic Replication Recovery
 
 - Added `ReplicationSessionCoordinator` to bind authenticated sessions to server-owned client identities.

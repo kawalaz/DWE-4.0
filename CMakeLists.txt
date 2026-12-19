@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.5.6 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.5.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -171,7 +171,7 @@ add_test(NAME dwe_loadgen_smoke_auth
 
 # Exercise the real loopback UDP DWRP path in CI with a small deterministic workload.
 add_test(NAME dwe_replication_loadgen_smoke
-    COMMAND dwe_replication_loadgen --clients 8 --entities 32 --timeout 10)
+    COMMAND dwe_replication_loadgen --clients 8 --entities 32 --ticks 3 --timeout 10)
 
 set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_resilience_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
     PROPERTIES TIMEOUT 180)
@@ -191,6 +191,10 @@ add_test(NAME dwe_replication_receiver_tests COMMAND dwe_replication_receiver_te
 add_executable(dwe_replication_control_tests tests/unit/ReplicationControlTests.cpp)
 target_link_libraries(dwe_replication_control_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_control_tests COMMAND dwe_replication_control_tests)
+
+add_executable(dwe_replication_load_metrics_tests tests/unit/ReplicationLoadMetricsTests.cpp)
+target_link_libraries(dwe_replication_load_metrics_tests PRIVATE dwe_world)
+add_test(NAME dwe_replication_load_metrics_tests COMMAND dwe_replication_load_metrics_tests)
 
 add_executable(dwe_replication_transport_tests tests/integration/ReplicationTransportTests.cpp)
 target_link_libraries(dwe_replication_transport_tests PRIVATE dwe_world)
