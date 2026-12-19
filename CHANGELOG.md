@@ -1,3 +1,11 @@
+## 0.9.0 - Inter-Server Handoff Wire Transport
+
+- Added a bounded, versioned DWHT frame codec for handoff manifests, snapshot chunks, final deltas, ACK/NACK, abort and status messages.
+- Bound each frame to explicit source/target server IDs, region, source ownership epoch, transfer ID and monotonic message sequence; malformed, truncated, oversized and unsupported frames are rejected.
+- Added a bounded authenticated-session-to-server peer directory. Inbound identity is checked against the session binding, and outbound handoff messages use the existing authenticated reliable-ordered WorldSync channel.
+- Added tests for round-trip encoding, invalid headers and payloads, size limits, peer identity spoofing, duplicate bindings and session removal.
+- Security boundary: the host must authenticate server credentials before calling `bind_authenticated`. DWEP authenticates the established session but the existing player-login flow does not itself establish a server identity. The handoff codec and peer directory do not add mutual TLS, encryption, durable delivery, consensus or crash recovery.
+
 ## 0.8.0 - Coordinated Region Handoff
 
 - Added a host-driven handoff state machine joining region snapshot staging with the existing migration coordinator.

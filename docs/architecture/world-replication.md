@@ -1,3 +1,11 @@
+## Inter-server handoff transport (0.9.0)
+
+`RegionHandoffWire.h` defines the DWHT v1 application envelope for region handoff control traffic. It carries a transfer ID, authenticated sender/target server identities, region ID, source ownership epoch, message sequence and a strictly bounded kind-specific payload. Supported messages are Manifest, SnapshotChunk, FinalDelta, Ack, Nack, Abort and Status. The codec rejects unknown versions/kinds, non-zero reserved flags, zero identities/epochs/sequences, inconsistent lengths, malformed fixed-width control payloads, out-of-range chunk indexes and frames exceeding the DWEP application-message limit.
+
+`RegionHandoffPeerDirectory` maps an established DWEP session to exactly one remote ServerID and enforces that inbound message identities match the session binding and local target. Its `send` helper carries frames over the existing authenticated reliable-ordered `WorldSync` channel. The directory is deliberately host-owned: `bind_authenticated` may only be called after a trusted server credential mechanism has authenticated the remote server. A claimed ServerID inside a frame is never sufficient.
+
+The current DWEP handshake/session layer authenticates packets with a session key, but its built-in login authenticator is player-oriented and does not establish mutual server identity. Therefore this milestone does not claim mutual TLS, encryption, server credential issuance/rotation, durable ACK state, exactly-once processing across crashes, distributed consensus or automatic failover. Application ACKs must be emitted only after the receiving host has durably or atomically staged the acknowledged operation; the current codec does not persist that state. Network receive handlers must decode and validate messages, then enqueue coordinator events onto the serialized world/control-plane thread rather than mutating world state from the socket callback.
+
 # World Replication Core 0.7.0
 
 This milestone adds a bounded, staged region-state handoff primitive on top of the existing DWRP replication and 0.6.1 region migration control plane.
