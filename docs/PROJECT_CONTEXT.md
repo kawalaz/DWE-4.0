@@ -415,3 +415,11 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 3. Review queue backpressure and stop semantics under concurrent producers/consumer; add stress coverage.
 4. Integrate `OutboundPeerReconnectPolicy` only after the manager can distinguish transient transport failures from permanent TLS identity/configuration failures.
 5. Reconcile master divergence by comparing the independently added `ControlPlaneService.cpp` and test changes before opening a PR. Never merge directly to master without explicit user approval.
+
+
+### Service loopback integration coverage (2026-12-19)
+- Extended the existing generated-certificate mTLS integration test to run a real `ControlPlaneService` with a preconfigured loopback listener and a separate outbound client manager.
+- The test drives both ends until mutual TLS authentication, verifies the service's authenticated-peer event and registry binding, sends a DWSC frame from client to service, queues a response through the service API, verifies delivery at the client, then closes the client and stops the service to verify registry cleanup.
+- This exercises the service's actual I/O worker and command/event handoff; it is stronger than the standalone service lifecycle test, but still does not replace concurrent-producer stress tests or fault-injection for worker exceptions.
+- New test commit: `10204238d5f8a2f62bafccc534608b8e0b9b095d`; limits alignment follow-up: `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`.
+- Exact-head CI for `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`: run #50485493069 queued at last check. No CI result is available yet.
