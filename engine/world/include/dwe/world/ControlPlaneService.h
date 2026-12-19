@@ -51,6 +51,25 @@ struct ControlPlaneServiceEvent {
     bool retryable{false};
 };
 
+// Point-in-time, thread-safe operational snapshot. Queue counts/bytes are retained
+// resource measurements; desired/active peer counts describe the last worker publish.
+struct ControlPlaneServiceHealth {
+    bool started{false};
+    bool stopping{false};
+    bool stopped{false};
+    bool worker_exited{false};
+    bool worker_failed{false};
+    std::size_t queued_commands{0};
+    std::size_t pending_commands{0};
+    std::size_t pending_command_bytes{0};
+    std::size_t queued_events{0};
+    std::size_t pending_event_bytes{0};
+    std::size_t desired_peers{0};
+    std::size_t active_desired_peers{0};
+    std::chrono::milliseconds uptime{0};
+    std::string failure_message;
+};
+
 // Owns the control-plane manager on one dedicated I/O thread. The manager, registry,
 // SSL_CTX objects and identity map must outlive the service. Producers submit bounded
 // commands; consumers drain bounded immutable events. No manager method is called by
@@ -68,6 +87,8 @@ public:
     bool start();
     void stop() noexcept;
     bool running() const noexcept;
+    // Returns a consistent snapshot without touching manager/worker-owned state.
+    ControlPlaneServiceHealth health() const;
 
     // true means the command was accepted into the bounded queue, not that the
     // network operation succeeded. Immediate dial rejection is CommandRejected;
@@ -129,6 +150,10 @@ private:
     std::size_t pending_command_count_{0};
     std::deque<ControlPlaneServiceEvent> events_;
     std::size_t pending_event_bytes_{0};
+    std::size_t published_desired_peers_{0};
+    std::size_t published_active_desired_peers_{0};
+    std::chrono::steady_clock::time_point started_at_{};
+    std::string worker_failure_message_;
     std::thread worker_;
     bool started_{false};
     bool stopping_{false};
