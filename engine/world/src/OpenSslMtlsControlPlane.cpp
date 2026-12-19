@@ -1,5 +1,6 @@
 #include "dwe/world/OpenSslMtlsControlPlane.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -9,17 +10,25 @@ OpenSslMtlsControlPlane::OpenSslMtlsControlPlane(
     SSL_CTX* server_context, OpenSslMtlsPeerRegistry& registry,
     const MtlsServerIdentityMap& identities, OpenSslMtlsControlPlaneLimits limits)
     : context_(server_context), registry_(registry), identities_(identities),
-      limits_(limits) {}
+      limits_(limits) {
+    limits_.channel.frames.max_frames_per_feed = std::min(
+        limits_.channel.frames.max_frames_per_feed, limits_.max_events_per_poll);
+}
 
 OpenSslMtlsControlPlane::~OpenSslMtlsControlPlane() { close(); }
 
 bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t port,
                                      int backlog, std::string* error) {
     if (error) error->clear();
-    if (!context_ || limits_.max_peers == 0 || limits_.max_accepts_per_poll == 0 ||
+    const int verify_mode = context_ ? SSL_CTX_get_verify_mode(context_) : 0;
+    if (!context_ || (verify_mode & SSL_VERIFY_PEER) == 0 ||
+        (verify_mode & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) == 0 ||
+        limits_.max_peers == 0 || limits_.max_accepts_per_poll == 0 ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll == 0 ||
         limits_.max_global_pending_bytes == 0 ||
         limits_.handshake_timeout.count() <= 0 ||
+        limits_.channel.frames.max_frame_bytes < 12 ||
+        limits_.channel.frames.max_frames_per_feed == 0 ||
         limits_.channel.max_pending_frames == 0 ||
         limits_.channel.max_pending_bytes == 0 ||
         limits_.channel.max_write_chunk_bytes == 0) {
@@ -123,7 +132,8 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         // Leave unread TLS records in the kernel when the caller's bounded event
         // batch is full. This applies backpressure instead of growing an internal queue.
         const auto max_frame = limits_.channel.frames.max_frame_bytes;
-        if (frame_events >= limits_.max_events_per_poll ||
+        if (limits_.max_events_per_poll - frame_events <
+                limits_.channel.frames.max_frames_per_feed ||
             max_frame > limits_.max_event_bytes_per_poll -
                 std::min(event_bytes, limits_.max_event_bytes_per_poll)) continue;
 
