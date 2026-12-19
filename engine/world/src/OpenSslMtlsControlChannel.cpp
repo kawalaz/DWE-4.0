@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <utility>
 
 namespace dwe::world {
@@ -85,13 +86,19 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
         return {ControlChannelStatus::Error, 0, 0, result.ssl_error, result.native_error};
     }
 
-    const auto before = completed.size();
-    if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes), completed)) {
+    // Do not publish any frame from a feed until the entire read has passed validation.
+    // The decoder may have emitted earlier frames before detecting a later bad frame.
+    std::vector<ServerControlFrame> decoded;
+    if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes), decoded)) {
         close();
         return {ControlChannelStatus::ProtocolError, result.bytes, 0,
                 result.ssl_error, result.native_error};
     }
-    return {ControlChannelStatus::Progress, result.bytes, completed.size() - before, 0, 0};
+    const auto frame_count = decoded.size();
+    completed.insert(completed.end(),
+                     std::make_move_iterator(decoded.begin()),
+                     std::make_move_iterator(decoded.end()));
+    return {ControlChannelStatus::Progress, result.bytes, frame_count, 0, 0};
 }
 
 void OpenSslMtlsControlChannel::close() noexcept {
