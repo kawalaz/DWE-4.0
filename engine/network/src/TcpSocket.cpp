@@ -35,7 +35,7 @@ bool is_would_block(int value) noexcept { return value == WSAEWOULDBLOCK; }
 bool is_connect_pending(int value) noexcept {
     return value == WSAEINPROGRESS || value == WSAEWOULDBLOCK || value == WSAEALREADY;
 }
-bool is_interrupted(int) noexcept { return false; }
+bool is_interrupted(int value) noexcept { return value == WSAEINTR; }
 #else
 using NativeSocket = int;
 constexpr NativeSocket kInvalidSocket = -1;
@@ -297,7 +297,10 @@ TcpSocketStatus TcpSocket::connect(const std::string& host, std::uint16_t port,
     TcpSocketStatus result = TcpSocketStatus::Error;
     for (auto* item = addresses; item; item = item->ai_next) {
         const auto candidate = ::socket(item->ai_family, item->ai_socktype, item->ai_protocol);
-        if (candidate == kInvalidSocket) continue;
+        if (candidate == kInvalidSocket) {
+            if (native_error) *native_error = last_error();
+            continue;
+        }
         if (!set_non_blocking(candidate)) {
             const int code = last_error();
 #ifdef _WIN32
