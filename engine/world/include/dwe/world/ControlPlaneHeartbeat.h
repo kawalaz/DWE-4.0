@@ -41,8 +41,11 @@ public:
         : limits_(limits) {}
 
     bool valid() const noexcept {
+        const auto max_clock_timeout =
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max());
         return limits_.interval.count() > 0 &&
                limits_.timeout > limits_.interval &&
+               limits_.timeout <= max_clock_timeout &&
                limits_.max_peers > 0;
     }
 
