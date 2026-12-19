@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.3 - Fair Replication Outbox + Client Receive Path
+# DWE Foundation 0.5.4 - Real UDP DWRP Benchmark
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
