@@ -24,13 +24,16 @@ int main() {
     check(exported.size() == 2 && exported[0].id.value < exported[1].id.value,
           "region snapshot is filtered and deterministic");
 
-    RegionStateSnapshot snapshot{{7}, {10}, 4, 12, exported};
     RegionStateTransferLimits limits;
     limits.max_entities = 8;
     limits.max_payload_bytes = 4096;
     limits.max_chunks = 128;
     limits.max_chunk_bytes = 64;
     limits.timeout = std::chrono::milliseconds(100);
+    auto captured = capture_region_state(registry, {7}, {10}, 4, 12, limits);
+    check(captured && captured->entities.size() == exported.size(), "capture validated region snapshot");
+    if (!captured) return 1;
+    auto snapshot = *captured;
     auto package = make_region_state_transfer(snapshot, {20}, limits);
     check(package.has_value(), "encode bounded transfer package");
     if (!package) return 1;
