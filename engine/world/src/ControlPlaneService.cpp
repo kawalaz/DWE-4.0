@@ -28,6 +28,34 @@ void bound_message(std::string& message) {
         message.swap(bounded);
     }
 }
+
+ControlPlanePeerFailureKind peer_failure_kind(ControlPlaneFailureReason reason) noexcept {
+    switch (reason) {
+        case ControlPlaneFailureReason::TlsHandshake:
+            return ControlPlanePeerFailureKind::TlsHandshake;
+        case ControlPlaneFailureReason::CertificateVerification:
+            return ControlPlanePeerFailureKind::CertificateVerification;
+        case ControlPlaneFailureReason::PeerCertificate:
+            return ControlPlanePeerFailureKind::PeerCertificate;
+        case ControlPlaneFailureReason::PeerIdentity:
+            return ControlPlanePeerFailureKind::PeerIdentity;
+        case ControlPlaneFailureReason::TcpConnect:
+            return ControlPlanePeerFailureKind::TcpConnect;
+        case ControlPlaneFailureReason::TcpConnectTimeout:
+        case ControlPlaneFailureReason::TlsHandshakeTimeout:
+            return ControlPlanePeerFailureKind::Timeout;
+        case ControlPlaneFailureReason::Protocol:
+            return ControlPlanePeerFailureKind::Protocol;
+        case ControlPlaneFailureReason::TransportClosed:
+            return ControlPlanePeerFailureKind::TransportClosed;
+        case ControlPlaneFailureReason::ResourceLimit:
+            return ControlPlanePeerFailureKind::ConnectFailed;
+        case ControlPlaneFailureReason::None:
+        case ControlPlaneFailureReason::Unknown:
+            return ControlPlanePeerFailureKind::ConnectFailed;
+    }
+    return ControlPlanePeerFailureKind::ConnectFailed;
+}
 } // namespace
 
 ControlPlaneService::ControlPlaneService(
@@ -580,12 +608,20 @@ void ControlPlaneService::run() noexcept {
                     reconnect_policy_.schedule_retry(event.server, retry_now);
                 } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
                     ++diagnostics.connect_failure_count;
-                    diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                    diagnostics.last_failure = peer_failure_kind(event.failure_reason);
+                    diagnostics.last_failure_reason = event.failure_reason;
+                    diagnostics.last_ssl_error = event.ssl_error;
+                    diagnostics.last_native_error = event.native_error;
+                    diagnostics.last_openssl_error = event.openssl_error;
+                    diagnostics.last_certificate_verify_result =
+                        event.certificate_verify_result;
                     diagnostics.last_failure_retryable = event.retryable;
                     diagnostics.last_failure_at = retry_now;
-                    diagnostics.last_failure_message = event.retryable
-                        ? "outbound connection failed before authentication (retryable)"
-                        : "outbound connection failed before authentication (permanent)";
+                    diagnostics.last_failure_message = event.message.empty()
+                        ? (event.retryable
+                            ? "outbound connection failed before authentication (retryable)"
+                            : "outbound connection failed before authentication (permanent)")
+                        : event.message;
                     authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     if (event.retryable)
@@ -641,6 +677,12 @@ void ControlPlaneService::run() noexcept {
                         peer.connect_failure_count = diagnostic->second.connect_failure_count;
                         peer.heartbeat_timeout_count = diagnostic->second.heartbeat_timeout_count;
                         peer.last_failure = diagnostic->second.last_failure;
+                        peer.last_failure_reason = diagnostic->second.last_failure_reason;
+                        peer.last_ssl_error = diagnostic->second.last_ssl_error;
+                        peer.last_native_error = diagnostic->second.last_native_error;
+                        peer.last_openssl_error = diagnostic->second.last_openssl_error;
+                        peer.last_certificate_verify_result =
+                            diagnostic->second.last_certificate_verify_result;
                         peer.last_failure_retryable = diagnostic->second.last_failure_retryable;
                         peer.last_failure_message = diagnostic->second.last_failure_message;
                         if (diagnostic->second.last_failure_at !=
@@ -688,6 +730,14 @@ void ControlPlaneService::run() noexcept {
                     converted.session = event.session;
                     converted.server = event.server;
                     converted.frame = std::move(event.frame);
+                    converted.message = std::move(event.diagnostic);
+                    converted.retryable = event.retryable;
+                    converted.failure_reason = event.failure_reason;
+                    converted.ssl_error = event.ssl_error;
+                    converted.native_error = event.native_error;
+                    converted.openssl_error = event.openssl_error;
+                    converted.certificate_verify_result = event.certificate_verify_result;
+                    bound_message(converted.message);
                     switch (event.kind) {
                         case ControlPlaneEventKind::PeerAuthenticated:
                             converted.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
