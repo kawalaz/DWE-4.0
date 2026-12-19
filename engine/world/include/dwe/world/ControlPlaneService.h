@@ -31,6 +31,7 @@ enum class ControlPlaneServiceEventKind : std::uint8_t {
     PeerAuthenticated,
     FrameReceived,
     PeerDisconnected,
+    PeerConnectFailed,
     CommandRejected,
     WorkerFailed
 };
@@ -41,6 +42,7 @@ struct ControlPlaneServiceEvent {
     ServerID server{};
     ServerControlFrame frame{};
     std::string message;
+    bool retryable{false};
 };
 
 // Owns the control-plane manager on one dedicated I/O thread. The manager, registry,
