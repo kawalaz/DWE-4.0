@@ -51,6 +51,11 @@ struct ControlPlaneServiceEvent {
     ServerControlFrame frame{};
     std::string message;
     bool retryable{false};
+    ControlPlaneFailureReason failure_reason{ControlPlaneFailureReason::None};
+    int ssl_error{0};
+    int native_error{0};
+    unsigned long openssl_error{0};
+    long certificate_verify_result{X509_V_OK};
 };
 
 // Point-in-time, thread-safe operational snapshot. Queue counts/bytes are retained
@@ -67,7 +72,15 @@ enum class ControlPlanePeerFailureKind : std::uint8_t {
     None,
     ConnectionLost,
     ConnectFailed,
-    HeartbeatTimeout
+    HeartbeatTimeout,
+    TlsHandshake,
+    CertificateVerification,
+    PeerCertificate,
+    PeerIdentity,
+    TcpConnect,
+    Timeout,
+    Protocol,
+    TransportClosed
 };
 
 struct ControlPlanePeerHealth {
@@ -80,6 +93,11 @@ struct ControlPlanePeerHealth {
     std::uint64_t connect_failure_count{0};
     std::uint64_t heartbeat_timeout_count{0};
     ControlPlanePeerFailureKind last_failure{ControlPlanePeerFailureKind::None};
+    ControlPlaneFailureReason last_failure_reason{ControlPlaneFailureReason::None};
+    int last_ssl_error{0};
+    int last_native_error{0};
+    unsigned long last_openssl_error{0};
+    long last_certificate_verify_result{X509_V_OK};
     bool last_failure_retryable{false};
     std::chrono::milliseconds last_failure_age{0};
     std::string last_failure_message;
@@ -175,6 +193,11 @@ private:
         std::uint64_t connect_failure_count{0};
         std::uint64_t heartbeat_timeout_count{0};
         ControlPlanePeerFailureKind last_failure{ControlPlanePeerFailureKind::None};
+        ControlPlaneFailureReason last_failure_reason{ControlPlaneFailureReason::None};
+        int last_ssl_error{0};
+        int last_native_error{0};
+        unsigned long last_openssl_error{0};
+        long last_certificate_verify_result{X509_V_OK};
         bool last_failure_retryable{false};
         std::chrono::steady_clock::time_point last_failure_at{};
         std::string last_failure_message;
