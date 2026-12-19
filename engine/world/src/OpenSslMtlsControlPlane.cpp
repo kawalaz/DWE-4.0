@@ -26,6 +26,7 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
         limits_.max_peers == 0 || limits_.max_accepts_per_poll == 0 ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll == 0 ||
         limits_.max_global_pending_bytes == 0 ||
+        limits_.max_event_bytes_per_poll < limits_.channel.frames.max_frame_bytes ||
         limits_.handshake_timeout.count() <= 0 ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
@@ -84,7 +85,17 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
     std::size_t event_bytes = 0;
     std::size_t frame_events = 0;
 
-    for (auto& [session, peer] : peers_) {
+    std::vector<dwe::core::SessionId> order;
+    order.reserve(peers_.size());
+    for (const auto& entry : peers_) order.push_back(entry.first);
+    std::sort(order.begin(), order.end());
+    const auto start = std::upper_bound(order.begin(), order.end(), last_read_session_);
+    std::rotate(order.begin(), start, order.end());
+
+    for (const auto session : order) {
+        auto found = peers_.find(session);
+        if (found == peers_.end()) continue;
+        auto& peer = found->second;
         auto& channel = *peer.channel;
         if (!peer.authenticated) {
             if (now - peer.accepted_at >= limits_.handshake_timeout) {
@@ -138,6 +149,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
                 std::min(event_bytes, limits_.max_event_bytes_per_poll)) continue;
 
         std::vector<ServerControlFrame> frames;
+        last_read_session_ = session;
         const auto read = channel.pump_read(frames);
         if (read.status == ControlChannelStatus::Error ||
             read.status == ControlChannelStatus::Closed ||
