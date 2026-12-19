@@ -201,3 +201,8 @@ target_link_libraries(dwe_replication_transport_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_transport_tests COMMAND dwe_replication_transport_tests)
 set_tests_properties(dwe_replication_transport_tests PROPERTIES TIMEOUT 30)
 set_tests_properties(dwe_replication_loadgen_smoke PROPERTIES TIMEOUT 60)
+
+
+add_executable(dwe_world_region_directory_tests tests/unit/WorldRegionDirectoryTests.cpp)
+target_link_libraries(dwe_world_region_directory_tests PRIVATE dwe_world)
+add_test(NAME dwe_world_region_directory_tests COMMAND dwe_world_region_directory_tests)
