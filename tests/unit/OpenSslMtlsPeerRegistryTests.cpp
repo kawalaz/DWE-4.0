@@ -728,6 +728,11 @@ int main() {
                 }
                 check(disconnected && service_registry.size() == 0,
                       "service observes outbound disconnect and releases authenticated identity");
+                const auto disconnected_health = reconnect_service.health();
+                check(disconnected_health.scheduled_retries == 1 &&
+                      disconnected_health.reconnect_attempts == 0 &&
+                      disconnected_health.successful_reauthentications == 0,
+                      "health snapshot reports one scheduled retry after peer disconnect");
 
                 check(reconnect_acceptor.listen(
                           "127.0.0.1", reconnect_port, 16, &reconnect_error),
@@ -749,6 +754,12 @@ int main() {
                 check(reauthenticated && authenticated_events == 2 &&
                       service_registry.size() == 1,
                       "service automatically redials and reauthenticates after backoff");
+                const auto reconnected_health = reconnect_service.health();
+                check(reconnected_health.reconnect_attempts == 1 &&
+                      reconnected_health.successful_reauthentications == 1 &&
+                      reconnected_health.scheduled_retries == 0 &&
+                      reconnected_health.peers_with_exhausted_retries == 0,
+                      "health snapshot reports retry dial and successful reauthentication");
 
                 check(reconnect_service.remove_peer(ServerID{10}),
                       "queue explicit removal of an authenticated desired peer");
