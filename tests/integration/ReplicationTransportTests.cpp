@@ -5,6 +5,7 @@
 #include "dwe/world/ReplicationServerBridge.h"
 #include "dwe/world/ReplicationSessionCoordinator.h"
 #include "dwe/world/RegionHandoffCoordinator.h"
+#include "dwe/world/RegionReplicationInterestRegistry.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -313,21 +314,29 @@ int main() {
     check(handoff.freeze_source([] { return true; }), "freeze integrated handoff source");
     check(handoff.seal_final_delta(100), "seal integrated handoff catch-up stream");
 
+    RegionReplicationInterestRegistry interested_clients;
+    check(interested_clients.bind(client_id, migrated_region),
+          "register authenticated client interest in handoff region");
     bool first_scope_bind_attempt = true;
     check(!handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
         if (region != migrated_region || owner != ServerID{2} || epoch != 2) return false;
-        if (!coordinator.set_client_scope(client_id, region, epoch)) return false;
-        if (first_scope_bind_attempt) {
-            first_scope_bind_attempt = false;
-            return false; // Simulate another interested client failing after this one was rebound.
-        }
-        return true;
+        return interested_clients.rebind_region(region, owner, epoch,
+            [&](ClientID interested, RegionID scope, ServerID, std::uint64_t) {
+                if (!coordinator.set_client_scope(interested, scope, epoch)) return false;
+                if (first_scope_bind_attempt) {
+                    first_scope_bind_attempt = false;
+                    return false; // Simulate a later interested session failing after this one was rebound.
+                }
+                return true;
+            });
     }), "integrated handoff reports partial client scope binding for retry");
     check(!handoff.activate_target([] { return true; }),
           "integrated target activation waits for every client scope binding");
     check(handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
-        return region == migrated_region && owner == ServerID{2} &&
-               epoch == 2 && coordinator.set_client_scope(client_id, region, epoch);
+        return interested_clients.rebind_region(region, owner, epoch,
+            [&](ClientID interested, RegionID scope, ServerID, std::uint64_t) {
+                return coordinator.set_client_scope(interested, scope, epoch);
+            });
     }), "integrated handoff retries idempotent replication scope binding");
     check(handoff.activate_target([] { return true; }),
           "integrated target activates after replication session rebinding");
