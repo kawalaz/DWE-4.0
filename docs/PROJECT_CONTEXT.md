@@ -457,3 +457,11 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Command byte accounting now uses string/vector capacities rather than sizes, so preallocated buffers cannot bypass the configured budget. Diagnostic truncation replaces oversized strings to release their prior allocation.
 - Added startup rejection test for an undersized event budget and made the concurrent test failure counter atomic (removes a test-side data race).
 - Exact-head CI for the new event-budget changes is pending; no local build was run. Branch remains feature/mtls-control-plane-service; no PR or merge created.
+
+
+### Final review of event-budget change (2026-12-19)
+- Final review tightened overflow-safe arithmetic for command capacity and the worker wake predicate, ensuring it does not spin when the event-count reservation is unavailable.
+- The manager-poll reservation includes both the manager result vector and converted service-event storage, plus the bounded message allowance. Poll batches are inserted atomically after full accounting.
+- Added a test where an empty frame has a preallocated 2 MiB vector capacity; it must be rejected by a 1 MiB command budget even though its logical payload size is zero.
+- Latest branch HEAD before this note: 997168f9e4cb2ef016dd570d18a7a38740e6d506; CI run #50487370169 was queued for the preceding test update. Current exact-head CI must be checked after this documentation/context commit.
+- Current comparison at the time of review: branch is 56 commits ahead and 2 behind master. Do not merge automatically.
