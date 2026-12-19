@@ -148,6 +148,11 @@ bool ControlPlaneService::running() const noexcept {
     return started_ && !stopping_ && !worker_exited_;
 }
 
+std::vector<ControlPlanePeerHealth> ControlPlaneService::peer_health() const {
+    std::lock_guard lock(mutex_);
+    return published_peer_health_;
+}
+
 ControlPlaneServiceHealth ControlPlaneService::health() const {
     std::lock_guard lock(mutex_);
     ControlPlaneServiceHealth snapshot;
@@ -383,6 +388,7 @@ void ControlPlaneService::run() noexcept {
                             ? desired_peer_bytes_ - retained_bytes : 0;
                         desired_peers_.erase(desired);
                         reconnect_policy_.forget(remove->server);
+                        authenticated_sessions_.erase(key);
                         const auto active = desired_sessions_.find(key);
                         if (active != desired_sessions_.end()) {
                             rejected.session = active->second;
@@ -447,15 +453,18 @@ void ControlPlaneService::run() noexcept {
                         if (reconnect_policy_.retry_count(event.server) != 0)
                             ++successful_reauthentications;
                         reconnect_policy_.mark_connected(event.server);
+                        authenticated_sessions_[key] = event.session;
                     }
                     continue;
                 }
                 if (active == desired_sessions_.end() || active->second != event.session)
                     continue;
                 if (event.kind == ControlPlaneEventKind::PeerDisconnected) {
+                    authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     reconnect_policy_.schedule_retry(event.server, retry_now);
                 } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
+                    authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     if (event.retryable)
                         reconnect_policy_.schedule_retry(event.server, retry_now);
@@ -477,6 +486,7 @@ void ControlPlaneService::run() noexcept {
                 if (control_plane_->connect_peer(desired.host, desired.port, server,
                         desired.server_name, &session, &error, &retryable)) {
                     desired_sessions_[key] = session;
+                    authenticated_sessions_.erase(key);
                 } else if (retryable) {
                     reconnect_policy_.schedule_retry(server, retry_now);
                 } else {
@@ -485,6 +495,42 @@ void ControlPlaneService::run() noexcept {
             }
 
             publish_reconnect_health();
+            {
+                const auto snapshot_now = OutboundPeerReconnectPolicy::Clock::now();
+                std::vector<ControlPlanePeerHealth> peer_snapshot;
+                peer_snapshot.reserve(desired_peers_.size());
+                for (const auto& [key, desired] : desired_peers_) {
+                    (void)desired;
+                    ControlPlanePeerHealth peer;
+                    peer.server = ServerID{key};
+                    peer.retry_attempts = reconnect_policy_.retry_count(peer.server);
+                    const auto active = desired_sessions_.find(key);
+                    if (active != desired_sessions_.end()) {
+                        peer.session = active->second;
+                        const auto authenticated = authenticated_sessions_.find(key);
+                        peer.state = authenticated != authenticated_sessions_.end() &&
+                                     authenticated->second == active->second
+                            ? ControlPlanePeerState::Connected
+                            : ControlPlanePeerState::Connecting;
+                    } else if (const auto due = reconnect_policy_.next_attempt(peer.server)) {
+                        peer.state = ControlPlanePeerState::RetryScheduled;
+                        if (*due > snapshot_now)
+                            peer.retry_in = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                *due - snapshot_now);
+                    } else if (reconnect_policy_.exhausted(peer.server)) {
+                        peer.state = ControlPlanePeerState::RetryExhausted;
+                    } else {
+                        peer.state = ControlPlanePeerState::Failed;
+                    }
+                    peer_snapshot.push_back(peer);
+                }
+                std::sort(peer_snapshot.begin(), peer_snapshot.end(),
+                    [](const auto& left, const auto& right) {
+                        return left.server.value < right.server.value;
+                    });
+                std::lock_guard lock(mutex_);
+                published_peer_health_ = std::move(peer_snapshot);
+            }
 
             if (!batch.empty()) {
                 std::vector<ControlPlaneServiceEvent> converted_batch;
@@ -542,6 +588,7 @@ void ControlPlaneService::run() noexcept {
     desired_peers_.clear();
     desired_peer_bytes_ = 0;
     desired_sessions_.clear();
+    authenticated_sessions_.clear();
     reconnect_policy_.clear();
 
     {
@@ -552,6 +599,7 @@ void ControlPlaneService::run() noexcept {
         published_successful_reauthentications_ = successful_reauthentications;
         published_scheduled_retries_ = 0;
         published_exhausted_retry_peers_ = 0;
+        published_peer_health_.clear();
         stopped_at_ = std::chrono::steady_clock::now();
         if (worker_failed)
             worker_failure_message_ =
