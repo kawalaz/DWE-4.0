@@ -24,7 +24,7 @@ inline void u16(std::vector<std::uint8_t>&o,std::uint16_t v){o.push_back(v>>8);o
 inline void u32(std::vector<std::uint8_t>&o,std::uint32_t v){for(int s=24;s>=0;s-=8)o.push_back(v>>s);}
 inline void u64(std::vector<std::uint8_t>&o,std::uint64_t v){for(int s=56;s>=0;s-=8)o.push_back(std::uint8_t(v>>s));}
 inline void var(std::vector<std::uint8_t>&o,std::uint64_t v){while(v>=128){o.push_back(std::uint8_t(v)|128);v>>=7;}o.push_back(std::uint8_t(v));}
-inline std::uint64_t zz(std::int64_t v){return(std::uint64_t(v)<<1)^std::uint64_t(v>>63);}
+inline std::uint64_t zz(std::int64_t v){return v>=0?std::uint64_t(v)*2:std::uint64_t(-(v+1))*2+1;}
 inline std::int64_t unzz(std::uint64_t v){return std::int64_t(v>>1)^-std::int64_t(v&1);}
 inline bool readvar(std::span<const std::uint8_t>d,std::size_t&p,std::uint64_t&v){v=0;for(unsigned s=0;s<64;s+=7){if(p>=d.size())return false;auto b=d[p++];if(s==63&&(b&0xfe))return false;v|=std::uint64_t(b&127)<<s;if(!(b&128))return true;}return false;}
 inline bool read16(std::span<const std::uint8_t>d,std::size_t&p,std::uint16_t&v){if(p+2>d.size())return false;v=(std::uint16_t(d[p])<<8)|d[p+1];p+=2;return true;}
@@ -85,12 +85,13 @@ public:
    it=pending_.emplace(part.sequence,std::move(p)).first;
   }
   auto& p=it->second;
-  if(p.kind!=part.kind||p.chunks.size()!=total||wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
+  if(p.kind!=part.kind||p.chunks.size()!=total){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   if(p.chunks[index]){
    const bool identical=p.wire_chunks[index]&&p.wire_chunks[index]->size()==wire.size()&&std::equal(p.wire_chunks[index]->begin(),p.wire_chunks[index]->end(),wire.begin());
    if(identical)return std::nullopt;
    pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;
   }
+  if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   p.bytes+=wire.size();pending_bytes_+=wire.size();p.wire_chunks[index]=std::vector<std::uint8_t>(wire.begin(),wire.end());p.chunks[index]=std::move(part);
   for(const auto& c:p.chunks)if(!c)return std::nullopt;
