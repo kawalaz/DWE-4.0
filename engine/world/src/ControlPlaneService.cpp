@@ -473,10 +473,11 @@ void ControlPlaneService::run() noexcept {
                     if (failed) {
                         rejected.message = error;
                     } else {
-                        std::size_t scheduled = 0;
+                        std::size_t scheduled_outbound = 0;
+                        std::size_t scheduled_inbound = 0;
+                        const auto deadline = OutboundPeerReconnectPolicy::Clock::now() +
+                            service_limits_.tls_rotation_grace_period;
                         if (rotate->client_context) {
-                            const auto deadline = OutboundPeerReconnectPolicy::Clock::now() +
-                                service_limits_.tls_rotation_grace_period;
                             for (const auto& [key, session] : authenticated_sessions_) {
                                 const auto active = desired_sessions_.find(key);
                                 if (active == desired_sessions_.end() ||
@@ -484,11 +485,20 @@ void ControlPlaneService::run() noexcept {
                                     retiring_sessions_.contains(key))
                                     continue;
                                 pending_tls_retirements_[key] = {session, deadline};
-                                ++scheduled;
+                                ++scheduled_outbound;
+                            }
+                        }
+                        if (rotate->server_context) {
+                            for (const auto& [session, server] : inbound_sessions_) {
+                                if (pending_inbound_tls_retirements_.contains(session))
+                                    continue;
+                                pending_inbound_tls_retirements_[session] = {session, deadline};
+                                ++scheduled_inbound;
                             }
                         }
                         rejected.message = "TLS contexts rotated; scheduled graceful retirement of " +
-                            std::to_string(scheduled) + " authenticated outbound session(s) after " +
+                            std::to_string(scheduled_outbound) + " outbound and " +
+                            std::to_string(scheduled_inbound) + " inbound authenticated session(s) after " +
                             std::to_string(service_limits_.tls_rotation_grace_period.count()) +
                             " ms grace period";
                     }
@@ -593,8 +603,8 @@ void ControlPlaneService::run() noexcept {
             }
             if (!may_poll) continue;
 
-            // Retire only the exact authenticated sessions captured after a client-context
-            // rotation. A replacement session can never be selected by ServerID alone.
+            // Retire only exact authenticated sessions captured after context rotation.
+            // Inbound candidates are keyed by SessionId; outbound candidates also revalidate ServerID.
             const auto retirement_now = OutboundPeerReconnectPolicy::Clock::now();
             for (auto it = pending_tls_retirements_.begin();
                  it != pending_tls_retirements_.end();) {
@@ -617,6 +627,25 @@ void ControlPlaneService::run() noexcept {
                     retiring_sessions_[key] = session;
                 }
                 it = pending_tls_retirements_.erase(it);
+            }
+            for (auto it = pending_inbound_tls_retirements_.begin();
+                 it != pending_inbound_tls_retirements_.end();) {
+                if (it->second.deadline > retirement_now) {
+                    ++it;
+                    continue;
+                }
+                const auto session = it->first;
+                const auto inbound = inbound_sessions_.find(session);
+                if (inbound == inbound_sessions_.end() ||
+                    inbound->second != it->second.server) {
+                    it = pending_inbound_tls_retirements_.erase(it);
+                    continue;
+                }
+                if (control_plane_->retire_peer(session)) {
+                    heartbeat_monitor.disconnected(session);
+                    inbound_sessions_.erase(inbound);
+                }
+                it = pending_inbound_tls_retirements_.erase(it);
             }
 
             std::vector<ControlPlaneEvent> batch;
@@ -641,6 +670,9 @@ void ControlPlaneService::run() noexcept {
                             application_batch.push_back(std::move(disconnected));
                         }
                     } else {
+                        const auto desired = desired_sessions_.find(event.server.value);
+                        if (desired == desired_sessions_.end() || desired->second != event.session)
+                            inbound_sessions_[event.session] = event.server;
                         application_batch.push_back(std::move(event));
                     }
                     continue;
@@ -648,6 +680,8 @@ void ControlPlaneService::run() noexcept {
                 if (event.kind == ControlPlaneEventKind::PeerDisconnected ||
                     event.kind == ControlPlaneEventKind::PeerConnectFailed) {
                     heartbeat_monitor.disconnected(event.session);
+                    inbound_sessions_.erase(event.session);
+                    pending_inbound_tls_retirements_.erase(event.session);
                     application_batch.push_back(std::move(event));
                     continue;
                 }
@@ -975,6 +1009,8 @@ void ControlPlaneService::run() noexcept {
     }
 
     pending_tls_retirements_.clear();
+    pending_inbound_tls_retirements_.clear();
+    inbound_sessions_.clear();
     try {
         control_plane_->close();
     } catch (...) {
