@@ -8,7 +8,7 @@ using namespace dwe::world;
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
-        if (!ok) { std::cerr << "FAIL: " << message << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
     RegionReplicationInterestRegistry registry({4, 3});
@@ -17,7 +17,7 @@ int main() {
     check(registry.bind({3}, {20}), "bind client in another region");
     check(registry.bind({1}, {10}), "same client-region bind is idempotent");
     check(!registry.bind({1}, {20}), "client cannot silently move active region scope");
-    check(!registry.bind({4}, {10}) || registry.client_count({10}) == 3,
+    check(!registry.bind({4}, {10}),
           "region capacity permits only configured number of clients");
     check(registry.client_count() == 3 && registry.region_count() == 2,
           "registry counts unique clients and regions");
@@ -66,7 +66,7 @@ int main() {
     check(!bounded.bind({2}, {1}), "global client limit is enforced");
     check(!bounded.bind({1}, {2}), "one active region per client is enforced");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Region replication interest registry tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region replication interest registry tests: PASS\n";
     return failures ? 1 : 0;
 }
