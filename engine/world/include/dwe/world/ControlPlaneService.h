@@ -95,6 +95,8 @@ private:
     std::condition_variable wake_;
     std::deque<Command> commands_;
     std::size_t pending_command_bytes_{0};
+    // Counts queued plus worker-owned commands, matching command_capacity semantics.
+    std::size_t pending_command_count_{0};
     std::deque<ControlPlaneServiceEvent> events_;
     std::thread worker_;
     bool started_{false};
