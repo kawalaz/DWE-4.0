@@ -130,7 +130,7 @@ code is verified against Python but is **unaudited**. Full model: `docs/architec
 
 - CMake 3.20+
 - C++20 compiler: Visual Studio 2022 (MSVC) on Windows, GCC 11+ or Clang 14+ on Linux.
-- No third-party packages (GameNetworkingSockets only for the optional, experimental `-DDWE_WITH_GNS=ON`).
+- No third-party packages for the default build. Optional integrations: GameNetworkingSockets (`-DDWE_WITH_GNS=ON`, experimental) and OpenSSL 1.1.1+ (`-DDWE_WITH_MTLS=ON`, inter-server mTLS identity adapter).
 
 ## Build on Windows 11 (PowerShell)
 
@@ -286,3 +286,15 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 ## Next
 
 Next: implement state serialization and transfer for region handoff, then add authenticated inter-server control-plane messages and durable ownership fencing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
+
+### Optional OpenSSL mTLS adapter
+
+The default build remains dependency-free. On Linux with OpenSSL 1.1.1+ installed:
+
+```bash
+cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON
+cmake --build build-mtls -j
+ctest --test-dir build-mtls -R dwe_mtls_tests --output-on-failure
+```
+
+This currently builds the TLS context configuration and verified-peer identity registry. It is not yet a TCP listener or a complete inter-server connection runtime.
