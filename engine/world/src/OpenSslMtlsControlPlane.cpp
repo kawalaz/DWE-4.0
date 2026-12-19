@@ -7,6 +7,10 @@
 #include <utility>
 
 namespace dwe::world {
+namespace {
+constexpr auto kMaxShutdownTimeout = std::chrono::minutes(1);
+}
+
 
 OpenSslMtlsControlPlane::OpenSslMtlsControlPlane(
     SSL_CTX* server_context, OpenSslMtlsPeerRegistry& registry,
@@ -102,6 +106,7 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
         limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
         limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
         limits_.shutdown_timeout.count() <= 0 ||
+        limits_.shutdown_timeout > kMaxShutdownTimeout ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
         limits_.channel.max_pending_frames == 0 ||
