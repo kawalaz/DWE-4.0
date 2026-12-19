@@ -260,6 +260,33 @@ int main() {
     check(!stopping.queue(1, dwe::world::ServerControlFrame{}),
           "service rejects submissions after concurrent shutdown");
 
+    // Context replacement is admitted from a producer thread but executed only by
+    // the control-plane worker. The caller can release its context reference once
+    // the command has been accepted.
+    dwe::world::ControlPlaneService rotation(make_manager());
+    check(rotation.start(), "context-rotation service starts");
+    SSL_CTX* rotated_server_context = SSL_CTX_new(TLS_server_method());
+    check(rotated_server_context != nullptr, "create service replacement server context");
+    if (rotated_server_context) {
+        SSL_CTX_set_verify(rotated_server_context,
+            SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+        check(rotation.rotate_tls_contexts(rotated_server_context, nullptr),
+              "accept asynchronous TLS context rotation");
+        SSL_CTX_free(rotated_server_context);
+    }
+    bool rotation_completed = false;
+    for (int attempt = 0; attempt < 1000 && !rotation_completed; ++attempt) {
+        for (const auto& event : rotation.drain_events(8)) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::TlsContextsRotated &&
+                event.message.find("existing sessions remain active") != std::string::npos)
+                rotation_completed = true;
+        }
+        if (!rotation_completed) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(rotation_completed,
+          "publish successful context rotation without interrupting active sessions");
+    rotation.stop();
+
     if (failures.load()) std::cerr << failures.load() << " failure(s)\n";
     else std::cout << "Control plane service tests: PASS\n";
     return failures ? 1 : 0;
