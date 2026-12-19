@@ -681,3 +681,6 @@ Design constraints:
 - Emits `PeerRetirementStarted` when accepted by the worker and `PeerRetired` after the manager reports `AdministrativeShutdown`. The normal desired-peer reconnect policy schedules the replacement outbound connection.
 - Connecting/unauthenticated or unknown desired peers are rejected. Inbound peer retirement and rotation-triggered retirement are not implemented.
 - Added service test for invalid/unknown retirement requests. Still no end-to-end TLS peer close_notify test; CI is pending for the current branch head.
+
+
+- Added `ControlPlanePeerState::Retiring` and worker-owned retiring-session tracking. Thread-safe peer-health snapshots now distinguish a session in TLS shutdown from a fully connected peer; the marker clears on disconnect, explicit peer removal, and worker shutdown.
