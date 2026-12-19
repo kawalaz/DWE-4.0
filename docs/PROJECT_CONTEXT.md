@@ -672,3 +672,12 @@ Design constraints:
 - Tests added for invalid zero/excessive shutdown deadlines and unknown session retirement. These are validation tests, not yet an end-to-end TLS close_notify exchange test.
 - Architecture documentation records the explicit queued-frame discard policy and shutdown deadline.
 - CI for the implementation is queued/in progress; no local build was run. Do not mark this milestone complete until exact branch-head CI passes and an end-to-end shutdown test is added.
+
+
+### Service-level graceful retirement extension
+
+- Added `ControlPlaneService::retire_peer(ServerID)` and bounded `RetirePeerCommand`. It only accepts a desired outbound peer with an authenticated active session.
+- The worker removes that session from heartbeat monitoring before manager retirement, preventing heartbeat queue attempts from bypassing the graceful shutdown path.
+- Emits `PeerRetirementStarted` when accepted by the worker and `PeerRetired` after the manager reports `AdministrativeShutdown`. The normal desired-peer reconnect policy schedules the replacement outbound connection.
+- Connecting/unauthenticated or unknown desired peers are rejected. Inbound peer retirement and rotation-triggered retirement are not implemented.
+- Added service test for invalid/unknown retirement requests. Still no end-to-end TLS peer close_notify test; CI is pending for the current branch head.
