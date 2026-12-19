@@ -14,6 +14,7 @@ OpenSslMtlsControlChannel::OpenSslMtlsControlChannel(
 
 bool OpenSslMtlsControlChannel::queue(const ServerControlFrame& frame) {
     if (!connection_.valid() || !connection_.handshake_complete() ||
+        limits_.max_write_chunk_bytes == 0 ||
         limits_.max_pending_frames == 0 || limits_.max_pending_bytes == 0 ||
         writes_.size() >= limits_.max_pending_frames) return false;
 
