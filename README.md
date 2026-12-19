@@ -17,6 +17,15 @@ The first standalone world-replication foundation is available as `dwe_world`:
 
 This is the deterministic replication core, not yet a production wire-protocol integration. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
 
+
+### Replication wire layer (0.5.1)
+
+- `ReplicationWire.h`: versioned binary Snapshot/Delta codec, millimetre/centimetre transform quantization, varint encoding and DWEP-safe chunking.
+- Per-client priority outbox with byte token-bucket budgeting.
+- Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
+- `dwe_replication_wire_tests` covers round trips, chunk bounds, priority scheduling and stale-owner rejection.
+- `scripts/udp_replication_load_test.ps1` runs real UDP session tests at 128/500/2000 clients. It uses the existing echo load generator, not DWRP replication payloads.
+
 ## What 0.4.1 fixes
 
 Two weaknesses of the 0.4.0 admission path (documented there as limitations, reproduced and measured before the fix):
