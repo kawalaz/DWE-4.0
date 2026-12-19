@@ -49,6 +49,8 @@ int main() {
           running_health.peers_with_exhausted_retries == 0 &&
           running_health.successful_reauthentications == 0,
           "health snapshot starts with empty reconnect metrics");
+    check(service.peer_health().empty(),
+          "per-peer health snapshot starts empty");
     check(running_health.queued_commands == 0 &&
           running_health.pending_commands == 0 &&
           running_health.queued_events == 0,
@@ -70,6 +72,8 @@ int main() {
           stopped_health.scheduled_retries == 0 &&
           stopped_health.peers_with_exhausted_retries == 0,
           "terminal health snapshot retains counters and clears current retry gauges");
+    check(service.peer_health().empty(),
+          "terminal service clears per-peer health snapshots");
     check(!service.start(), "stopped service is terminal and cannot restart");
 
     dwe::world::ControlPlaneService removal_validation(make_manager());
