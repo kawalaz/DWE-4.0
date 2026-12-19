@@ -1,4 +1,5 @@
 #include "dwe/world/RegionMigrationCoordinator.h"
+#include "dwe/world/RegionRoutingBootstrap.h"
 
 #include <iostream>
 
@@ -167,6 +168,72 @@ int main() {
           "paged reconciliation preserves offline owner as unavailable");
     check(paged_migration.lookup({40}) == std::nullopt,
           "unknown-owner lease is not published to local routing");
+
+    // Startup routing admission remains closed until every bounded page is reconciled.
+    RegionAuthority bootstrap_authority;
+    WorldRegionDirectory bootstrap_directory;
+    RegionMigrationCoordinator bootstrap_migration(bootstrap_authority, bootstrap_directory);
+    check(bootstrap_directory.register_server({7}), "register bootstrap owner");
+    check(bootstrap_authority.assign({11}, {7}), "insert bootstrap lease 11");
+    check(bootstrap_authority.assign({12}, {7}), "insert bootstrap lease 12");
+    check(bootstrap_authority.assign({13}, {7}), "insert bootstrap lease 13");
+    RegionRoutingBootstrapConfig bootstrap_config;
+    bootstrap_config.page_size = 1;
+    bootstrap_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap bootstrap(bootstrap_migration, bootstrap_config);
+    check(!bootstrap.status().ready(), "bootstrap is not ready before start");
+    bootstrap.start();
+    check(bootstrap.status().state == RegionRoutingBootstrapState::Reconciling,
+          "bootstrap enters reconciling state");
+    const auto& bootstrap_first = bootstrap.advance();
+    check(!bootstrap_first.ready() && bootstrap_first.leases_processed == 1 &&
+          bootstrap_first.pages_processed == 1,
+          "one advance processes only its configured page budget");
+    const auto& bootstrap_second = bootstrap.advance();
+    check(!bootstrap_second.ready() && bootstrap_second.leases_processed == 2,
+          "bootstrap remains closed while pages remain");
+    const auto& bootstrap_final = bootstrap.advance();
+    check(bootstrap_final.ready() &&
+          bootstrap_final.state == RegionRoutingBootstrapState::Ready &&
+          bootstrap_final.leases_processed == 3 &&
+          bootstrap_final.leases_reconciled == 3 &&
+          bootstrap_final.rejected_leases == 0,
+          "bootstrap opens readiness only after full successful scan");
+    check(bootstrap.advance().ready(), "ready bootstrap remains ready");
+
+    // Unknown owners fail the gate after the scan and are exposed in a bounded sample.
+    RegionAuthority rejected_authority;
+    WorldRegionDirectory rejected_directory;
+    RegionMigrationCoordinator rejected_migration(rejected_authority, rejected_directory);
+    check(rejected_directory.register_server({8}), "register valid bootstrap owner");
+    check(rejected_authority.assign({21}, {8}), "insert valid lease before invalid owner");
+    check(rejected_authority.assign({22}, {99}), "insert lease with unknown owner");
+    RegionRoutingBootstrapConfig rejected_config;
+    rejected_config.page_size = 2;
+    rejected_config.max_pages_per_advance = 2;
+    rejected_config.max_rejected_region_samples = 1;
+    RegionRoutingBootstrap rejected_bootstrap(rejected_migration, rejected_config);
+    rejected_bootstrap.start();
+    const auto& rejected_status = rejected_bootstrap.advance();
+    check(rejected_status.state == RegionRoutingBootstrapState::Failed &&
+          rejected_status.failure == RegionRoutingBootstrapFailure::RejectedLease &&
+          !rejected_status.ready(),
+          "unknown owner keeps startup readiness fail-closed");
+    check(rejected_status.leases_processed == 2 &&
+          rejected_status.leases_reconciled == 1 &&
+          rejected_status.rejected_leases == 1 &&
+          rejected_status.rejected_region_samples.size() == 1 &&
+          rejected_status.rejected_region_samples.front() == RegionID{22},
+          "bootstrap reports rejected lease diagnostics");
+
+    // An empty authority registry is a valid, immediately completed scan.
+    RegionAuthority empty_authority;
+    WorldRegionDirectory empty_directory;
+    RegionMigrationCoordinator empty_migration(empty_authority, empty_directory);
+    RegionRoutingBootstrap empty_bootstrap(empty_migration);
+    empty_bootstrap.start();
+    check(empty_bootstrap.advance().ready(),
+          "empty authority registry completes bootstrap successfully");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
