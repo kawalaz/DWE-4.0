@@ -1090,3 +1090,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated docs/architecture/world-replication.md with the precise contract and serialized-producer limitation. Sequence allocation/commit/discard are not thread-safe; this is not an out-of-order delivery protocol.
 - Test commit: 9b8184258ed79b16714f845abcb45bb322dba10b. Architecture documentation commit: 18a68ae7619a937db31ad677faa27759ce8c93f4. Exact-head CI is pending; no local build was run.
 - Branch remains feature/mtls-control-plane-service; no PR or merge was created and master remains untouched.
+
+
+### Replication delta retry and baseline lifecycle — tests added
+
+- Added unit coverage for snapshot -> changed-entity delta -> outbox rejection -> same-sequence delta retry -> committed unchanged delta.
+- Added despawn lifecycle coverage: entity removal emits one despawn, and the committed removal is not repeated.
+- Added force_snapshot coverage: the next build uses the next monotonic sequence and returns a fresh snapshot without resurrecting removed entities.
+- Updated docs/architecture/world-replication.md. These remain unit-level guarantees; no claim of remote delivery or concurrent world snapshot atomicity.
+- Test commit: 2f50f5b7bd8cfe26a0b8721ed74d7fe8f6522801. Architecture documentation commit: 2ad63f0de05cd979add248d4f5fdde88045d135a. Exact-head CI pending; no local build was run.
