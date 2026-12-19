@@ -890,3 +890,15 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Important boundary: this is an explicit host integration path, not a global lock on the low-level `EntityRegistry` APIs. All authoritative host writes must use this service or an equivalent fenced transaction; calls and related registry/spatial/routing operations must be serialized on the world thread. Persistent multi-process storage must compare the epoch atomically with the durable write. Replication publication is not yet universally gated.
 - Implementation commits: `ca5d63e7920c65d0acb4faf91eee8f38ac2f86ee`, `25c86138818ef4fca82893ecd64774e1458d9c2a`, and `b66d6eebc342cb3c4394b0fd9e399b53c45ec9e5`. Exact-head CI is pending; no local build was run.
 - No PR or merge was created; `master` remains untouched.
+
+
+### Epoch-gated region replication publication — implementation added
+
+- Added `ReplicationManager::build_region` to build DWRP batches only from entities in the requested region and the client's spatial interest set.
+- Added `RegionReplicationServerBridge.h` with `queue_region_replication_batch`: verifies bootstrap readiness, active local route, owner and exact live lease epoch before building and admitting a complete encoded batch to the bounded `ReplicationOutbox`.
+- Manager revisions commit only after the outbox atomically accepts every chunk; rejected queue admission leaves the baseline uncommitted. Wrong owner/epoch and migration-in-progress paths do not build or enqueue.
+- Added `RegionReplicationPublicationTests.cpp` for region filtering, successful snapshot queue admission, stale-epoch rejection and migration-stage publication closure. Registered the test in root CMake.
+- A separate `ReplicationManager` instance is required per region so revision/despawn state remains region-scoped.
+- Boundary: this is sender-side host integration. Direct generic replication APIs can bypass it. DWRP wire messages do not yet carry region/ownership epoch, so receiver/forwarder fencing for packets queued before a transfer remains future work. Calls must be serialized with entity, route and authority changes; this does not create a distributed transaction.
+- Commits: `cb26bc54e94395235db96928b2b0f2abcf1c58ee`, `96a4d6c128633f3c2d6121d373f02535ba999437`, `efeb5b07461654897b35680e5029a0b46f1e8be2`, `e9e07141176313d3b47fc086005ed051f88f1d63`, `0bc35f222306da5ac34ce63b10980de435a6763c`, and this documentation update. CI is pending; no local build was run.
+- No PR or merge; `master` untouched.
