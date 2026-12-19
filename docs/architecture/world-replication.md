@@ -1,4 +1,4 @@
-# World Replication Core 0.5.5
+# World Replication Core 0.5.6
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
 
@@ -26,12 +26,19 @@ Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This execu
 
 `ReplicationAckTracker` tracks highest sent and highest application-acknowledged sequences per client. It rejects acknowledgements for unsent future sequences and backwards acknowledgements, and keeps a client snapshot-required until the latest sent snapshot is acknowledged. Resync requests must advance beyond the last acknowledged sequence and may request at most the next unsent sequence; accepted requests mark the client snapshot-required again. `ReplicationClientReceiver::acknowledgement()` returns an ACK only after the application callback succeeds. `take_resync_request()` emits the next expected sequence once after a detected gap or failed atomic apply. `process_replication_control()` validates the authenticated `Control` channel and dispatches ACK/resync payloads into the tracker; the caller must first map the authenticated session to its `ClientID`, then schedule a replacement snapshot when `snapshot_required()` is true. The helper does not trust a client-supplied ID and does not itself send the replacement snapshot.
 
+## Automatic server-side recovery (0.5.6)
+
+`ReplicationSessionCoordinator` owns the mapping from authenticated DWEP session IDs to server-assigned `ClientID` values. It processes application control messages using that mapping; the client never supplies the identity used to update server replication state.
+
+The coordinator permits at most one logical batch to remain unacknowledged per client. It will not send another Delta until the preceding batch has been applied and acknowledged by the client application. A Resync request invalidates the client's replication baseline while preserving its monotonically increasing sequence, builds and sends a replacement Snapshot, and keeps Delta delivery gated until the new Snapshot is acknowledged. If an application ACK does not arrive before the configured deadline, `poll_timeouts()` performs the same recovery. The host server must call `poll_timeouts()` from its regular tick and remove mappings when authenticated sessions close.
+
+`ReplicationManager::force_snapshot()` clears only the client's known-entity baseline; it does not reset sequence numbers. The coordinator and manager are currently single-threaded application primitives and must be called from the server's serialized world/network tick (or protected by the host's synchronization strategy). The ACK deadline measures application-level progress, not transport-level packet delivery.
+
 ## Follow-up
 
-1. Add application-level acknowledgements, snapshot resynchronization and recovery after a client detects a sequence gap.
-2. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
-3. Add congestion feedback and channel-aware packet budgets instead of relying only on static token buckets.
-4. Replace the in-process region migration state machine with a durable cross-server handoff protocol and lease fencing.
+1. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
+2. Add congestion feedback and channel-aware packet budgets instead of relying only on static token buckets.
+3. Replace the in-process region migration state machine with a durable cross-server handoff protocol and lease fencing.
 
 ## Binary wire format and scheduling (0.5.1)
 
