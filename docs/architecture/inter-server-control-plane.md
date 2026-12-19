@@ -81,3 +81,22 @@ A successful TLS handshake alone is not sufficient evidence for production readi
 ## Queue diagnostics
 
 `ControlPlaneServiceHealth` also exposes lifetime command-admission and worker-side command-execution rejection counters, plus event-queue count and retained-byte high-water marks. Admission rejections include commands refused because the service is not accepting work or because configured command count/byte limits are exhausted. Execution rejections count commands accepted into the queue but rejected by the I/O worker (for example, an unknown desired peer removal or a failed outbound setup). Event high-water marks report the maximum observed queued event count and accounted retained event bytes since service construction; they are diagnostic peaks, not current usage or hard limits. The existing current queue count/byte fields remain the authoritative instantaneous measurements.
+
+
+## TLS context rotation and session retirement
+
+The manager can replace its server and/or client `SSL_CTX` references on the I/O owner thread. The service currently exposes this as an asynchronous command and reports completion through `TlsContextsRotated`. New TLS handshakes use the replacement context; established `SSL` objects retain their original context and remain connected.
+
+**Context replacement does not currently retire or reauthenticate established sessions.** In particular, the existing `OpenSslMtlsControlPlane::close_peer()` is an immediate administrative removal: it closes the TLS connection and clears the peer state. It does not drive the non-blocking TLS shutdown state machine to completion or guarantee delivery of TLS `close_notify`. Therefore it must not be described as graceful TLS session retirement.
+
+A safe follow-up must first add a bounded, non-blocking TLS shutdown lifecycle to the connection/channel/manager:
+- mark a peer as retiring and stop accepting new application frames for it;
+- drive `SSL_shutdown()` over subsequent I/O polls, preserving WANT_READ/WANT_WRITE behavior;
+- enforce a finite shutdown deadline and close the socket on completion, peer EOF, fatal error, or timeout;
+- keep peer/session accounting and registry unbinding correct throughout the closing state;
+- ensure shutdown work is bounded per poll and cannot starve active peers;
+- define whether queued outbound frames are drained or discarded before close, with an explicit byte/time cap.
+
+Only after that primitive exists should context rotation gain a retirement grace period. The service should snapshot the exact pre-rotation session IDs (not just ServerIDs), so a replacement session authenticated during the grace period is never accidentally retired. Outbound desired peers can be redialed through the existing reconnect policy after the old session closes. Inbound peers cannot be forced to reconnect by this process; the remote server must detect closure and apply its own desired-peer retry policy.
+
+Do not claim zero-downtime/fleet-wide reauthentication, atomic certificate rollover, or graceful retirement until the shutdown state machine and its failure/timeout tests are implemented.
