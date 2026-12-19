@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.4 - Real UDP DWRP Benchmark
+# DWE Foundation 0.5.5 - Application ACK and Resynchronization
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -17,6 +17,12 @@ The first standalone world-replication foundation is available as `dwe_world`:
 
 The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
+
+### Application acknowledgement and resynchronization (0.5.5)
+
+- Fixed-width DWRP control messages for application ACKs and resync requests, carried over authenticated reliable `Control`.
+- Per-client acknowledgement tracking rejects future/backwards ACKs and keeps clients snapshot-required until the replacement snapshot is acknowledged.
+- `dwe_replication_control_tests` covers wire validation, 64-bit sequence round trips, ACK progression and resync state.
 
 ### Replication wire and transport layer (0.5.3)
 
