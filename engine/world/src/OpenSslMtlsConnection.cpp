@@ -186,8 +186,9 @@ MtlsIoResult OpenSslMtlsConnection::read(std::span<std::uint8_t> destination) {
     const int result = SSL_read_ex(ssl_, destination.data(), destination.size(), &bytes);
     if (result == 1) return {MtlsIoStatus::Complete, bytes, 0, 0};
     auto status = classify_ssl_result(result, static_cast<int>(MtlsIoStatus::Complete));
-    if (status.status == MtlsIoStatus::Closed || status.status == MtlsIoStatus::Error)
-        close();
+    // Preserve SSL state after peer close_notify so the control channel can answer it
+    // with our own close_notify via advance_shutdown().
+    if (status.status == MtlsIoStatus::Error) close();
     return status;
 }
 
