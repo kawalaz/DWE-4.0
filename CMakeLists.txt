@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.4.0 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,11 @@ if(DWE_WITH_GNS)
     endif()
 endif()
 
+# ---------------------------------------------------------- world replication
+add_library(dwe_world INTERFACE)
+target_include_directories(dwe_world INTERFACE engine/world/include)
+target_link_libraries(dwe_world INTERFACE dwe_network)
+
 # --------------------------------------------------------------- programs
 add_executable(dwe_server server/runtime/main.cpp)
 target_link_libraries(dwe_server PRIVATE dwe_network)
@@ -75,6 +80,9 @@ target_link_libraries(dwe_token PRIVATE dwe_network)
 
 add_executable(dwe_loadgen tools/loadgen/main.cpp)
 target_link_libraries(dwe_loadgen PRIVATE dwe_network Threads::Threads)
+
+add_executable(dwe_replication_loadgen tools/replication_loadgen/main.cpp)
+target_link_libraries(dwe_replication_loadgen PRIVATE dwe_world Threads::Threads)
 
 # ------------------------------------------------------------------ tests
 enable_testing()
@@ -163,3 +171,7 @@ add_test(NAME dwe_loadgen_smoke_auth
 
 set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_resilience_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
     PROPERTIES TIMEOUT 180)
+
+add_executable(dwe_world_replication_tests tests/unit/WorldReplicationTests.cpp)
+target_link_libraries(dwe_world_replication_tests PRIVATE dwe_world)
+add_test(NAME dwe_world_replication_tests COMMAND dwe_world_replication_tests)
