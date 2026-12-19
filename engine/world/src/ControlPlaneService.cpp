@@ -141,9 +141,11 @@ bool ControlPlaneService::running() const noexcept {
 std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept {
     constexpr auto overhead = sizeof(Command);
     if (const auto* connect = std::get_if<ConnectCommand>(&command)) {
-        if (connect->host.size() > std::numeric_limits<std::size_t>::max() - overhead ||
-            connect->server_name.size() > std::numeric_limits<std::size_t>::max() -
-                                              overhead - connect->host.size())
+        if (connect->host.capacity() >
+                std::numeric_limits<std::size_t>::max() - overhead ||
+            connect->server_name.capacity() >
+                std::numeric_limits<std::size_t>::max() - overhead -
+                    connect->host.capacity())
             return std::numeric_limits<std::size_t>::max();
         return overhead + connect->host.capacity() + connect->server_name.capacity();
     }
@@ -227,7 +229,11 @@ void ControlPlaneService::run() noexcept {
                     combined_reserve <= service_limits_.max_event_bytes;
                 wake_.wait_for(lock, service_limits_.poll_interval, [this, valid_reserve,
                     combined_reserve] {
+                    const auto manager_events = plane_limits_.max_events_per_poll +
+                                                2 * plane_limits_.max_peers;
                     return stopping_ || (valid_reserve && !commands_.empty() &&
+                        events_.size() <= service_limits_.event_capacity -
+                            service_limits_.command_capacity - manager_events - 1 &&
                         pending_event_bytes_ <=
                             service_limits_.max_event_bytes - combined_reserve);
                 });
