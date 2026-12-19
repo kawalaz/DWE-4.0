@@ -48,7 +48,7 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_write() {
     if (result.status == MtlsIoStatus::WantWrite)
         return {ControlChannelStatus::WantWrite, 0, 0, result.ssl_error, result.native_error};
     if (result.status == MtlsIoStatus::Closed) {
-        close();
+        // Keep SSL alive so the manager can send the reciprocal close_notify.
         return {ControlChannelStatus::Closed, 0, 0, result.ssl_error, result.native_error};
     }
     if (result.status != MtlsIoStatus::Complete || result.bytes == 0 ||
