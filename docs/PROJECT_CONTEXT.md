@@ -776,3 +776,15 @@ Design constraints:
 - Architecture docs updated. This does not yet invoke `RegionHandoffCoordinator`, generate ACK/NACK, provide durable state/recovery, or guarantee exactly-once processing.
 - Changes are on `feature/mtls-control-plane-service`; no PR or merge was created and `main` was not modified. Exact-head CI must be checked before claiming build/test success.
 - Next: inspect/fix exact-head CI, then connect dispatcher messages to a bounded host transfer manager and coordinator callbacks, with explicit ACK/NACK/status/abort behavior and a real two-service loopback handoff test.
+
+
+### Handoff protocol controls — implementation added (2026-12-19)
+
+- CI for dispatcher milestone commit `f43769484620d029d37c21b0772c8387e6624bbc` completed successfully: Linux GCC, Linux Clang, Linux GCC ASAN, Windows MSVC, and OpenSSL mTLS passed; GNS manual/experimental was skipped.
+- `RegionHandoffControlPlaneDispatcher` now has authenticated outbound helpers for ACK, NACK, STATUS, and ABORT. Frames are encoded and queued via the mTLS adapter; a successful return means command admission only.
+- Inbound ACK/NACK/STATUS are routed to a distinct host control callback, independent of inbound snapshot receiver state. ABORT reaches the active transfer callback and releases its reservation, or routes to the control callback if no inbound transfer exists.
+- Per-session/per-transfer control sequence numbers reject replay. Sequence maps have a configurable hard entry cap, and transfer expiry/session teardown clears associated entries.
+- Tests cover ACK routing without inbound snapshot state, replay rejection, sequence-map capacity enforcement, and outbound ACK frame wrapping.
+- Architecture docs updated. This is still not the complete `RegionHandoffCoordinator` integration: source-side transfer tracking, decoding final replication deltas, target staging/freeze/authority/activation callbacks, and a real two-service mTLS integration test remain.
+- Changes remain on `feature/mtls-control-plane-service`; no PR, merge, or master changes.
+- Next: verify exact-head CI, then implement the host-owned transfer state machine and connect it to `RegionHandoffCoordinator` only after defining how final replication batches are encoded/decoded and how authority state is shared/fenced across servers.
