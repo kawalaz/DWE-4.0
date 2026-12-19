@@ -77,8 +77,9 @@ int main() {
     ReplicationSessionCoordinator coordinator(server, manager, registry, spatial, 500ms);
     check(coordinator.add_client(client_id, client.session_id(), {0, 0, 0}, 500),
           "authenticated replication session registered");
+    auto last_control_status = ReplicationControlStatus::Malformed;
     server.set_message_handler([&](Server&, const ChannelMessage& message) {
-        coordinator.handle_message(message);
+        last_control_status = coordinator.handle_message(message);
     });
     const auto foreign_ack = ReplicationControlCodec::encode(
         {ReplicationControlKind::Acknowledgement, 1});
@@ -263,6 +264,78 @@ int main() {
         return !coordinator.snapshot_required(client_id) &&
                !coordinator.has_unacknowledged(client_id);
     }), "timeout-recovery snapshot is acknowledged");
+
+    // Exercise the session coordinator's authority-scope transition itself.
+    // The old owner has an outstanding delivery when epoch 2 takes over. Its delayed
+    // application ACK must not satisfy the successor's fresh snapshot, even though
+    // both epochs share the same authenticated client session.
+    const RegionID migrated_region{700};
+    check(coordinator.set_client_scope(client_id, migrated_region, 1),
+          "bind authenticated replication client to region epoch 1");
+    const auto old_owner_snapshot = coordinator.send_snapshot(client_id);
+    check(old_owner_snapshot.complete(),
+          "old owner sends an epoch-1 snapshot before handoff");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 7;
+    }), "client applies old-owner snapshot before authority handoff");
+    const auto old_owner_sequence = receiver.last_applied_sequence();
+    check(coordinator.snapshot_required(client_id) &&
+              coordinator.has_unacknowledged(client_id),
+          "epoch-1 snapshot remains unacknowledged at handoff");
+
+    check(coordinator.set_client_scope(client_id, migrated_region, 2),
+          "coordinator installs successor region epoch and resets delivery state");
+    const auto successor_snapshot = coordinator.send_snapshot(client_id);
+    check(successor_snapshot.complete(),
+          "successor sends a fresh snapshot after coordinator scope transition");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 8;
+    }), "client applies successor snapshot for epoch 2");
+    const auto successor_sequence = receiver.last_applied_sequence();
+    check(successor_sequence > old_owner_sequence,
+          "successor snapshot uses a newer server replication sequence");
+
+    const auto delayed_old_ack = ReplicationControlCodec::encode({
+        ReplicationControlKind::Acknowledgement, old_owner_sequence,
+        migrated_region, 1});
+    check(client.send(ChannelId::Control, delayed_old_ack) == SendStatus::Ok,
+          "client queues delayed epoch-1 application ACK after handoff");
+    check(pump_until(server, client, [&] {
+        return last_control_status == ReplicationControlStatus::Rejected;
+    }), "session coordinator rejects delayed ACK from former owner epoch");
+    check(coordinator.snapshot_required(client_id) &&
+              coordinator.has_unacknowledged(client_id) &&
+              coordinator.last_acknowledged(client_id) == 0,
+          "stale epoch-1 ACK cannot acknowledge the epoch-2 successor snapshot");
+    check(!coordinator.send_delta(client_id).complete(),
+          "successor deltas remain blocked while epoch-2 snapshot is unacknowledged");
+
+    const auto current_epoch_ack = ReplicationControlCodec::encode({
+        ReplicationControlKind::Acknowledgement, successor_sequence,
+        migrated_region, 2});
+    check(client.send(ChannelId::Control, current_epoch_ack) == SendStatus::Ok,
+          "client queues current epoch-2 successor snapshot ACK");
+    check(pump_until(server, client, [&] {
+        return last_control_status == ReplicationControlStatus::Acknowledged &&
+               !coordinator.snapshot_required(client_id) &&
+               !coordinator.has_unacknowledged(client_id);
+    }), "only current epoch-2 ACK releases successor replication");
+
+    check(registry.update(entity_id, {35, 0, 0}, {5, 0, 0}),
+          "server entity updated after successful epoch-2 acknowledgement");
+    spatial.upsert(entity_id, {35, 0, 0});
+    const auto successor_delta = coordinator.send_delta(client_id);
+    check(successor_delta.complete(),
+          "successor can publish the next delta after current-epoch ACK");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 9;
+    }), "client applies contiguous successor delta after handoff");
+    check(receiver.last_applied_sequence() == successor_sequence + 1 &&
+              client_world.at(entity_id.value).state.position.x == 35.0,
+          "successor delta advances state only after epoch-2 snapshot ACK");
 
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);
