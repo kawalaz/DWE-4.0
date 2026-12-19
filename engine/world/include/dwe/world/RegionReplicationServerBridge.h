@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionReplicationEnvelope.h"
+#include "dwe/world/RegionAuthorityUpdate.h"
 #include "dwe/world/RegionRoutingAdmissionGate.h"
 #include "dwe/world/ReplicationServerBridge.h"
 
