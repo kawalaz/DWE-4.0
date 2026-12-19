@@ -131,6 +131,8 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         if (client.phase_done) {
             result.latency_ms.push_back(std::chrono::duration<double, std::milli>(
                 client.applied_at - client.sent_at).count());
+        } else {
+            metrics.record_ack_timeout(client.id.value);
         }
     }
     std::cout << label << ": " << (result.success ? "delivered" : "TIMEOUT")
@@ -142,7 +144,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
               << percentile(result.latency_ms, .50) << "/"
               << percentile(result.latency_ms, .95) << "/"
               << percentile(result.latency_ms, .99) << " ms | applied "
-              << result.latency_ms.size() << "/" << clients.size() << "\\n";
+              << result.latency_ms.size() << "/" << clients.size() << "\n";
     return result;
 }
 }
@@ -159,7 +161,7 @@ int main(int argc, char** argv) {
         if ((arg == "--clients" || arg == "--entities" || arg == "--ticks" || arg == "--timeout") && i + 1 < argc) {
             std::size_t value{};
             if (!parse_size(argv[++i], value)) {
-                std::cerr << "Invalid positive integer for " << arg << "\\n";
+                std::cerr << "Invalid positive integer for " << arg << "\n";
                 return EXIT_FAILURE;
             }
             if (arg == "--clients") options.clients = value;
@@ -172,13 +174,13 @@ int main(int argc, char** argv) {
                 options.ticks = value;
             } else {
                 if (value > 600) {
-                    std::cerr << "--timeout must be <= 600 seconds\\n";
+                    std::cerr << "--timeout must be <= 600 seconds\n";
                     return EXIT_FAILURE;
                 }
                 options.timeout = std::chrono::seconds(static_cast<std::chrono::seconds::rep>(value));
             }
         } else {
-            std::cerr << "Unknown or incomplete argument: " << arg << "\\n";
+            std::cerr << "Unknown or incomplete argument: " << arg << "\n";
             return EXIT_FAILURE;
         }
     }
@@ -197,7 +199,7 @@ int main(int argc, char** argv) {
     Server server(std::make_unique<UdpTransport>(), server_config);
     std::string error;
     if (!server.start(&error)) {
-        std::cerr << "Could not start loopback UDP server: " << error << "\\n";
+        std::cerr << "Could not start loopback UDP server: " << error << "\n";
         return EXIT_FAILURE;
     }
 
@@ -208,7 +210,7 @@ int main(int argc, char** argv) {
         Client client;
         client.transport = std::make_unique<UdpTransport>();
         if (!client.transport->open(0, &error)) {
-            std::cerr << "Could not open client UDP socket " << i << ": " << error << "\\n";
+            std::cerr << "Could not open client UDP socket " << i << ": " << error << "\n";
             return EXIT_FAILURE;
         }
         ClientConfig config;
@@ -233,7 +235,7 @@ int main(int argc, char** argv) {
             if (!client.receiver && client.connection->session_id() == session.session_id) {
                 client.receiver = std::make_unique<ReplicationClientReceiver>(session.session_id);
                 if (!manager.add_client(client.id, {0, 0, 0}, 500.0)) {
-                    std::cerr << "Could not register replication client " << client.id.value << "\\n";
+                    std::cerr << "Could not register replication client " << client.id.value << "\n";
                     return EXIT_FAILURE;
                 }
                 ++connected;
@@ -242,7 +244,7 @@ int main(int argc, char** argv) {
     }
     std::cout << "DWRP UDP benchmark | requested clients=" << options.clients
               << " connected=" << connected << " entities=" << options.entities
-              << " server_port=" << server.port() << "\\n";
+              << " server_port=" << server.port() << "\n";
     if (connected != clients.size()) {
         std::cerr << "Handshake timeout: " << connected << "/" << clients.size() << " connected\n";
         return EXIT_FAILURE;
@@ -303,7 +305,7 @@ int main(int argc, char** argv) {
     std::cout << "Server transport: sent " << stats.packets_sent << " packets / "
               << stats.bytes_sent << " bytes; received " << stats.datagrams_received
               << " datagrams / " << stats.bytes_received << " bytes; send failures "
-              << stats.send_failures << "\\n";
+              << stats.send_failures << "\n";
 
     for (auto& client : clients) client.connection->disconnect();
     const auto close_deadline = std::chrono::steady_clock::now() + 2s;
