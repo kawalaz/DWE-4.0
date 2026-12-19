@@ -80,6 +80,13 @@ int main() {
     server.set_message_handler([&](Server&, const ChannelMessage& message) {
         coordinator.handle_message(message);
     });
+    const auto foreign_ack = ReplicationControlCodec::encode(
+        {ReplicationControlKind::Acknowledgement, 1});
+    const ChannelMessage foreign_session_message{
+        client.session_id() + 1, ChannelId::Control, foreign_ack};
+    check(coordinator.handle_message(foreign_session_message) ==
+              ReplicationControlStatus::Rejected,
+          "unknown authenticated session cannot acknowledge another client");
 
     ReplicationClientReceiver receiver(client.session_id());
     std::unordered_map<std::uint64_t, ReplicatedEntity> client_world;
@@ -107,6 +114,8 @@ int main() {
           "client world contains snapshot entity");
     check(receiver.last_applied_sequence() > 0,
           "client receiver commits snapshot sequence");
+    check(!coordinator.send_delta(client_id).complete(),
+          "server blocks Delta until initial Snapshot application ACK");
     const auto snapshot_ack = receiver.acknowledgement();
     check(snapshot_ack.has_value(), "receiver exposes application ACK after snapshot apply");
     const auto snapshot_ack_wire = ReplicationControlCodec::encode(*snapshot_ack);
