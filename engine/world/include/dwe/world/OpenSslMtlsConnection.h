@@ -68,6 +68,8 @@ private:
     SSL* ssl_{nullptr};
     BioState* bio_state_{nullptr};
     bool peer_bound_{false};
+    OpenSslMtlsPeerRegistry* registry_{nullptr};
+    dwe::core::SessionId bound_session_{0};
 };
 
 } // namespace dwe::world
