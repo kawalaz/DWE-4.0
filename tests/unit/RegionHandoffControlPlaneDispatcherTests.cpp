@@ -54,6 +54,8 @@ int main() {
     TestIdentitySource identities;
     identities.peers.emplace(42, AuthenticatedServerPeer{42, {10}});
     std::vector<RegionHandoffWireMessage> delivered;
+    std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> queued;
+    std::vector<RegionHandoffWireMessage> control_messages;
     RegionHandoffDispatcherLimits limits;
     limits.max_reserved_bytes = 10;
     limits.max_reserved_bytes_per_peer = 10;
@@ -62,12 +64,20 @@ int main() {
 
     RegionHandoffControlPlaneDispatcher dispatcher(
         {20}, identities,
-        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            queued.emplace_back(session, std::move(frame));
+            return true;
+        },
         [&](dwe::core::SessionId, ServerID peer, const RegionHandoffWireMessage& message) {
             if (peer != ServerID{10}) return false;
             delivered.push_back(message);
             return true;
-        }, limits);
+        }, limits,
+        [&](dwe::core::SessionId, ServerID peer, const RegionHandoffWireMessage& message) {
+            if (peer != ServerID{10}) return false;
+            control_messages.push_back(message);
+            return true;
+        });
 
     ControlPlaneServiceEvent event;
     event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
@@ -124,6 +134,33 @@ int main() {
     check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
           "accept final delta only after all snapshot bytes arrive");
     check(delivered.size() == 3, "dispatch manifest, chunk and final delta to host callback");
+
+    // ACK/NACK/STATUS are control-plane messages and do not require a receiving
+    // snapshot transfer on this endpoint. Their sequence is replay-protected.
+    RegionHandoffWireMessage ack;
+    ack.kind = RegionHandoffMessageKind::Ack;
+    ack.transfer_id = 88;
+    ack.sender = {10};
+    ack.target = {20};
+    ack.region = {7};
+    ack.source_epoch = 3;
+    ack.message_sequence = 1;
+    put_u64(ack.payload, 3);
+    ack.payload.push_back(0);
+    event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    event.frame = frame_for(ack);
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
+          "dispatch ACK without requiring an inbound snapshot transfer");
+    check(control_messages.size() == 1 && control_messages.back().kind == RegionHandoffMessageKind::Ack,
+          "deliver ACK to host control callback");
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
+          "reject replayed ACK sequence");
+
+    check(dispatcher.send_ack(42, 88, {7}, 3, 3),
+          "send ACK over authenticated control-plane adapter");
+    check(queued.size() == 1 && queued.front().first == 42 &&
+          queued.front().second.kind == ServerControlFrameKind::Handoff,
+          "wrap outbound ACK in Handoff frame for authenticated session");
 
     event.kind = ControlPlaneServiceEventKind::PeerDisconnected;
     check(dispatcher.consume(event) == RegionHandoffDispatchResult::PeerUnbound,
