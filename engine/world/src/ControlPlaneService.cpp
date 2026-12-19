@@ -17,7 +17,7 @@ ControlPlaneService::~ControlPlaneService() { stop(); }
 
 bool ControlPlaneService::start() {
     std::lock_guard lock(mutex_);
-    if (started_ || stopping_ || !control_plane_ ||
+    if (started_ || stopping_ || stopped_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
         service_limits_.poll_interval.count() <= 0 ||
         plane_limits_.max_peers > (std::numeric_limits<std::size_t>::max() -
@@ -37,6 +37,7 @@ bool ControlPlaneService::start() {
 }
 
 void ControlPlaneService::stop() noexcept {
+    std::lock_guard stop_lock(stop_mutex_);
     {
         std::lock_guard lock(mutex_);
         if (!started_) return;
@@ -47,6 +48,7 @@ void ControlPlaneService::stop() noexcept {
     std::lock_guard lock(mutex_);
     started_ = false;
     stopping_ = false;
+    stopped_ = true;
     commands_.clear();
 }
 
