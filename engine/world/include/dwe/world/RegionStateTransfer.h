@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -211,6 +212,18 @@ inline std::optional<RegionStateSnapshot> decode(std::span<const std::uint8_t> b
 }
 } // namespace region_transfer_detail
 
+inline std::optional<RegionStateSnapshot> capture_region_state(
+    const EntityRegistry& registry, RegionID region, ServerID source,
+    std::uint64_t source_epoch, std::uint64_t sequence,
+    const RegionStateTransferLimits& limits = {}) {
+    if (!region || !source || source_epoch == 0 || sequence == 0) return std::nullopt;
+    auto entities = registry.snapshot_region(region);
+    if (entities.size() > limits.max_entities) return std::nullopt;
+    RegionStateSnapshot snapshot{region, source, source_epoch, sequence, std::move(entities)};
+    if (!region_transfer_detail::encode(snapshot, limits)) return std::nullopt;
+    return snapshot;
+}
+
 struct RegionStateTransferPackage {
     RegionStateTransferManifest manifest;
     std::vector<std::vector<std::uint8_t>> chunks;
@@ -224,8 +237,7 @@ inline std::optional<RegionStateTransferPackage> make_region_state_transfer(
         limits.max_entities == 0) return std::nullopt;
     auto payload = region_transfer_detail::encode(snapshot, limits);
     if (!payload || payload->empty()) return std::nullopt;
-    const auto chunk_count = (payload->size() + limits.max_chunk_bytes - 1) /
-                             limits.max_chunk_bytes;
+    const auto chunk_count = (payload->size() - 1) / limits.max_chunk_bytes + 1;
     if (chunk_count == 0 || chunk_count > limits.max_chunks) return std::nullopt;
     RegionStateTransferPackage package;
     package.manifest = {snapshot.region, snapshot.source, target, snapshot.source_epoch,
@@ -267,8 +279,7 @@ public:
             manifest.payload_bytes == 0 || manifest.payload_bytes > limits_.max_payload_bytes ||
             manifest.chunk_count == 0 || manifest.chunk_count > limits_.max_chunks ||
             manifest.chunk_count > manifest.payload_bytes ||
-            manifest.chunk_count != (manifest.payload_bytes + limits_.max_chunk_bytes - 1) /
-                                    limits_.max_chunk_bytes) return false;
+            manifest.chunk_count != (manifest.payload_bytes - 1) / limits_.max_chunk_bytes + 1) return false;
         manifest_ = manifest;
         chunks_.assign(manifest.chunk_count, {});
         received_.assign(manifest.chunk_count, false);
@@ -325,7 +336,8 @@ public:
             return false;
         }
         auto snapshot = region_transfer_detail::decode(payload, manifest_, limits_);
-        if (!snapshot || !activate_fn(*snapshot)) return false;
+        if (!snapshot) { reset(); return false; }
+        if (!activate_fn(*snapshot)) return false;
         last_activated_sequence_ = manifest_.sequence;
         reset();
         return true;
