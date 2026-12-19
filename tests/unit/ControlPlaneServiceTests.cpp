@@ -106,6 +106,27 @@ int main() {
           "report removal of an unknown desired peer asynchronously");
     removal_validation.stop();
 
+    dwe::world::ControlPlaneService retirement_validation(make_manager());
+    check(retirement_validation.start(), "TLS retirement validation service starts");
+    check(!retirement_validation.retire_peer(dwe::world::ServerID{}),
+          "reject empty ServerID for TLS retirement");
+    check(retirement_validation.retire_peer(dwe::world::ServerID{101}),
+          "accept a syntactically valid asynchronous TLS retirement command");
+    bool retirement_rejected = false;
+    for (int attempt = 0; attempt < 1000 && !retirement_rejected; ++attempt) {
+        for (const auto& event : retirement_validation.drain_events(8)) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected &&
+                event.server == dwe::world::ServerID{101} &&
+                event.message.find("no authenticated session") != std::string::npos)
+                retirement_rejected = true;
+        }
+        if (!retirement_rejected)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(retirement_rejected,
+          "reject graceful retirement when desired peer has no authenticated session");
+    retirement_validation.stop();
+
     dwe::world::ControlPlaneServiceLimits tiny_command_budget;
     tiny_command_budget.max_command_bytes = 1;
     dwe::world::ControlPlaneService byte_bounded(
