@@ -127,7 +127,7 @@ int main() {
 
     const auto gap = make_envelope(region, epoch, ReplicationKind::Delta, 3);
     check(server.send(client.session_id(), ChannelId::WorldSync, gap) == SendStatus::Ok,
-          "server queues a delta before the initial snapshot sequence exists for it");
+          "server queues a delta with a gap after the applied snapshot");
     check(pump([&] {
         dispatch_result = dispatcher.dispatch(apply);
         return dispatch_result.control_messages_queued != 0;
@@ -135,8 +135,8 @@ int main() {
     check(pump([&] { return received_controls.size() >= 2; }),
           "server receives dispatcher resync request");
     check(received_controls.back().kind == ReplicationControlKind::ResyncRequest &&
-              received_controls.back().sequence == 1,
-          "resync request asks for the first missing snapshot sequence");
+              received_controls.back().sequence == 2,
+          "resync request asks for the next missing sequence");
 
     const auto wrong_region = make_envelope(RegionID{72}, epoch,
                                             ReplicationKind::Snapshot, 2);
