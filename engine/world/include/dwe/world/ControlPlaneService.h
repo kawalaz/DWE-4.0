@@ -30,6 +30,8 @@ struct ControlPlaneServiceLimits {
     // Aggregate retained event memory, including frame payloads and bounded messages.
     std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
+    // Grace period before authenticated desired outbound sessions are retired after client-context rotation.
+    std::chrono::milliseconds tls_rotation_grace_period{30000};
     ControlPlaneHeartbeatLimits heartbeat{};
     OutboundPeerReconnectLimits reconnect{};
 };
@@ -219,6 +221,10 @@ private:
     };
     struct RemovePeerCommand { ServerID server{}; };
     struct RetirePeerCommand { ServerID server{}; };
+    struct PendingTlsRetirement {
+        dwe::core::SessionId session{0};
+        std::chrono::steady_clock::time_point deadline{};
+    };
     struct RotateContextsCommand {
         SSL_CTX* server_context{nullptr};
         SSL_CTX* client_context{nullptr};
@@ -262,6 +268,8 @@ private:
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> authenticated_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> retiring_sessions_;
+    // Bounded by desired_peers_; stores exact pre-rotation sessions, never just ServerIDs.
+    std::unordered_map<std::uint64_t, PendingTlsRetirement> pending_tls_retirements_;
     // Worker-owned diagnostics are bounded by the desired-peer limit.
     std::unordered_map<std::uint64_t, PeerDiagnostics> peer_diagnostics_;
     OutboundPeerReconnectPolicy reconnect_policy_;
