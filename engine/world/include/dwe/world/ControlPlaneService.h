@@ -109,7 +109,7 @@ private:
     std::unique_ptr<OpenSslMtlsControlPlane> control_plane_;
     ControlPlaneServiceLimits service_limits_;
     OpenSslMtlsControlPlaneLimits plane_limits_;
-    // Worker-thread-owned desired outbound endpoints and active outbound sessions.
+    // Worker-thread-owned desired outbound endpoints and active sessions for those peers.
     std::unordered_map<std::uint64_t, DesiredPeer> desired_peers_;
     std::size_t desired_peer_bytes_{0};
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
