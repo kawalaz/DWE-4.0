@@ -1,4 +1,5 @@
 #include "dwe/world/ReplicationWire.h"
+#include "dwe/world/ReplicationServerBridge.h"
 #include <cmath>
 #include <iostream>
 using namespace dwe::world;
