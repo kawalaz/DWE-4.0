@@ -107,8 +107,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         if (!sent.complete()) {
             std::cerr << label << ": failed to queue batch for client " << client.id.value
                       << " (accepted " << sent.accepted_chunks << "/" << sent.total_chunks
-                      << ", status=" << static_cast<int>(sent.status) << ")
-";
+                      << ", status=" << static_cast<int>(sent.status) << ")\n";
             return result;
         }
         client.target_sequence = batch.sequence;
@@ -153,10 +152,8 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--help") {
-            std::cout << "dwe_replication_loadgen [--clients N] [--entities N] [--timeout SEC]
-"
-                         "Runs a real UDP loopback server/client workload and measures DWRP Snapshot + Delta delivery.
-";
+            std::cout << "dwe_replication_loadgen [--clients N] [--entities N] [--ticks N] [--timeout SEC]\n"
+                         "Runs a real UDP loopback server/client workload and measures sustained DWRP delivery.\n";
             return EXIT_SUCCESS;
         }
         if ((arg == "--clients" || arg == "--entities" || arg == "--ticks" || arg == "--timeout") && i + 1 < argc) {
@@ -186,8 +183,7 @@ int main(int argc, char** argv) {
         }
     }
     if (options.clients > 10000 || options.entities > 100000) {
-        std::cerr << "Safety limit: clients <= 10000 and entities <= 100000
-";
+        std::cerr << "Safety limit: clients <= 10000 and entities <= 100000\n";
         return EXIT_FAILURE;
     }
 
@@ -248,8 +244,7 @@ int main(int argc, char** argv) {
               << " connected=" << connected << " entities=" << options.entities
               << " server_port=" << server.port() << "\\n";
     if (connected != clients.size()) {
-        std::cerr << "Handshake timeout: " << connected << "/" << clients.size() << " connected
-";
+        std::cerr << "Handshake timeout: " << connected << "/" << clients.size() << " connected\n";
         return EXIT_FAILURE;
     }
 
