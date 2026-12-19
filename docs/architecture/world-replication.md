@@ -135,6 +135,12 @@ durable world-state recovery, a globally consistent snapshot, or automatic retry
 rejected regions. The host controls page size, scheduling, retry policy and startup
 readiness.
 
+## Region-serving admission gate
+
+`RegionRoutingAdmissionGate` is the host-facing fail-closed check layered over the startup reconciliation state. It allows a local server to serve a region only after `RegionRoutingBootstrap` reaches `Ready`, and only when the current local route is `Active`, owned by that server, and matches the caller's expected ownership epoch. It rejects pre-start/reconciling/failed bootstrap states, unknown regions, offline owners, migration-in-progress routes, non-owners, and stale/future epochs.
+
+The helper is deliberately an explicit check, not an automatic listener or session hook. The host must invoke it at every region-serving/admission boundary and separately enforce the ownership epoch on every authoritative mutation path; a one-time admission check is not a substitute for fencing in-flight work. The bootstrap's Ready state still means only that the completed lease scan was reconciled locally, not that every owner is online or that the scan was a globally consistent snapshot.
+
 ## Region routing startup readiness gate
 
 `RegionRoutingBootstrap.h` drives `RegionMigrationCoordinator::reconcile_page`
