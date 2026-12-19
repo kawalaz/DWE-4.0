@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.6 - Automatic Replication Recovery
+# DWE Foundation 0.5.7 - Sustained Replication Load
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -17,6 +17,16 @@ The first standalone world-replication foundation is available as `dwe_world`:
 
 The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
+
+### Sustained replication workload and telemetry (0.5.7)
+
+- The DWRP UDP load generator now runs a configurable sequence of Delta ticks after the initial Snapshot (--ticks, default 10).
+- Each tick waits for every connected client to apply the preceding batch before sending the next one, exercising sustained multi-tick delivery rather than a single Snapshot/Delta pair.
+- ReplicationLoadMetrics tracks per-client queued batches/bytes, sent and acknowledged batches, outstanding work, retries, ACK timeouts, last/max ACK latency and EWMA latency.
+- Slow-client detection uses configurable queue depth/bytes, EWMA ACK latency and consecutive ACK-timeout thresholds.
+- The benchmark reports the slow-client count and maximum per-client ACK-latency EWMA. It remains a loopback benchmark and does not yet model WAN congestion or measure process CPU.
+
+Run with dwe_replication_loadgen --clients 128 --entities 256 --ticks 100 --timeout 30, or pass -Ticks 100 to the PowerShell script.
 
 ### Automatic application-level recovery (0.5.6)
 
