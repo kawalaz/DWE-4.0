@@ -867,6 +867,7 @@ int main() {
                       connected_peers.front().retry_attempts == 0,
                       "per-peer health reports authenticated session after reauthentication");
 
+                // Graceful TLS close_notify round-trip is covered below.
                 check(reconnect_service.remove_peer(ServerID{10}),
                       "queue explicit removal of an authenticated desired peer");
                 bool removed = false;
