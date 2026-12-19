@@ -166,6 +166,13 @@ public:
         return true;
     }
 
+    bool scope_matches(ClientID client_id, RegionID region,
+                       std::uint64_t ownership_epoch) const noexcept {
+        auto it = clients_.find(client_id.value);
+        return it != clients_.end() && it->second.region == region &&
+               it->second.ownership_epoch == ownership_epoch;
+    }
+
     bool acknowledge(ClientID client_id, const ReplicationControlMessage& message) {
         auto it = clients_.find(client_id.value);
         if (it == clients_.end() || message.sequence == 0 ||
