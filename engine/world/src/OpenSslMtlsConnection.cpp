@@ -224,11 +224,17 @@ bool OpenSslMtlsConnection::bind_authenticated_peer(
         return false;
     }
     if (!registry.bind_after_handshake(session, ssl_, identities, error)) return false;
+    registry_ = &registry;
+    bound_session_ = session;
     peer_bound_ = true;
     return true;
 }
 
 void OpenSslMtlsConnection::close() noexcept {
+    if (peer_bound_ && registry_) registry_->unbind(bound_session_);
+    registry_ = nullptr;
+    bound_session_ = 0;
+    peer_bound_ = false;
     if (ssl_) {
         SSL_free(ssl_); // Frees the BIO before the socket member is destroyed.
         ssl_ = nullptr;
@@ -238,7 +244,6 @@ void OpenSslMtlsConnection::close() noexcept {
         bio_state_ = nullptr;
     }
     socket_.close();
-    peer_bound_ = false;
 }
 
 } // namespace dwe::world
