@@ -37,6 +37,12 @@ int main() {
         std::vector<ServerControlFrame> same_feed;
         check(!capped.feed(coalesced, same_feed) && capped.failed(),
               "reject more than the configured frame count in a single feed");
+
+        ServerControlFrameDecoder per_call_budget;
+        std::vector<ServerControlFrame> limited_feed;
+        check(!per_call_budget.feed(coalesced, limited_feed, 1) &&
+              per_call_budget.failed(),
+              "allow the caller to lower the frame budget for an individual feed");
     }
 
     if (failures) std::cerr << failures << " failure(s)\n";
