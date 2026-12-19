@@ -53,12 +53,44 @@ int main() {
     check(tracker.acknowledge(ClientID{7}, 2), "delta acknowledged");
     check(tracker.last_acknowledged(ClientID{7}) == 2, "last application ack tracked");
     check(!tracker.note_sent(ClientID{7}, 2, false), "duplicate sent sequence rejected");
+    check(!tracker.request_resync(ClientID{7}, 2), "stale resync request rejected");
     check(tracker.request_resync(ClientID{7}, 3), "client can request next-sequence resync");
     check(tracker.snapshot_required(ClientID{7}), "resync request requires fresh snapshot");
     check(tracker.note_sent(ClientID{7}, 3, true), "replacement snapshot recorded");
     check(tracker.acknowledge(ClientID{7}, 3), "replacement snapshot acknowledged");
     check(!tracker.snapshot_required(ClientID{7}), "replacement snapshot clears resync state");
     check(!tracker.request_resync(ClientID{999}, 1), "unknown client cannot request resync");
+
+    const auto ack_wire = ReplicationControlCodec::encode(
+        {ReplicationControlKind::Acknowledgement, 3});
+    dwe::core::ChannelMessage control_message{123, dwe::core::ChannelId::Control, ack_wire};
+    check(process_replication_control(tracker, ClientID{7}, control_message) ==
+              ReplicationControlStatus::Acknowledged,
+          "authenticated Control-channel application ACK is processed");
+    control_message.channel = dwe::core::ChannelId::WorldSync;
+    check(process_replication_control(tracker, ClientID{7}, control_message) ==
+              ReplicationControlStatus::IgnoredWrongChannel,
+          "replication control rejected outside Control channel");
+    control_message.channel = dwe::core::ChannelId::Control;
+    control_message.data.pop_back();
+    check(process_replication_control(tracker, ClientID{7}, control_message) ==
+              ReplicationControlStatus::Malformed,
+          "malformed Control payload rejected");
+    check(process_replication_control(tracker, ClientID{999}, control_message) ==
+              ReplicationControlStatus::Malformed,
+          "malformed payload is rejected before client lookup");
+    control_message.data = ReplicationControlCodec::encode(
+        {ReplicationControlKind::Acknowledgement, 3});
+    check(process_replication_control(tracker, ClientID{999}, control_message) ==
+              ReplicationControlStatus::Rejected,
+          "unknown client application ACK rejected");
+    control_message.data = ReplicationControlCodec::encode(
+        {ReplicationControlKind::ResyncRequest, 4});
+    check(process_replication_control(tracker, ClientID{7}, control_message) ==
+              ReplicationControlStatus::ResyncRequested,
+          "Control-channel resync request is processed");
+    check(tracker.snapshot_required(ClientID{7}),
+          "processed resync request marks client snapshot-required");
     check(tracker.remove_client(ClientID{7}), "client removed");
     check(tracker.snapshot_required(ClientID{7}), "removed client is treated as unknown");
 

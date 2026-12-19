@@ -69,6 +69,11 @@ int main() {
     constexpr ClientID client_id{77};
     ReplicationManager manager;
     check(manager.add_client(client_id, {0, 0, 0}, 500), "replication client registered");
+    ReplicationAckTracker ack_tracker;
+    check(ack_tracker.add_client(client_id), "application ACK tracker client registered");
+    server.set_message_handler([&](Server&, const ChannelMessage& message) {
+        process_replication_control(ack_tracker, client_id, message);
+    });
 
     EntityRegistry registry;
     SpatialHashGrid spatial;
@@ -103,6 +108,14 @@ int main() {
           "client world contains snapshot entity");
     check(receiver.last_applied_sequence() == snapshot.sequence,
           "client receiver commits snapshot sequence");
+    const auto snapshot_ack = receiver.acknowledgement();
+    check(snapshot_ack.has_value(), "receiver exposes application ACK after snapshot apply");
+    const auto snapshot_ack_wire = ReplicationControlCodec::encode(*snapshot_ack);
+    check(client.send(ChannelId::Control, snapshot_ack_wire) == SendStatus::Ok,
+          "client queues snapshot application ACK on Control");
+    check(pump_until(server, client, [&] {
+        return ack_tracker.last_acknowledged(client_id) == snapshot.sequence;
+    }), "server receives application ACK for applied snapshot");
 
     check(registry.update(entity_id, {25, 0, 0}, {2, 0, 0}), "server entity updated");
     spatial.upsert(entity_id, {25, 0, 0});
@@ -120,6 +133,22 @@ int main() {
           "client applies updated entity state");
     check(receiver.last_applied_sequence() == delta.sequence,
           "client receiver advances after delta");
+    const auto delta_ack = receiver.acknowledgement();
+    check(delta_ack.has_value(), "receiver exposes application ACK after delta apply");
+    const auto delta_ack_wire = ReplicationControlCodec::encode(*delta_ack);
+    check(client.send(ChannelId::Control, delta_ack_wire) == SendStatus::Ok,
+          "client queues delta application ACK on Control");
+    check(pump_until(server, client, [&] {
+        return ack_tracker.last_acknowledged(client_id) == delta.sequence;
+    }), "server receives application ACK for applied delta");
+
+    const auto resync_wire = ReplicationControlCodec::encode(
+        {ReplicationControlKind::ResyncRequest, delta.sequence + 1});
+    check(client.send(ChannelId::Control, resync_wire) == SendStatus::Ok,
+          "client queues sequence-gap resync request on Control");
+    check(pump_until(server, client, [&] {
+        return ack_tracker.snapshot_required(client_id);
+    }), "server marks client snapshot-required after resync request");
 
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);

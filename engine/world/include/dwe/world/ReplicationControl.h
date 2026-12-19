@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "dwe/core/Packet.h"
 #include "dwe/world/WorldReplication.h"
 
 #include <limits>
@@ -134,8 +135,11 @@ public:
     bool request_resync(ClientID client_id, std::uint64_t expected_sequence) {
         auto it = clients_.find(client_id.value);
         if (it == clients_.end() || expected_sequence == 0 ||
-            expected_sequence > it->second.highest_sent + (it->second.highest_sent != std::numeric_limits<std::uint64_t>::max()))
-            return false;
+            expected_sequence <= it->second.last_acknowledged) return false;
+        const auto highest_recoverable = it->second.highest_sent ==
+            std::numeric_limits<std::uint64_t>::max()
+            ? it->second.highest_sent : it->second.highest_sent + 1;
+        if (expected_sequence > highest_recoverable) return false;
         it->second.snapshot_required = true;
         return true;
     }
@@ -150,5 +154,40 @@ public:
         return it == clients_.end() ? 0 : it->second.last_acknowledged;
     }
 };
+
+enum class ReplicationControlStatus : std::uint8_t {
+    IgnoredWrongChannel,
+    Malformed,
+    Acknowledged,
+    ResyncRequested,
+    Rejected,
+};
+
+// The caller must resolve the authenticated session to its ClientID before calling this.
+// Session authentication is provided by DWEP; this adapter only validates the application
+// control payload and updates per-client replication delivery state.
+inline ReplicationControlStatus process_replication_control(
+    ReplicationAckTracker& tracker,
+    ClientID client_id,
+    const dwe::core::ChannelMessage& message) noexcept {
+    if (message.channel != dwe::core::ChannelId::Control)
+        return ReplicationControlStatus::IgnoredWrongChannel;
+
+    ReplicationControlMessage control;
+    if (!ReplicationControlCodec::decode(message.data, control))
+        return ReplicationControlStatus::Malformed;
+
+    switch (control.kind) {
+        case ReplicationControlKind::Acknowledgement:
+            return tracker.acknowledge(client_id, control.sequence)
+                ? ReplicationControlStatus::Acknowledged
+                : ReplicationControlStatus::Rejected;
+        case ReplicationControlKind::ResyncRequest:
+            return tracker.request_resync(client_id, control.sequence)
+                ? ReplicationControlStatus::ResyncRequested
+                : ReplicationControlStatus::Rejected;
+    }
+    return ReplicationControlStatus::Malformed;
+}
 
 } // namespace dwe::world
