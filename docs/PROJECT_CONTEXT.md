@@ -983,3 +983,17 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
   before new-owner replication. DWLU is protected by the authenticated client session,
   not a substitute for trusted lease sourcing or durable authority verification.
 - CI pending for the DWLU milestone; latest implementation commits are recorded in Git.
+
+
+### DWLU server publication adapter (in progress)
+
+- Added `publish_region_authority_update()` and `send_region_authority_update()`
+  to `RegionReplicationServerBridge.h`. They fence publication through the active
+  region admission gate and send DWLU over the same reliable-ordered `WorldSync`
+  channel as replication.
+- The host must call after durable lease transfer, once per interested client session,
+  serialized before new-owner replication for that session. Success is queue admission,
+  not delivery. Session enumeration and orchestration remain host responsibilities.
+- Added publication coverage: former owner is rejected after transfer; committed new
+  owner can publish the matching region/epoch.
+- Commits: `64a0a038` (publisher), `ddbb0e9e` (test). CI pending.
