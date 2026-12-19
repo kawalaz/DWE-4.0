@@ -690,11 +690,11 @@ void ControlPlaneService::run() noexcept {
                         event.certificate_verify_result;
                     diagnostics.last_failure_retryable = event.retryable;
                     diagnostics.last_failure_at = retry_now;
-                    diagnostics.last_failure_message = event.message.empty()
+                    diagnostics.last_failure_message = event.diagnostic.empty()
                         ? (event.retryable
                             ? "outbound connection failed before authentication (retryable)"
                             : "outbound connection failed before authentication (permanent)")
-                        : event.message;
+                        : event.diagnostic;
                     authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     if (event.retryable)
