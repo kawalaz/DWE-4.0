@@ -42,7 +42,8 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - `RegionHandoffPeerDirectory` binds sessions only from an `IAuthenticatedServerTransport` identity assertion for that exact session.
 - The current DWEP/UDP server does not implement this interface. Missing identity evidence is rejected; do not enable inter-server handoff in production until a vetted mTLS/equivalent adapter is integrated.
 - The selected design is a separate TCP + OpenSSL mTLS control plane; TLS is not forced through the datagram-oriented gameplay `ITransport`. See [control-plane architecture](docs/architecture/inter-server-control-plane.md) and [ADR-0007](docs/decisions/ADR-0007-mtls-control-plane.md).
-- This is a design decision only: no TLS listener, certificate validation, TCP control channel or production server authentication has been implemented yet.
+- The optional `DWE_WITH_MTLS=ON` target now configures OpenSSL client/server contexts to require peer-chain verification and registers a peer only after a completed handshake, a valid chain, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped through an explicit allow-list to `ServerID`.
+- The TCP listener, socket I/O, deadlines, framing, backpressure, certificate revocation and production cross-process handoff are **not implemented yet**. The mTLS adapter is not production-ready.
 - The player login authenticator, packet session tag, source IP and a claimed `ServerID` are not server identity proofs.
 
 ### Coordinated region handoff (0.8.0)
