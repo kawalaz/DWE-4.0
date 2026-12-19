@@ -190,7 +190,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             if (tls->openssl_error != 0 && pending.diagnostic.size() < 200) {
                 char detail[128]{};
                 ERR_error_string_n(tls->openssl_error, detail, sizeof(detail));
-                if (detail[0] != '\\0') {
+                if (detail[0] != '\0') {
                     if (!pending.diagnostic.empty()) pending.diagnostic += ": ";
                     pending.diagnostic += detail;
                 }
