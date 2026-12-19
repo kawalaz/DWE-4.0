@@ -48,11 +48,19 @@ public:
         if (!initialized_ && decoded.kind != ReplicationKind::Snapshot) {
             return ReplicationReceiveStatus::PendingOrRejected;
         }
+        if (initialized_ && decoded.kind == ReplicationKind::Delta &&
+            (last_applied_sequence_ == UINT64_MAX ||
+             decoded.sequence != last_applied_sequence_ + 1)) {
+            return ReplicationReceiveStatus::PendingOrRejected;
+        }
 
         auto complete = assembler_.accept(message.data, now);
         if (!complete) return ReplicationReceiveStatus::PendingOrRejected;
         if (complete->sequence <= last_applied_sequence_ ||
-            (!initialized_ && complete->kind != ReplicationKind::Snapshot)) {
+            (!initialized_ && complete->kind != ReplicationKind::Snapshot) ||
+            (initialized_ && complete->kind == ReplicationKind::Delta &&
+             (last_applied_sequence_ == UINT64_MAX ||
+              complete->sequence != last_applied_sequence_ + 1))) {
             return ReplicationReceiveStatus::PendingOrRejected;
         }
         if (!apply || !apply(*complete)) {
