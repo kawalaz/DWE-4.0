@@ -62,6 +62,18 @@ int main() {
     check(!event_byte_bounded.start(),
           "reject event budget below command and manager reservation");
 
+
+    dwe::world::ControlPlaneServiceLimits capacity_budget;
+    capacity_budget.max_command_bytes = 1024u * 1024u;
+    dwe::world::ControlPlaneService capacity_bounded(
+        make_manager(), capacity_budget);
+    check(capacity_bounded.start(), "service starts with a bounded command memory budget");
+    dwe::world::ServerControlFrame preallocated_frame;
+    preallocated_frame.payload.reserve(2u * 1024u * 1024u);
+    check(!capacity_bounded.queue(1, std::move(preallocated_frame)),
+          "reject preallocated frame capacity that exceeds command byte budget");
+    capacity_bounded.stop();
+
     dwe::world::ControlPlaneService stopped_before_start(make_manager());
     stopped_before_start.stop();
     check(!stopped_before_start.start(), "stop before start makes service terminal");
