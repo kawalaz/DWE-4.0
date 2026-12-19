@@ -8,7 +8,7 @@
 #include <vector>
 
 int main() {
-    int failures = 0;
+    std::atomic<int> failures{0};
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
@@ -54,6 +54,13 @@ int main() {
     check(!byte_bounded.queue(1, dwe::world::ServerControlFrame{}),
           "reject frame command exceeding aggregate byte budget");
     byte_bounded.stop();
+
+    dwe::world::ControlPlaneServiceLimits tiny_event_budget;
+    tiny_event_budget.max_event_bytes = 1;
+    dwe::world::ControlPlaneService event_byte_bounded(
+        make_manager(), tiny_event_budget);
+    check(!event_byte_bounded.start(),
+          "reject event budget below command and manager reservation");
 
     dwe::world::ControlPlaneService stopped_before_start(make_manager());
     stopped_before_start.stop();
