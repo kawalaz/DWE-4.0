@@ -33,7 +33,8 @@ public:
     static bool configure_client_context(SSL_CTX* context, const OpenSslMtlsConfig& config,
                                          std::string* error = nullptr);
 
-    // Call only after SSL_accept/SSL_connect has completed successfully. This method
+    // Serialize all registry calls on the control-plane owner thread. Call only after
+    // SSL_accept/SSL_connect has completed successfully. This method
     // independently checks handshake completion, OpenSSL's chain-verification result,
     // server-to-server clientAuth + serverAuth EKUs and exactly one URI SAN mapped by the explicit allow-list.
     bool bind_after_handshake(dwe::core::SessionId session, SSL* tls,
