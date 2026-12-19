@@ -8,7 +8,7 @@ int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
         if (!ok) {
-            std::cerr << "FAIL: " << message << '\\n';
+            std::cerr << "FAIL: " << message << '\n';
             ++failures;
         }
     };
@@ -79,7 +79,7 @@ int main() {
           "reserved draining target can complete migration");
     check(migration.is_authority({5}, {1}, 3), "draining target becomes authority");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Region migration coordinator tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
 }
