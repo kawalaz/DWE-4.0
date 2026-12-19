@@ -63,7 +63,7 @@ ControlPlanePeerFailureKind peer_failure_kind(ControlPlaneFailureReason reason) 
         case ControlPlaneFailureReason::TransportClosed:
             return ControlPlanePeerFailureKind::TransportClosed;
         case ControlPlaneFailureReason::ResourceLimit:
-            return ControlPlanePeerFailureKind::ConnectFailed;
+            return ControlPlanePeerFailureKind::ResourceLimit;
         case ControlPlaneFailureReason::None:
         case ControlPlaneFailureReason::Unknown:
             return ControlPlanePeerFailureKind::ConnectFailed;
