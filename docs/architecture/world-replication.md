@@ -339,3 +339,27 @@ the new owner can publish the committed epoch.
 The region replication integration test now exercises the client authority transition through a real loopback UDP session. It first applies an epoch-1 snapshot and receives its application ACK, commits the in-process region lease transfer from server 91 to server 92, then queues DWLU(epoch 2) and the successor's fresh snapshot in the same bounded outbox priority lane. The test sends those packets on reliable-ordered `WorldSync`, deliberately places an epoch-1 snapshot after DWLU, and verifies that the dispatcher advances to epoch 2, rejects the stale envelope, and applies the successor snapshot with a reset sequence baseline.
 
 This verifies the client-visible ordering/fencing path and the outbox ordering contract together over the actual UDP session. It does not implement production host orchestration, durable cross-process lease storage, reconnect bootstrap, or crash-safe exactly-once handoff. The lease/coordinator in this test are in-process fixtures. A host must still enumerate affected sessions, commit authority durably before publication, enqueue DWLU and the first successor snapshot on the same serialized world thread and priority lane, and recover clients that miss the authority update through a trusted reconnect/bootstrap or resync path.
+
+
+## Handoff transport interruption and reconnect recovery
+
+The loopback dispatcher integration test also exercises two outbox failure points.
+If transport rejects the successor snapshot after accepting DWLU, the snapshot remains
+at the queue head and is delivered unchanged after transport recovery. If transport
+rejects the first packet, neither DWLU nor the successor snapshot is consumed; both
+remain queued for that session. Retiring a disconnected session removes its outbox,
+so its stale queued packets are not transferred to a replacement session.
+
+A replacement authenticated session is initialized from trusted current routing state
+and receives a fresh snapshot at the current ownership epoch. It does not replay the
+missed DWLU or inherit the old session's outbox. The reconnect test verifies that the
+new dispatcher applies the bootstrap snapshot, starts its sequence baseline at 1,
+and returns an application ACK.
+
+These tests verify bounded outbox retention/retirement behavior and the client bootstrap
+path in loopback/in-process fixtures. They do not prove that a production host detects
+all disconnect windows, persists session-to-region subscriptions, sources bootstrap
+state from a durable linearizable authority store, or atomically snapshots world state
+against concurrent mutations. The host must retire the old session's queues and create
+a new dispatcher from trusted lease state; it must never resume an old session's queued
+authority or replication packets on a new authenticated session.
