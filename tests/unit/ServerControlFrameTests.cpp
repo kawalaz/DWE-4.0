@@ -13,7 +13,7 @@ int main() {
     };
 
     const ServerControlFrame first{ServerControlFrameKind::Handoff, {1, 2, 3}};
-    const ServerControlFrame second{ServerControlFrameKind::Heartbeat, {}};
+    const ServerControlFrame second{ServerControlFrameKind::Heartbeat, {4, 5}};
     const auto first_wire = ServerControlFrameCodec::encode(first);
     const auto second_wire = ServerControlFrameCodec::encode(second);
     check(first_wire.has_value() && second_wire.has_value(), "encode test frames");
