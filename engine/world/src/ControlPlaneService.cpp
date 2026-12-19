@@ -379,6 +379,16 @@ void ControlPlaneService::run() noexcept {
                     rejected.server = connect->expected_server;
                     rejected.retryable = retryable;
                     rejected.message = std::move(error);
+                    if (failed) {
+                        auto& diagnostics = peer_diagnostics_[key];
+                        ++diagnostics.connect_failure_count;
+                        diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                        diagnostics.last_failure_retryable = retryable;
+                        diagnostics.last_failure_at = OutboundPeerReconnectPolicy::Clock::now();
+                        diagnostics.last_failure_message = retryable
+                            ? "outbound dial was rejected by the transport (retryable)"
+                            : "outbound dial failed before authentication (permanent)";
+                    }
                     bound_message(rejected.message);
                 } else if (auto* send = std::get_if<QueueCommand>(&command)) {
                     failed = !control_plane_->queue(send->session, send->frame);
@@ -399,6 +409,7 @@ void ControlPlaneService::run() noexcept {
                         desired_peer_bytes_ = retained_bytes <= desired_peer_bytes_
                             ? desired_peer_bytes_ - retained_bytes : 0;
                         desired_peers_.erase(desired);
+                        peer_diagnostics_.erase(key);
                         reconnect_policy_.forget(remove->server);
                         authenticated_sessions_.erase(key);
                         const auto active = desired_sessions_.find(key);
@@ -508,12 +519,16 @@ void ControlPlaneService::run() noexcept {
                 // A valid pong is consumed; a valid ping is answered above.
             }
 
+            std::vector<dwe::core::SessionId> heartbeat_timeout_sessions;
             for (const auto& action : heartbeat_monitor.poll(retry_now)) {
                 if (!action.timed_out &&
                     control_plane_->queue(action.session, action.frame))
                     continue;
                 if (control_plane_->close_peer(action.session)) {
-                    if (action.timed_out) ++heartbeat_timeouts;
+                    if (action.timed_out) {
+                        ++heartbeat_timeouts;
+                        heartbeat_timeout_sessions.push_back(action.session);
+                    }
                     heartbeat_monitor.disconnected(action.session);
                     application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
                         action.session, action.server, {}});
@@ -539,11 +554,36 @@ void ControlPlaneService::run() noexcept {
                 }
                 if (active == desired_sessions_.end() || active->second != event.session)
                     continue;
+                auto& diagnostics = peer_diagnostics_[key];
                 if (event.kind == ControlPlaneEventKind::PeerDisconnected) {
+                    const bool heartbeat_timeout =
+                        std::find(heartbeat_timeout_sessions.begin(),
+                                  heartbeat_timeout_sessions.end(), event.session) !=
+                        heartbeat_timeout_sessions.end();
+                    if (heartbeat_timeout) {
+                        ++diagnostics.heartbeat_timeout_count;
+                        diagnostics.last_failure = ControlPlanePeerFailureKind::HeartbeatTimeout;
+                        diagnostics.last_failure_message =
+                            "peer missed the heartbeat response deadline";
+                    } else {
+                        ++diagnostics.disconnect_count;
+                        diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectionLost;
+                        diagnostics.last_failure_message =
+                            "authenticated control-plane session disconnected";
+                    }
+                    diagnostics.last_failure_retryable = true;
+                    diagnostics.last_failure_at = retry_now;
                     authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     reconnect_policy_.schedule_retry(event.server, retry_now);
                 } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
+                    ++diagnostics.connect_failure_count;
+                    diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                    diagnostics.last_failure_retryable = event.retryable;
+                    diagnostics.last_failure_at = retry_now;
+                    diagnostics.last_failure_message = event.retryable
+                        ? "outbound connection failed before authentication (retryable)"
+                        : "outbound connection failed before authentication (permanent)";
                     authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
                     if (event.retryable)
@@ -567,10 +607,19 @@ void ControlPlaneService::run() noexcept {
                         desired.server_name, &session, &error, &retryable)) {
                     desired_sessions_[key] = session;
                     authenticated_sessions_.erase(key);
-                } else if (retryable) {
-                    reconnect_policy_.schedule_retry(server, retry_now);
                 } else {
-                    reconnect_policy_.forget(server);
+                    auto& diagnostics = peer_diagnostics_[key];
+                    ++diagnostics.connect_failure_count;
+                    diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
+                    diagnostics.last_failure_retryable = retryable;
+                    diagnostics.last_failure_at = retry_now;
+                    diagnostics.last_failure_message = retryable
+                        ? "retry dial failed before authentication (retryable)"
+                        : "retry dial failed before authentication (permanent)";
+                    if (retryable)
+                        reconnect_policy_.schedule_retry(server, retry_now);
+                    else
+                        reconnect_policy_.forget(server);
                 }
             }
 
@@ -584,6 +633,22 @@ void ControlPlaneService::run() noexcept {
                     ControlPlanePeerHealth peer;
                     peer.server = ServerID{key};
                     peer.retry_attempts = reconnect_policy_.retry_count(peer.server);
+                    const auto diagnostic = peer_diagnostics_.find(key);
+                    if (diagnostic != peer_diagnostics_.end()) {
+                        peer.disconnect_count = diagnostic->second.disconnect_count;
+                        peer.connect_failure_count = diagnostic->second.connect_failure_count;
+                        peer.heartbeat_timeout_count = diagnostic->second.heartbeat_timeout_count;
+                        peer.last_failure = diagnostic->second.last_failure;
+                        peer.last_failure_retryable = diagnostic->second.last_failure_retryable;
+                        peer.last_failure_message = diagnostic->second.last_failure_message;
+                        if (diagnostic->second.last_failure_at !=
+                            std::chrono::steady_clock::time_point{} &&
+                            snapshot_now >= diagnostic->second.last_failure_at) {
+                            peer.last_failure_age =
+                                std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    snapshot_now - diagnostic->second.last_failure_at);
+                        }
+                    }
                     const auto active = desired_sessions_.find(key);
                     if (active != desired_sessions_.end()) {
                         peer.session = active->second;
@@ -673,6 +738,7 @@ void ControlPlaneService::run() noexcept {
     desired_peer_bytes_ = 0;
     desired_sessions_.clear();
     authenticated_sessions_.clear();
+    peer_diagnostics_.clear();
     heartbeat_monitor.clear();
     reconnect_policy_.clear();
 
