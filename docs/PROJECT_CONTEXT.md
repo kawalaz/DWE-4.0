@@ -762,3 +762,17 @@ Design constraints:
 - Added unit coverage for outbound wrapping, inbound identity validation, forged sender, wrong frame kind, and unbind. CI is pending for the adapter commit.
 - Not yet implemented: production host event dispatcher, integration into `RegionHandoffCoordinator`, per-transfer quotas/state machine across peers, ACK/NACK/status/abort workflow, and end-to-end loopback handoff test.
 - Next: wait for CI; then add a serialized host-side event dispatcher and bounded per-peer transfer state without moving simulation/world mutation onto the TLS I/O thread.
+
+
+### Host-side mTLS handoff dispatcher — implementation added (2026-12-19)
+
+- Added `RegionHandoffControlPlaneDispatcher.h` as a serialized consumer for immutable `ControlPlaneServiceEvent` values.
+- Lifecycle: binds the adapter on `PeerAuthenticated`; handles only `Handoff` frames on `FrameReceived`; unbinds and clears per-peer transfer state on disconnect, connect failure, removal, and retirement.
+- Validates each DWHT message against the live authenticated mTLS session identity before dispatching it to the host callback.
+- Bounded transfer admission: global/per-peer active transfer counts, global/per-peer reservation of manifest-declared snapshot bytes, bounded chunk-index tracking, duplicate chunk rejection, chunk-byte accounting, strictly increasing per-transfer message sequence, and final-delta admission only after all declared snapshot chunks/bytes have arrived.
+- Transfer reservations expire after a configurable deadline; explicit expiry, Abort, and peer teardown release reserved bytes. The host must call `expire()` from its consumer loop.
+- The callback is a boundary only: it must enqueue immutable work to the world/simulation thread. No live world mutation or socket I/O is performed by this dispatcher.
+- Added `RegionHandoffControlPlaneDispatcherTests.cpp` and registered it under `DWE_WITH_MTLS`. Coverage includes authenticated bind, manifest admission, aggregate quota rejection, chunk handling, duplicate chunk rejection, final-delta gating, callback delivery, and disconnect cleanup.
+- Architecture docs updated. This does not yet invoke `RegionHandoffCoordinator`, generate ACK/NACK, provide durable state/recovery, or guarantee exactly-once processing.
+- Changes are on `feature/mtls-control-plane-service`; no PR or merge was created and `main` was not modified. Exact-head CI must be checked before claiming build/test success.
+- Next: inspect/fix exact-head CI, then connect dispatcher messages to a bounded host transfer manager and coordinator callbacks, with explicit ACK/NACK/status/abort behavior and a real two-service loopback handoff test.
