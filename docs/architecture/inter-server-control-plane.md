@@ -62,3 +62,11 @@ Required tests include:
 - identity cleanup and reconnect requiring a new handshake.
 
 A successful TLS handshake alone is not sufficient evidence for production readiness. Durable handoff ACKs, distributed ownership leases, consensus and crash recovery remain separate requirements.
+
+
+### ControlPlaneService event memory bound
+- Added ControlPlaneServiceLimits::max_event_bytes (default 8 MiB), accounting for retained event object storage, frame payload buffer capacity, and bounded message capacity.
+- Startup validates that the event budget can reserve the worst-case command rejection batch (512-byte bounded diagnostics), one manager poll batch (max_event_bytes_per_poll plus manager/service event object overheads), and one worker-failure event. Count capacity is validated for the same worst-case event batches.
+- Manager poll results are converted and accounted as a complete batch before insertion; no partial event batch is intentionally enqueued when the calculated budget is exceeded.
+- Command and event accounting uses retained string/vector capacities rather than logical sizes, preventing large preallocated buffers with small contents from bypassing the limits.
+- This bounds service-retained event memory and the manager poll batch reservation, not allocator bookkeeping or unrelated OpenSSL/socket buffers.
