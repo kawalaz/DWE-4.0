@@ -1,6 +1,6 @@
-# DWE Foundation 0.6.1 - Coordinated Region Migration
+# DWE Foundation 0.8.0 - Coordinated Region Handoff
 
-Current world replication milestone: **0.7.0 – Region State Handoff**. See [world replication architecture](docs/architecture/world-replication.md) for the bounded transfer protocol and its remaining production integration requirements.
+Current world replication milestone: **0.8.0 – Coordinated Region Handoff**. See [world replication architecture](docs/architecture/world-replication.md) for the snapshot transfer, source freeze, final-delta sequencing and authority-fencing lifecycle.
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -35,6 +35,14 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - The old owner remains authoritative while a route is staged as Migrating; after commit the old owner is fenced and the directory publishes the same new owner/epoch as the authority lease.
 - A target that goes Offline before commit blocks the transfer without changing the authority lease. A previously reserved Draining target may finish its migration.
 - Host code must serialize coordinator calls on one world/control-plane thread. This is not a distributed transaction or consensus protocol.
+
+### Coordinated region handoff (0.8.0)
+
+- `RegionHandoffCoordinator` joins bounded snapshot transfer with region migration.
+- The source remains authoritative while the target stages a validated snapshot and contiguous final catch-up deltas.
+- Source mutations must be frozen before final-delta sealing; ownership changes only after the staged state is complete.
+- Target activation is retryable after the ownership epoch is fenced. Rollback to the old owner is forbidden after that point.
+- This remains serialized in-process orchestration. Authenticated cross-process transport, durable leases and crash recovery are not implemented.
 
 ### Multi-server region directory (0.6.0)
 

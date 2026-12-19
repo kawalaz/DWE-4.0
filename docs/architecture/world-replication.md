@@ -129,3 +129,21 @@ atomically. If it returns false, the receiver does not advance its applied seque
 caller may request a resync or replay the batch. The receiver is intentionally not coupled
 to a particular ECS or entity storage implementation. Construct one receiver per authenticated
 session, never share it across clients, and invoke its timeout cleanup regularly.
+
+
+## Coordinated region handoff (0.8.0)
+
+`RegionHandoffCoordinator.h` joins `RegionStateTransferReceiver` and `RegionMigrationCoordinator` into a host-driven lifecycle:
+
+1. Prepare routing while the source remains authoritative.
+2. Receive and validate a snapshot bound to the exact source, target, region and source epoch; the host stages it in an isolated target area.
+3. Freeze source mutations through a host callback.
+4. Apply concrete DWRP `ReplicationBatch` Delta batches to the isolated target stage. Batch kind is checked and sequence numbers must be contiguous after the snapshot; the host explicitly seals the final sequence.
+5. Commit the ownership lease at the next epoch. After this fence, rollback to the old owner is forbidden.
+6. Activate the staged target state. Activation can be retried after authority commit; until it succeeds the handoff remains in `AuthorityCommitted`.
+
+Before the authority fence, the host may abort. The directory is returned to the old owner and source unfreeze can be retried if the callback temporarily fails. Callbacks are synchronous and all coordinator calls must run on the serialized world/control-plane thread.
+
+The snapshot-stage and delta callbacks must not publish live target state. The target activation callback must atomically publish the already-staged snapshot plus final deltas. Source freeze must block every mutation path for the region, not merely replication output. These guarantees are responsibilities of the host integration; this library does not own the ECS mutation scheduler.
+
+This is still an in-process orchestration primitive, not a distributed transaction. A production multi-process deployment still needs authenticated server-to-server transport, durable ownership leases, crash recovery, and a distributed fencing/consensus design. A process crash between authority commit and target activation requires external recovery; the old owner must not resume writes.

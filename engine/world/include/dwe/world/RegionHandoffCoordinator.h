@@ -1,0 +1,172 @@
+#pragma once
+
+#include "dwe/world/RegionMigrationCoordinator.h"
+#include "dwe/world/RegionStateTransfer.h"
+
+#include <cstdint>
+#include <functional>
+#include <limits>
+
+namespace dwe::world {
+
+// Host-driven, serialized handoff orchestration. Snapshot and final-delta callbacks
+// must write only to an isolated target staging area until activate_target succeeds.
+// This coordinates in-process primitives; it is not a distributed transaction.
+enum class RegionHandoffPhase : std::uint8_t {
+    Idle, Preparing, SnapshotStaged, SourceFrozen, FinalDeltaStaged,
+    AuthorityCommitted, Activated, AbortPendingRelease, Aborted
+};
+
+class RegionHandoffCoordinator {
+public:
+    using SnapshotStageFn = std::function<bool(const RegionStateSnapshot&)>;
+    using DeltaApplyFn = std::function<bool(const ReplicationBatch&)>;
+    using SourceFn = std::function<bool()>;
+    using TargetActivateFn = std::function<bool()>;
+
+    RegionHandoffCoordinator(RegionMigrationCoordinator& migration,
+                             RegionStateTransferReceiver& receiver)
+        : migration_(migration), receiver_(receiver) {}
+
+    bool begin(RegionID region, ServerID source, ServerID target,
+               std::uint64_t source_epoch) {
+        if (phase_ != RegionHandoffPhase::Idle || !region || !source || !target ||
+            source == target || source_epoch == 0 ||
+            !migration_.begin_migration(region, source, target, source_epoch))
+            return false;
+        region_ = region;
+        source_ = source;
+        target_ = target;
+        source_epoch_ = source_epoch;
+        phase_ = RegionHandoffPhase::Preparing;
+        return true;
+    }
+
+    bool begin_snapshot(const RegionStateTransferManifest& manifest,
+                        std::chrono::steady_clock::time_point now =
+                            std::chrono::steady_clock::now()) {
+        if (phase_ != RegionHandoffPhase::Preparing ||
+            manifest.region != region_ || manifest.source != source_ ||
+            manifest.target != target_ || manifest.source_epoch != source_epoch_ ||
+            manifest.sequence == 0 || !receiver_.begin(manifest, now))
+            return false;
+        snapshot_sequence_ = manifest.sequence;
+        last_delta_sequence_ = manifest.sequence;
+        return true;
+    }
+
+    RegionTransferChunkStatus accept_snapshot_chunk(
+        std::size_t index, std::span<const std::uint8_t> bytes,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        if (phase_ != RegionHandoffPhase::Preparing || snapshot_sequence_ == 0)
+            return RegionTransferChunkStatus::Rejected;
+        return receiver_.accept_chunk(index, bytes, now);
+    }
+
+    bool stage_snapshot(const SnapshotStageFn& stage,
+                        std::chrono::steady_clock::time_point now =
+                            std::chrono::steady_clock::now()) {
+        if (phase_ != RegionHandoffPhase::Preparing || snapshot_sequence_ == 0 || !stage)
+            return false;
+        const bool staged = receiver_.activate([&](const RegionStateSnapshot& snapshot) {
+            return snapshot.region == region_ && snapshot.source == source_ &&
+                   snapshot.source_epoch == source_epoch_ &&
+                   snapshot.sequence == snapshot_sequence_ && stage(snapshot);
+        }, now);
+        if (!staged) return false;
+        phase_ = RegionHandoffPhase::SnapshotStaged;
+        return true;
+    }
+
+    // The host callback must synchronously stop all source mutations for this region.
+    bool freeze_source(const SourceFn& freeze) {
+        if (phase_ != RegionHandoffPhase::SnapshotStaged || !freeze || !freeze())
+            return false;
+        phase_ = RegionHandoffPhase::SourceFrozen;
+        return true;
+    }
+
+    // Delta sequence numbers must be contiguous after the transferred snapshot.
+    // The callback applies each delta to the isolated target staging area, not live state.
+    bool apply_final_delta(const ReplicationBatch& delta, const DeltaApplyFn& apply) {
+        if ((phase_ != RegionHandoffPhase::SourceFrozen &&
+             phase_ != RegionHandoffPhase::FinalDeltaStaged) ||
+            !apply || delta.kind != ReplicationKind::Delta ||
+            last_delta_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
+            delta.sequence != last_delta_sequence_ + 1 || !apply(delta))
+            return false;
+        last_delta_sequence_ = delta.sequence;
+        return true;
+    }
+
+    // Seals the final catch-up stream. An empty catch-up is valid when the source
+    // remained unchanged after the snapshot (final_sequence == snapshot_sequence).
+    bool seal_final_delta(std::uint64_t final_sequence) {
+        if ((phase_ != RegionHandoffPhase::SourceFrozen &&
+             phase_ != RegionHandoffPhase::FinalDeltaStaged) ||
+            final_sequence != last_delta_sequence_)
+            return false;
+        phase_ = RegionHandoffPhase::FinalDeltaStaged;
+        return true;
+    }
+
+    // Once authority is fenced, rollback to the old owner is deliberately forbidden.
+    bool commit_authority() {
+        if (phase_ == RegionHandoffPhase::AuthorityCommitted ||
+            phase_ == RegionHandoffPhase::Activated) return true;
+        if (phase_ != RegionHandoffPhase::FinalDeltaStaged) return false;
+        if (!migration_.commit_migration(region_, source_, target_, source_epoch_))
+            return false;
+        phase_ = RegionHandoffPhase::AuthorityCommitted;
+        return true;
+    }
+
+    // Retryable after authority commit. The callback must atomically publish the
+    // already-staged snapshot plus final deltas as the target's live region state.
+    bool activate_target(const TargetActivateFn& activate) {
+        if (phase_ == RegionHandoffPhase::Activated) return true;
+        if (phase_ != RegionHandoffPhase::AuthorityCommitted || !activate || !activate())
+            return false;
+        phase_ = RegionHandoffPhase::Activated;
+        return true;
+    }
+
+    // Valid only before authority fencing. Unfreeze must be idempotent because the
+    // directory abort can be retried if the control-plane state changed unexpectedly.
+    bool abort(const SourceFn& unfreeze) {
+        if (phase_ == RegionHandoffPhase::Aborted) return true;
+        if (phase_ == RegionHandoffPhase::AuthorityCommitted ||
+            phase_ == RegionHandoffPhase::Activated ||
+            phase_ == RegionHandoffPhase::Idle || !unfreeze)
+            return false;
+        if (phase_ != RegionHandoffPhase::AbortPendingRelease) {
+            if (!migration_.abort_migration(region_, source_, source_epoch_))
+                return false;
+            phase_ = RegionHandoffPhase::AbortPendingRelease;
+        }
+        if (!unfreeze()) return false;
+        phase_ = RegionHandoffPhase::Aborted;
+        return true;
+    }
+
+    RegionHandoffPhase phase() const noexcept { return phase_; }
+    std::uint64_t snapshot_sequence() const noexcept { return snapshot_sequence_; }
+    std::uint64_t last_delta_sequence() const noexcept { return last_delta_sequence_; }
+    RegionID region() const noexcept { return region_; }
+    ServerID source() const noexcept { return source_; }
+    ServerID target() const noexcept { return target_; }
+    std::uint64_t source_epoch() const noexcept { return source_epoch_; }
+
+private:
+    RegionMigrationCoordinator& migration_;
+    RegionStateTransferReceiver& receiver_;
+    RegionHandoffPhase phase_{RegionHandoffPhase::Idle};
+    RegionID region_{};
+    ServerID source_{};
+    ServerID target_{};
+    std::uint64_t source_epoch_{0};
+    std::uint64_t snapshot_sequence_{0};
+    std::uint64_t last_delta_sequence_{0};
+};
+
+} // namespace dwe::world
