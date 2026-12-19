@@ -645,7 +645,7 @@ int main() {
                       "service forwards authenticated inbound DWSC frames to its event queue");
 
                 const ServerControlFrame service_frame{
-                    ServerControlFrameKind::Heartbeat, {0x61, 0x62}};
+                    ServerControlFrameKind::Status, {0x61, 0x62}};
                 check(service.queue(service_session, service_frame),
                       "accept outbound frame command on supervised service");
                 bool client_received = false;
