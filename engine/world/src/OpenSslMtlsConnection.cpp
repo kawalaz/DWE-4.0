@@ -156,13 +156,15 @@ MtlsIoResult OpenSslMtlsConnection::classify_ssl_result(int result, int success_
         return {static_cast<MtlsIoStatus>(success_status), 0, 0, 0};
     const int error = SSL_get_error(ssl_, result);
     const int native_error = bio_state_ ? bio_state_->native_error : 0;
+    const auto openssl_error = ERR_peek_last_error();
+    const auto verify_result = ssl_ ? SSL_get_verify_result(ssl_) : X509_V_OK;
     if (error == SSL_ERROR_WANT_READ)
-        return {MtlsIoStatus::WantRead, 0, error, native_error};
+        return {MtlsIoStatus::WantRead, 0, error, native_error, openssl_error, verify_result};
     if (error == SSL_ERROR_WANT_WRITE)
-        return {MtlsIoStatus::WantWrite, 0, error, native_error};
+        return {MtlsIoStatus::WantWrite, 0, error, native_error, openssl_error, verify_result};
     if (error == SSL_ERROR_ZERO_RETURN)
-        return {MtlsIoStatus::Closed, 0, error, native_error};
-    return {MtlsIoStatus::Error, 0, error, native_error};
+        return {MtlsIoStatus::Closed, 0, error, native_error, openssl_error, verify_result};
+    return {MtlsIoStatus::Error, 0, error, native_error, openssl_error, verify_result};
 }
 
 MtlsIoResult OpenSslMtlsConnection::advance_handshake() {
