@@ -237,7 +237,7 @@ bool ControlPlaneService::connect_peer(std::string host, std::uint16_t port,
 }
 
 bool ControlPlaneService::queue(dwe::core::SessionId session, ServerControlFrame frame) {
-    if (session == 0 ||
+    if (session == 0 || frame.kind == ServerControlFrameKind::Heartbeat ||
         plane_limits_.channel.frames.max_frame_bytes < 12u ||
         frame.payload.size() > plane_limits_.channel.frames.max_frame_bytes - 12u ||
         frame.payload.size() > std::numeric_limits<std::uint32_t>::max())
