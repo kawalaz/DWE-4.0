@@ -13,7 +13,7 @@ namespace dwe::world {
 struct OutboundPeerReconnectLimits {
     std::chrono::milliseconds initial_delay{250};
     std::chrono::milliseconds max_delay{30000};
-    std::uint32_t max_attempts{0}; // Zero means unlimited retries.
+    std::uint32_t max_attempts{10}; // Zero explicitly opts into unlimited retries.
     std::uint8_t jitter_percent{20}; // Deterministic +/- jitter, capped at 50%.
 };
 
