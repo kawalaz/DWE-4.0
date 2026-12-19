@@ -107,6 +107,31 @@ int main() {
     check(migration.is_authority({6}, {2}, 2),
           "reconciled target is authoritative");
 
+    // A restarted process may reconcile a valid lease before its owner reconnects.
+    // Preserve the lease but keep routing unavailable until that server is online.
+    WorldRegionDirectory restarted_directory;
+    RegionMigrationCoordinator restarted_migration(authority, restarted_directory);
+    check(restarted_directory.register_server({1}), "register offline lease owner");
+    check(restarted_directory.register_server({2}), "register other server in restarted directory");
+    check(restarted_directory.set_server_availability({1}, ServerAvailability::Offline),
+          "mark lease owner offline during startup recovery");
+    check(restarted_migration.reconcile_region({5}),
+          "reconcile authoritative lease with offline owner");
+    route = restarted_migration.lookup({5});
+    check(route && route->owner == ServerID{1} && route->epoch == 3 &&
+          route->status == RegionRouteStatus::Unavailable,
+          "offline lease owner is preserved but route is unavailable");
+    check(!restarted_migration.is_authority({5}, {1}, 3),
+          "offline owner cannot serve as active authority");
+    check(restarted_directory.set_server_availability({1}, ServerAvailability::Online),
+          "lease owner reconnects");
+    route = restarted_migration.lookup({5});
+    check(route && route->owner == ServerID{1} && route->epoch == 3 &&
+          route->status == RegionRouteStatus::Active,
+          "route becomes active when preserved lease owner returns");
+    check(restarted_migration.is_authority({5}, {1}, 3),
+          "recovered lease owner regains serving authority");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
