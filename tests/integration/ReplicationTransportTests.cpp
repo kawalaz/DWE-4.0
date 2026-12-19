@@ -204,7 +204,29 @@ int main() {
                !coordinator.has_unacknowledged(client_id);
     }), "server resumes replication after replacement snapshot ACK");
 
-    check(registry.update(entity_id, {30, 0, 0}, {3, 0, 0}),
+    check(registry.update(entity_id, {27, 0, 0}, {3, 0, 0}),
+          "server entity updated after resync recovery");
+    spatial.upsert(entity_id, {27, 0, 0});
+    const auto contiguous_delta = coordinator.send_delta(client_id);
+    check(contiguous_delta.complete(),
+          "server sends the next contiguous delta after resync snapshot ACK");
+    check(pump_until(server, client, [&] {
+        consume();
+        return applied_batches == 4;
+    }), "client applies contiguous delta after rejecting delayed stale delta");
+    check(receiver.last_applied_sequence() == replacement_sequence + 1 &&
+          client_world.at(entity_id.value).state.position.x == 27.0,
+          "post-resync contiguous delta advances baseline and applies current state");
+    const auto contiguous_ack = receiver.acknowledgement();
+    check(contiguous_ack.has_value(), "receiver exposes ACK for post-resync delta");
+    const auto contiguous_ack_wire = ReplicationControlCodec::encode(*contiguous_ack);
+    check(client.send(ChannelId::Control, contiguous_ack_wire) == SendStatus::Ok,
+          "client queues post-resync contiguous delta ACK");
+    check(pump_until(server, client, [&] {
+        return coordinator.last_acknowledged(client_id) == receiver.last_applied_sequence();
+    }), "server receives post-resync contiguous delta ACK");
+
+    check(registry.update(entity_id, {30, 0, 0}, {4, 0, 0}),
           "server entity updated before ACK-timeout scenario");
     spatial.upsert(entity_id, {30, 0, 0});
     const auto unacknowledged_delta = coordinator.send_delta(client_id);
