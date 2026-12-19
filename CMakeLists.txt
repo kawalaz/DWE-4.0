@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DWE_WITH_GNS "Build the EXPERIMENTAL GameNetworkingSockets transport adapter (needs the library)" OFF)
+option(DWE_WITH_MTLS "Build the optional OpenSSL mutual-TLS server identity adapter" OFF)
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /EHsc)
@@ -67,6 +68,20 @@ endif()
 add_library(dwe_world INTERFACE)
 target_include_directories(dwe_world INTERFACE engine/world/include)
 target_link_libraries(dwe_world INTERFACE dwe_network)
+
+# --------------------------------------------------------- server control plane
+if(DWE_WITH_MTLS)
+    find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS SSL Crypto)
+    add_library(dwe_mtls
+        engine/world/src/OpenSslMtlsPeerRegistry.cpp
+    )
+    target_include_directories(dwe_mtls PUBLIC engine/world/include)
+    target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto)
+
+    add_executable(dwe_mtls_tests tests/unit/OpenSslMtlsPeerRegistryTests.cpp)
+    target_link_libraries(dwe_mtls_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_tests COMMAND dwe_mtls_tests)
+endif()
 
 # --------------------------------------------------------------- programs
 add_executable(dwe_server server/runtime/main.cpp)
