@@ -85,7 +85,7 @@ public:
             it->second.status != RegionRouteStatus::Migrating ||
             it->second.migration_target != target ||
             expected_epoch == std::numeric_limits<std::uint64_t>::max() ||
-            new_epoch != expected_epoch + 1 || !accepts_new_regions(target)) return false;
+            new_epoch != expected_epoch + 1 || !can_remain_owner(target)) return false;
         it->second.owner = target;
         it->second.epoch = new_epoch;
         it->second.status = RegionRouteStatus::Active;
@@ -121,6 +121,11 @@ private:
     bool accepts_new_regions(ServerID server) const {
         auto it = servers_.find(server.value);
         return it != servers_.end() && it->second == ServerAvailability::Online;
+    }
+
+    bool can_remain_owner(ServerID server) const {
+        auto it = servers_.find(server.value);
+        return it != servers_.end() && it->second != ServerAvailability::Offline;
     }
 
     std::unordered_map<std::uint64_t, ServerAvailability> servers_;
