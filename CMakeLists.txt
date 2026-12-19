@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.8.0 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -219,3 +219,7 @@ add_test(NAME dwe_region_state_transfer_tests COMMAND dwe_region_state_transfer_
 add_executable(dwe_region_handoff_coordinator_tests tests/unit/RegionHandoffCoordinatorTests.cpp)
 target_link_libraries(dwe_region_handoff_coordinator_tests PRIVATE dwe_world)
 add_test(NAME dwe_region_handoff_coordinator_tests COMMAND dwe_region_handoff_coordinator_tests)
+
+add_executable(dwe_region_handoff_wire_tests tests/unit/RegionHandoffWireTests.cpp)
+target_link_libraries(dwe_region_handoff_wire_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_handoff_wire_tests COMMAND dwe_region_handoff_wire_tests)
