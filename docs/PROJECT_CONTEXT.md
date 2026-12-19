@@ -269,3 +269,39 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Exact branch head after adding the full loopback manager integration test: `22c44d7c50be964e09489a35250e5c03de56e326`.
 - Exact-head CI run #50480154197: queued at last check; no build/test result is available yet.
 - Master merge CI run #444 for PR #36 completed successfully: https://github.com/kawalaz/DWE-4.0/actions/runs/50479610803.
+
+
+---
+
+## Repository update — 2026-12-19: synchronized control-plane follow-up
+
+### Branch synchronization
+- The original `feature/tcp-mtls-control-plane-manager` diverged from master after PRs #37 and #38: it was 8 commits ahead and 3 behind.
+- To avoid rewriting or force-updating the original branch, a replacement working branch was created from current master:
+  - `feature/tcp-mtls-control-plane-manager-sync`
+  - Base/master SHA: `707f98bd31b7a3471e42604bea6223d422c0664a`.
+- The new branch is based directly on master and currently has 0 commits behind master. The original branch is intentionally retained unchanged as a backup.
+- Changes were transplanted as focused patches, not by copying stale whole files.
+
+### Changes carried forward and review fixes
+- mTLS CI now runs all matching tests using `ctest -R 'dwe_mtls.*_tests'`, including the control-plane manager test.
+- `ServerControlFrameDecoder::feed` accepts an optional per-call frame budget.
+- Both zero-payload and nonzero-payload completion paths enforce the effective per-call budget.
+- `OpenSslMtlsControlChannel::pump_read` accepts a remaining frame budget and limits the TLS read to at most 12 bytes per remaining frame. Since every DWSC frame requires at least a 12-byte header, this prevents a valid burst from exceeding the event batch and being treated as malformed input.
+- The manager passes its remaining per-poll frame budget to the channel.
+- Added decoder coverage for the per-call budget with two non-empty frames.
+- Added an mTLS loopback burst test: 40 client-to-manager frames with a 16-frame event budget must drain across polls without disconnecting the authenticated peer.
+- The existing manager round-robin peer read order remains inherited from master.
+
+### Current verification
+- Current branch head at this note: `7dae765213a42f9a2573c223d9a01d3b142a8230`.
+- Compare against master: ahead 12, behind 0.
+- Exact-head CI run must be checked before reporting build/test results. Earlier run #50480704543 belongs to an intermediate head and is not sufficient.
+- No local build has been run through this workflow; only GitHub Actions can currently establish CI results.
+- No PR has been created and no branch has been merged.
+
+### Next steps
+1. Inspect exact-head GitHub Actions and fix failures.
+2. Review burst backpressure, SSL partial reads/writes, EOF/truncation, and event accounting.
+3. Once CI is green, open a PR only when the user explicitly asks.
+4. Then implement outbound peer dialing as a separate step, followed by service supervision and Heartbeat/Status/Handoff routing.
