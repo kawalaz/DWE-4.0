@@ -530,9 +530,15 @@ void ControlPlaneService::run() noexcept {
             for (auto& event : batch) {
                 if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
                     if (!heartbeat_monitor.authenticated(event.session, event.server, retry_now)) {
-                        if (control_plane_->close_peer(event.session))
-                            application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
-                                event.session, event.server, {}});
+                        if (control_plane_->close_peer(event.session)) {
+                            ControlPlaneEvent disconnected;
+                            disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+                            disconnected.session = event.session;
+                            disconnected.server = event.server;
+                            disconnected.failure_reason = ControlPlaneFailureReason::ResourceLimit;
+                            disconnected.diagnostic = "heartbeat monitor peer capacity is exhausted";
+                            application_batch.push_back(std::move(disconnected));
+                        }
                     } else {
                         application_batch.push_back(std::move(event));
                     }
@@ -557,14 +563,24 @@ void ControlPlaneService::run() noexcept {
                     if (!control_plane_->queue(event.session, response) &&
                         control_plane_->close_peer(event.session)) {
                         heartbeat_monitor.disconnected(event.session);
-                        application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
-                            event.session, event.server, {}});
+                        ControlPlaneEvent disconnected;
+                        disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+                        disconnected.session = event.session;
+                        disconnected.server = event.server;
+                        disconnected.failure_reason = ControlPlaneFailureReason::TransportClosed;
+                        disconnected.diagnostic = "failed to queue heartbeat response";
+                        application_batch.push_back(std::move(disconnected));
                     }
                 } else if (frame_result == ControlPlaneHeartbeatFrameResult::Invalid &&
                            control_plane_->close_peer(event.session)) {
                     heartbeat_monitor.disconnected(event.session);
-                    application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
-                        event.session, event.server, {}});
+                    ControlPlaneEvent disconnected;
+                    disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+                    disconnected.session = event.session;
+                    disconnected.server = event.server;
+                    disconnected.failure_reason = ControlPlaneFailureReason::Protocol;
+                    disconnected.diagnostic = "peer sent an invalid heartbeat frame";
+                    application_batch.push_back(std::move(disconnected));
                 }
                 // A valid pong is consumed; a valid ping is answered above.
             }
@@ -580,8 +596,17 @@ void ControlPlaneService::run() noexcept {
                         heartbeat_timeout_sessions.push_back(action.session);
                     }
                     heartbeat_monitor.disconnected(action.session);
-                    application_batch.push_back({ControlPlaneEventKind::PeerDisconnected,
-                        action.session, action.server, {}});
+                    ControlPlaneEvent disconnected;
+                    disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+                    disconnected.session = action.session;
+                    disconnected.server = action.server;
+                    disconnected.failure_reason = action.timed_out
+                        ? ControlPlaneFailureReason::HeartbeatTimeout
+                        : ControlPlaneFailureReason::TransportClosed;
+                    disconnected.diagnostic = action.timed_out
+                        ? "peer missed the heartbeat response deadline"
+                        : "failed to queue heartbeat ping";
+                    application_batch.push_back(std::move(disconnected));
                 }
             }
             batch.swap(application_batch);
@@ -613,7 +638,7 @@ void ControlPlaneService::run() noexcept {
                     if (heartbeat_timeout) {
                         ++diagnostics.heartbeat_timeout_count;
                         diagnostics.last_failure = ControlPlanePeerFailureKind::HeartbeatTimeout;
-                        diagnostics.last_failure_reason = ControlPlaneFailureReason::None;
+                        diagnostics.last_failure_reason = event.failure_reason;
                         diagnostics.last_ssl_error = 0;
                         diagnostics.last_native_error = 0;
                         diagnostics.last_openssl_error = 0;
@@ -644,11 +669,16 @@ void ControlPlaneService::run() noexcept {
                                 "authenticated control-plane session disconnected";
                         }
                     }
-                    diagnostics.last_failure_retryable = true;
+                    const bool retryable_disconnect =
+                        event.failure_reason != ControlPlaneFailureReason::Protocol;
+                    diagnostics.last_failure_retryable = retryable_disconnect;
                     diagnostics.last_failure_at = retry_now;
                     authenticated_sessions_.erase(key);
                     desired_sessions_.erase(active);
-                    reconnect_policy_.schedule_retry(event.server, retry_now);
+                    if (retryable_disconnect)
+                        reconnect_policy_.schedule_retry(event.server, retry_now);
+                    else
+                        reconnect_policy_.forget(event.server);
                 } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
                     ++diagnostics.connect_failure_count;
                     diagnostics.last_failure = peer_failure_kind(event.failure_reason);
