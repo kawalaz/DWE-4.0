@@ -91,6 +91,26 @@ public:
         return found != states_.end() && found->second.exhausted;
     }
 
+    // Current gauges; this policy is owner-thread-only, so callers must not
+    // read these concurrently with scheduling or state transitions.
+    std::size_t scheduled_retry_count() const noexcept {
+        std::size_t count = 0;
+        for (const auto& [server, state] : states_) {
+            (void)server;
+            if (state.scheduled) ++count;
+        }
+        return count;
+    }
+
+    std::size_t exhausted_peer_count() const noexcept {
+        std::size_t count = 0;
+        for (const auto& [server, state] : states_) {
+            (void)server;
+            if (state.exhausted) ++count;
+        }
+        return count;
+    }
+
     // Call after successful authentication; a future disconnect starts at initial delay.
     void mark_connected(ServerID server) noexcept { states_.erase(server.value); }
     void forget(ServerID server) noexcept { states_.erase(server.value); }
