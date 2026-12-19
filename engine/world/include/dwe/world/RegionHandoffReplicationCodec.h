@@ -137,6 +137,28 @@ public:
         return out;
     }
 
+    static std::optional<std::vector<std::uint8_t>> encode_final_delta_payload(
+        const ReplicationBatch& batch, const RegionHandoffReplicationLimits& limits = {}) {
+        auto encoded = encode_delta(batch, limits);
+        if (!encoded) return std::nullopt;
+        std::vector<std::uint8_t> payload;
+        payload.reserve(8 + encoded->size());
+        for (int shift = 56; shift >= 0; shift -= 8)
+            payload.push_back(static_cast<std::uint8_t>(batch.sequence >> shift));
+        payload.insert(payload.end(), encoded->begin(), encoded->end());
+        return payload;
+    }
+
+    static bool decode_final_delta_payload(
+        std::span<const std::uint8_t> payload, ReplicationBatch& out,
+        const RegionHandoffReplicationLimits& limits = {}) {
+        if (payload.size() < 9) return false;
+        std::uint64_t sequence = 0;
+        for (std::size_t i = 0; i < 8; ++i)
+            sequence = (sequence << 8) | payload[i];
+        return decode_delta(payload.subspan(8), sequence, out, limits);
+    }
+
     static bool decode_delta(std::span<const std::uint8_t> bytes, std::uint64_t sequence,
                              ReplicationBatch& out,
                              const RegionHandoffReplicationLimits& limits = {}) {
