@@ -430,14 +430,22 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         last_read_session_ = session;
         const auto read = channel.pump_read(
             frames, limits_.max_events_per_poll - frame_events);
+        if (read.status == ControlChannelStatus::Closed) {
+            // A clean peer close_notify is a request to finish the reciprocal TLS
+            // shutdown, not an abrupt transport loss. Stop application traffic and
+            // drive our close_notify on subsequent bounded poll iterations.
+            peer.retiring = true;
+            peer.shutdown_deadline = now + limits_.shutdown_timeout;
+            channel.begin_shutdown();
+            continue;
+        }
         if (read.status == ControlChannelStatus::Error ||
-            read.status == ControlChannelStatus::Closed ||
             read.status == ControlChannelStatus::ProtocolError) {
             schedule_remove(session, false,
                     read.status == ControlChannelStatus::ProtocolError
                         ? ControlPlaneFailureReason::Protocol
                         : ControlPlaneFailureReason::TransportClosed,
-                    "TLS control-channel read failed or peer closed the stream");
+                    "TLS control-channel read failed");
             continue;
         }
         for (auto& frame : frames) {
