@@ -100,3 +100,10 @@ A safe follow-up must first add a bounded, non-blocking TLS shutdown lifecycle t
 Only after that primitive exists should context rotation gain a retirement grace period. The service should snapshot the exact pre-rotation session IDs (not just ServerIDs), so a replacement session authenticated during the grace period is never accidentally retired. Outbound desired peers can be redialed through the existing reconnect policy after the old session closes. Inbound peers cannot be forced to reconnect by this process; the remote server must detect closure and apply its own desired-peer retry policy.
 
 Do not claim zero-downtime/fleet-wide reauthentication, atomic certificate rollover, or graceful retirement until the shutdown state machine and its failure/timeout tests are implemented.
+
+
+### Bounded TLS session retirement primitive
+
+The manager now exposes `retire_peer(session)` for authenticated sessions. It marks the peer as retiring, rejects further application queueing, discards already queued application frames, and advances the TLS `close_notify` exchange non-blockingly from subsequent `poll()` calls. The default shutdown deadline is five seconds and is configurable through `OpenSslMtlsControlPlaneLimits::shutdown_timeout`. On completion, TLS shutdown failure, or deadline expiry, the manager removes the peer and emits `PeerDisconnected` with `AdministrativeShutdown`; deadline expiry force-closes the socket.
+
+`close_peer()` remains an immediate administrative close and is not graceful. Service-level orchestration, rotation grace periods, and automatic desired-peer retirement are not implemented yet. The primitive does not promise that queued application frames are delivered: they are explicitly discarded when retirement begins.
