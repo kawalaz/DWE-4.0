@@ -2,7 +2,7 @@
 
 ## Purpose and current status
 
-The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. It did **not** add TLS, a TCP listener, server credentials or cross-process handoff. The current DWEP/UDP `Server` cannot authenticate another server and must not be used to bind handoff peers.
+The 0.9.0 milestone added DWHT framing and the fail-closed `IAuthenticatedServerTransport` identity contract. The optional `DWE_WITH_MTLS` implementation now provides OpenSSL client/server context configuration and a peer registry that accepts identity only after a completed TLS handshake, successful chain verification, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped by an explicit allow-list. The current DWEP/UDP `Server` still cannot authenticate another server and must not be used to bind handoff peers. No TCP listener or stream I/O runtime exists yet.
 
 The next implementation is a dedicated TCP + mutual TLS (mTLS) control plane. This is separate from gameplay traffic:
 
@@ -17,13 +17,13 @@ A control-plane peer becomes trusted only after all of the following succeed:
 
 1. TLS handshake completes with client-certificate authentication required.
 2. The certificate chain validates against configured trust roots.
-3. The certificate is valid for client authentication and passes the configured expiry policy.
+3. The certificate is valid for both client and server authentication (`clientAuth` and `serverAuth` EKUs) and passes OpenSSL's configured chain/expiry validation.
 4. A URI SAN is parsed as the server identity and resolved through an explicit configured allow-list to exactly one `ServerID`.
 5. The connection is registered as that identity; subsequent frames cannot change it.
 
 A frame's sender field, source IP, DNS name, player token, DWEP session ID or successful player login is never an identity proof. Missing, ambiguous, malformed or mismatched certificate identity fails closed.
 
-Certificate revocation and rotation need an explicit deployment policy. Until CRL/OCSP or an equivalent mechanism is implemented and tested, documentation must not imply that revoked certificates are rejected.
+Certificate revocation and rotation need an explicit deployment policy. CRL/OCSP checking is not implemented; do not assume revoked certificates are rejected. The caller must use the provided context configuration methods and must call `bind_after_handshake` only after a successful `SSL_accept`/`SSL_connect`.
 
 ## Framing and resource bounds
 
@@ -45,11 +45,11 @@ Only the TLS adapter may create the authenticated peer assertion supplied to `IA
 
 ## Build and verification plan
 
-OpenSSL will be an optional dependency initially (for example `DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional target must use `find_package(OpenSSL COMPONENTS SSL Crypto)` and link the imported OpenSSL targets; do not write TLS or certificate-validation primitives in-house.
+OpenSSL is optional (`DWE_WITH_MTLS=OFF` by default), so existing default builds remain dependency-free. The optional `dwe_mtls` target uses `find_package(OpenSSL 1.1.1 COMPONENTS SSL Crypto)` and imported targets. `OpenSslMtlsPeerRegistry` configures mutual peer verification and maps a verified URI SAN to `ServerID`; it deliberately does not own sockets or perform handshakes.
 
 Required tests include:
 
-- two independent processes with valid certificates from a test CA;
+- two independent processes with valid certificates from a test CA (including both required EKUs);
 - missing client certificate and untrusted CA;
 - wrong/missing URI SAN and SAN-to-`ServerID` mismatch;
 - expired certificate and the configured revocation behavior;
