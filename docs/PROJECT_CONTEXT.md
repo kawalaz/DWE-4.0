@@ -788,3 +788,12 @@ Design constraints:
 - Architecture docs updated. This is still not the complete `RegionHandoffCoordinator` integration: source-side transfer tracking, decoding final replication deltas, target staging/freeze/authority/activation callbacks, and a real two-service mTLS integration test remain.
 - Changes remain on `feature/mtls-control-plane-service`; no PR, merge, or master changes.
 - Next: verify exact-head CI, then implement the host-owned transfer state machine and connect it to `RegionHandoffCoordinator` only after defining how final replication batches are encoded/decoded and how authority state is shared/fenced across servers.
+
+
+### Final replication delta codec — implementation added (2026-12-19)
+
+- Added `RegionHandoffReplicationCodec.h` with a versioned, bounded codec for `ReplicationKind::Delta` batches.
+- Encodes entity update identity/type/lifecycle/revision, position/velocity and despawn IDs. Rejects malformed headers/trailing bytes, invalid IDs/types/revisions, non-finite state, duplicate IDs and update/despawn collisions.
+- Adds helpers to encode/decode the DWHT `FinalDelta` payload, including its 64-bit sequence prefix, so a host can construct a `ReplicationBatch` for `RegionHandoffCoordinator::apply_final_delta`.
+- Extended dispatcher unit tests with round-trip, malformed/trailing data, duplicate collision and non-finite state cases.
+- Still not wired into the coordinator; no authority or world mutation occurs in the codec. Next: use the codec from a host-owned per-transfer state machine and connect callbacks to the coordinator after defining cross-process authority fencing and target staging contracts.
