@@ -73,8 +73,8 @@ struct ControlPlanePollResult {
 
 // Bounded multi-peer mTLS control-plane owner with optional inbound listener and outbound dialing.
 // All methods are serialized on one dedicated control-plane I/O thread; never call
-// poll/queue/close from the world simulation thread. Both SSL_CTX pointers, registry and
-// identity map are caller-owned and must outlive this object.
+// poll/queue/close from the world simulation thread. The manager retains its own references
+// to the SSL_CTX objects; the registry and identity map remain caller-owned and must outlive it.
 class OpenSslMtlsControlPlane {
 public:
     OpenSslMtlsControlPlane(SSL_CTX* server_context,
