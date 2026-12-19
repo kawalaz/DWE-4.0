@@ -334,8 +334,11 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (read.status == ControlChannelStatus::Error ||
             read.status == ControlChannelStatus::Closed ||
             read.status == ControlChannelStatus::ProtocolError) {
-            schedule_remove(session, false, ControlPlaneFailureReason::Protocol,
-                    "TLS control-channel read or frame decoding failed");
+            schedule_remove(session, false,
+                    read.status == ControlChannelStatus::ProtocolError
+                        ? ControlPlaneFailureReason::Protocol
+                        : ControlPlaneFailureReason::TransportClosed,
+                    "TLS control-channel read failed or peer closed the stream");
             continue;
         }
         for (auto& frame : frames) {
@@ -418,8 +421,17 @@ void OpenSslMtlsControlPlane::disconnect_peer(
     const auto found = peers_.find(removal.session);
     if (found == peers_.end()) return;
     if (found->second.authenticated) {
-        events.push_back({ControlPlaneEventKind::PeerDisconnected,
-                          removal.session, found->second.server, {}});
+        ControlPlaneEvent disconnected;
+        disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+        disconnected.session = removal.session;
+        disconnected.server = found->second.server;
+        disconnected.failure_reason = removal.reason;
+        disconnected.ssl_error = removal.ssl_error;
+        disconnected.native_error = removal.native_error;
+        disconnected.openssl_error = removal.openssl_error;
+        disconnected.certificate_verify_result = removal.certificate_verify_result;
+        disconnected.diagnostic = removal.diagnostic;
+        events.push_back(std::move(disconnected));
         ++result.disconnected;
     } else if (found->second.outbound) {
         ControlPlaneEvent failed;
