@@ -346,15 +346,41 @@ TcpSocketStatus TcpSocket::connect(const std::string& host, std::uint16_t port,
 TcpSocketStatus TcpSocket::finish_connect(int* native_error) {
     if (native_error) *native_error = 0;
     if (!is_open() || !connecting_) return TcpSocketStatus::Error;
+
+    // SO_ERROR may still be zero while a non-blocking connect is pending.
+    // First wait for the socket to become writable or exceptional; only then
+    // is SO_ERROR authoritative for the connection result.
+    fd_set write_set;
+    fd_set except_set;
+    FD_ZERO(&write_set);
+    FD_ZERO(&except_set);
+    const auto handle = native(socket_);
+    FD_SET(handle, &write_set);
+    FD_SET(handle, &except_set);
+    timeval timeout{};
+#ifdef _WIN32
+    const int ready = ::select(0, nullptr, &write_set, &except_set, &timeout);
+#else
+    const int ready = ::select(handle + 1, nullptr, &write_set, &except_set, &timeout);
+#endif
+    if (ready == 0) return TcpSocketStatus::InProgress;
+    if (ready < 0) {
+        const int code = last_error();
+        if (native_error) *native_error = code;
+        if (is_interrupted(code)) return TcpSocketStatus::InProgress;
+        close();
+        return TcpSocketStatus::Error;
+    }
+
     int code = 0;
-    if (!socket_error_is_pending(native(socket_), code)) {
+    if (!socket_error_is_pending(handle, code)) {
         if (native_error) *native_error = last_error();
         close();
         return TcpSocketStatus::Error;
     }
     if (code == 0) {
         connecting_ = false;
-        set_tcp_options(native(socket_));
+        set_tcp_options(handle);
         return TcpSocketStatus::Ok;
     }
     if (is_connect_pending(code)) {
