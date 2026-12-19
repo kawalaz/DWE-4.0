@@ -55,6 +55,9 @@ int main() {
           running_health.pending_commands == 0 &&
           running_health.queued_events == 0,
           "health snapshot starts with empty bounded queues");
+    check(!service.queue(1, dwe::world::ServerControlFrame{
+              dwe::world::ServerControlFrameKind::Heartbeat, {0, 0, 0, 0, 0, 0, 0, 0, 1}}),
+          "host cannot enqueue reserved internal heartbeat frames");
     check(!service.start(), "service rejects a duplicate start");
     service.stop();
     check(!service.running(), "service reports stopped after join");
