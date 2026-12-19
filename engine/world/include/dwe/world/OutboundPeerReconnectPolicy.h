@@ -110,7 +110,7 @@ private:
     std::chrono::milliseconds apply_jitter(std::chrono::milliseconds base,
                                             std::uint64_t server,
                                             std::uint32_t attempt) const noexcept {
-        const auto span = base.count() * limits_.jitter_percent / 100;
+        const auto span = (base.count() / 100) * limits_.jitter_percent +\n                          ((base.count() % 100) * limits_.jitter_percent) / 100;
         if (span == 0) return base;
         // Stable mixing spreads peers across the retry window without a shared RNG.
         std::uint64_t value = server ^ (std::uint64_t(attempt) * 0x9E3779B97F4A7C15ULL);
