@@ -21,6 +21,8 @@ int main() {
     check(!no_manager.connect_peer("127.0.0.1", 9000,
                                    dwe::world::ServerID{1}),
           "commands are rejected before service start");
+    check(no_manager.health().command_admission_rejections == 1,
+          "health counts commands rejected by lifecycle admission");
     check(no_manager.drain_events(8).empty(), "empty service has no events");
 
     dwe::world::OpenSslMtlsPeerRegistry registry;
@@ -53,8 +55,12 @@ int main() {
           "per-peer health snapshot starts empty");
     check(running_health.queued_commands == 0 &&
           running_health.pending_commands == 0 &&
-          running_health.queued_events == 0,
-          "health snapshot starts with empty bounded queues");
+          running_health.queued_events == 0 &&
+          running_health.command_admission_rejections == 0 &&
+          running_health.command_execution_rejections == 0 &&
+          running_health.event_queue_high_watermark == 0 &&
+          running_health.event_bytes_high_watermark == 0,
+          "health snapshot starts with empty bounded queues and diagnostics");
     check(!service.queue(1, dwe::world::ServerControlFrame{
               dwe::world::ServerControlFrameKind::Heartbeat, {0, 0, 0, 0, 0, 0, 0, 0, 1}}),
           "host cannot enqueue reserved internal heartbeat frames");
@@ -110,6 +116,8 @@ int main() {
           "reject connect command exceeding aggregate byte budget");
     check(!byte_bounded.queue(1, dwe::world::ServerControlFrame{}),
           "reject frame command exceeding aggregate byte budget");
+    check(byte_bounded.health().command_admission_rejections == 2,
+          "health counts bounded command admission rejections");
     byte_bounded.stop();
 
     dwe::world::ControlPlaneServiceLimits tiny_desired_budget;
@@ -135,6 +143,11 @@ int main() {
     }
     check(desired_budget_rejected,
           "reject desired peer endpoints that exceed retained endpoint memory budget");
+    const auto desired_budget_health = desired_byte_bounded.health();
+    check(desired_budget_health.command_execution_rejections == 1 &&
+          desired_budget_health.event_queue_high_watermark >= 1 &&
+          desired_budget_health.event_bytes_high_watermark > 0,
+          "health tracks worker command failures and event queue high-water marks");
     desired_byte_bounded.stop();
 
     dwe::world::ControlPlaneServiceLimits tiny_event_budget;
