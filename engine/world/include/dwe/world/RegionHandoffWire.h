@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/core/Packet.h"
+#include "dwe/world/AuthenticatedServerTransport.h"
 #include "dwe/network/Server.h"
 #include "dwe/world/RegionStateTransfer.h"
 
@@ -178,21 +179,18 @@ public:
     }
 };
 
-// Maps already-authenticated DWEP sessions to server identities. bind_authenticated() is
-// deliberately explicit: callers must verify a server credential before calling it. A normal
-// player login, a claimed ServerID in a payload, or this directory alone is NOT server auth.
+// Maps sessions to server identities only when a trusted transport adapter supplies a
+// verified peer identity. Plain DWEP/UDP and player-authenticated sessions cannot be bound.
 class RegionHandoffPeerDirectory {
 public:
     explicit RegionHandoffPeerDirectory(ServerID local_server, std::size_t max_peers = 256)
         : local_server_(local_server), max_peers_(max_peers) {}
 
-    bool bind_authenticated(dwe::core::SessionId session, ServerID peer) {
-        if (!local_server_ || !session || !peer || peer == local_server_ ||
-            max_peers_ == 0 || sessions_.size() >= max_peers_ ||
-            sessions_.contains(session) || peers_.contains(peer.value)) return false;
-        sessions_.emplace(session, peer);
-        peers_.emplace(peer.value, session);
-        return true;
+    bool bind_from_transport(dwe::core::SessionId session,
+                             const IAuthenticatedServerTransport& transport) {
+        const auto identity = transport.authenticated_peer(session);
+        if (!identity || identity->session != session) return false;
+        return bind_verified(identity->session, identity->server);
     }
 
     bool unbind(dwe::core::SessionId session) {
@@ -230,6 +228,15 @@ public:
     std::size_t size() const noexcept { return sessions_.size(); }
 
 private:
+    bool bind_verified(dwe::core::SessionId session, ServerID peer) {
+        if (!local_server_ || !session || !peer || peer == local_server_ ||
+            max_peers_ == 0 || sessions_.size() >= max_peers_ ||
+            sessions_.contains(session) || peers_.contains(peer.value)) return false;
+        sessions_.emplace(session, peer);
+        peers_.emplace(peer.value, session);
+        return true;
+    }
+
     ServerID local_server_{};
     std::size_t max_peers_{256};
     std::unordered_map<dwe::core::SessionId, ServerID> sessions_;
