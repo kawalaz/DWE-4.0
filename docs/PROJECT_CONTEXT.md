@@ -1187,3 +1187,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Additional commits: `e49a657a` (scope match query), `0eb8be2d` (coordinator
   transition clears old pending delivery), and `69615dfb` (document transition
   behavior). Exact-HEAD CI is still pending.
+## Latest replication handoff validation
+
+- CI for exact branch HEAD `dac615141d58955f03d6373effa937093893a6c5` completed successfully (Actions run #1016).
+- Extended `tests/integration/ReplicationTransportTests.cpp` to cover the actual `ReplicationSessionCoordinator::set_client_scope()` transition on one authenticated loopback UDP session: epoch-1 snapshot left unacknowledged, scope advanced to epoch 2, successor snapshot applied, delayed epoch-1 ACK rejected, delta remains gated, epoch-2 ACK accepted, and next contiguous delta applied.
+- Added matching architecture documentation. This remains an in-process integration test; production host orchestration still must call `set_client_scope` before successor publication.
+- Changes are on `feature/mtls-control-plane-service`; no PR, merge, or master update.
