@@ -57,9 +57,25 @@ bool OpenSslMtlsControlPlane::connect_peer(
     const int verify_mode = client_context_ ? SSL_CTX_get_verify_mode(client_context_) : 0;
     if (!client_context_ || (verify_mode & SSL_VERIFY_PEER) == 0 ||
         host.empty() || port == 0 || !expected_server ||
-        limits_.connect_timeout.count() <= 0 || peers_.size() >= limits_.max_peers) {
-        if (error) *error = "invalid outbound mTLS context, target, or peer capacity";
+        limits_.max_peers == 0 || peers_.size() >= limits_.max_peers ||
+        limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
+        limits_.max_global_pending_bytes == 0 ||
+        limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
+        limits_.channel.frames.max_frame_bytes < 12 ||
+        limits_.channel.frames.max_frames_per_feed == 0 ||
+        limits_.channel.max_pending_frames == 0 ||
+        limits_.channel.max_pending_bytes == 0 ||
+        limits_.channel.max_write_chunk_bytes == 0) {
+        if (error) *error = "invalid outbound mTLS context, target, or resource limits";
         return false;
+    }
+    for (const auto& [existing_session, existing] : peers_) {
+        (void)existing_session;
+        if ((existing.outbound && existing.expected_server == expected_server) ||
+            (existing.authenticated && existing.server == expected_server)) {
+            if (error) *error = "an outbound or authenticated session already targets this ServerID";
+            return false;
+        }
     }
 
     dwe::network::TcpSocket socket;
