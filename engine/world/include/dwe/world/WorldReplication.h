@@ -1,0 +1,71 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+namespace dwe::world {
+template<class Tag> struct Id { std::uint64_t value{0}; constexpr explicit operator bool() const noexcept{return value!=0;} friend constexpr bool operator==(Id,Id)=default; };
+struct EntityTag;struct WorldTag;struct RegionTag;struct SectorTag;struct CellTag;struct ClientTag;struct ServerTag;
+using EntityID=Id<EntityTag>;using WorldID=Id<WorldTag>;using RegionID=Id<RegionTag>;using SectorID=Id<SectorTag>;using CellID=Id<CellTag>;using ClientID=Id<ClientTag>;using ServerID=Id<ServerTag>;
+struct EntityHandle {std::uint32_t index{std::numeric_limits<std::uint32_t>::max()},generation{0};friend constexpr bool operator==(EntityHandle,EntityHandle)=default;};
+enum class EntityType:std::uint16_t{Unknown,Player,Actor,StaticObject,Destructible,Projectile,Vehicle};
+enum class EntityLifecycle:std::uint8_t{Alive,Dormant,PendingDestroy,Destroyed};
+struct Vec3{double x{0},y{0},z{0};};
+inline double distance_squared(Vec3 a,Vec3 b)noexcept{auto x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z;}
+struct EntityState{Vec3 position{},velocity{};std::uint64_t revision{1};EntityLifecycle lifecycle{EntityLifecycle::Alive};};
+struct Entity{EntityID id{};EntityHandle handle{};EntityType type{EntityType::Unknown};EntityState state{};WorldID world{};RegionID region{};SectorID sector{};CellID cell{};};
+class EntityRegistry{
+public:
+ EntityID create(EntityType t,WorldID w,RegionID r,Vec3 p={}){Entity e;e.id={next_++};e.handle={static_cast<std::uint32_t>(entities_.size()),1};e.type=t;e.world=w;e.region=r;e.state.position=p;entities_.emplace(e.id.value,e);return e.id;}
+ bool destroy(EntityID id){auto i=entities_.find(id.value);if(i==entities_.end())return false;i->second.state.lifecycle=EntityLifecycle::Destroyed;++i->second.state.revision;entities_.erase(i);return true;}
+ Entity* find(EntityID id){auto i=entities_.find(id.value);return i==entities_.end()?nullptr:&i->second;}
+ const Entity* find(EntityID id)const{auto i=entities_.find(id.value);return i==entities_.end()?nullptr:&i->second;}
+ bool update(EntityID id,Vec3 p,Vec3 v={}){auto*e=find(id);if(!e)return false;e->state.position=p;e->state.velocity=v;++e->state.revision;return true;}
+ std::size_t size()const noexcept{return entities_.size();}
+private:std::uint64_t next_{1};std::unordered_map<std::uint64_t,Entity> entities_;
+};
+struct CellCoord{std::int64_t x{},y{},z{};friend bool operator==(CellCoord,CellCoord)=default;};
+struct CellCoordHash{std::size_t operator()(CellCoord c)const noexcept{auto m=[](std::uint64_t x){x^=x>>30;x*=0xbf58476d1ce4e5b9ULL;x^=x>>27;x*=0x94d049bb133111ebULL;return x^(x>>31);};return m(c.x)^(m(c.y)<<1)^(m(c.z)<<2);}};
+class WorldGrid{
+public:explicit WorldGrid(double s=100):size_(s){if(!(s>0))throw std::invalid_argument("cell size must be positive");}
+ CellCoord coordinate(Vec3 p)const noexcept{return{static_cast<std::int64_t>(std::floor(p.x/size_)),static_cast<std::int64_t>(std::floor(p.y/size_)),static_cast<std::int64_t>(std::floor(p.z/size_))};}
+ CellID cell_id(Vec3 p)const noexcept{return{CellCoordHash{}(coordinate(p))};}double cell_size()const noexcept{return size_;}
+private:double size_;
+};
+struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
+class RegionAuthority{
+public:
+ bool assign(RegionID r,ServerID s){if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
+ bool transfer(RegionID r,ServerID expected,ServerID next){auto i=leases_.find(r.value);if(i==leases_.end()||i->second.owner!=expected||!next)return false;i->second.owner=next;++i->second.epoch;return true;}
+ bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
+ std::optional<RegionLease> lease(RegionID r)const{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
+private:std::unordered_map<std::uint64_t,RegionLease>leases_;
+};
+class SpatialHashGrid{
+public:explicit SpatialHashGrid(double s=100):grid_(s){}
+ void upsert(EntityID id,Vec3 p){remove(id);auto c=grid_.coordinate(p);buckets_[c].push_back(id);locations_[id.value]=c;positions_[id.value]=p;}
+ void remove(EntityID id){auto i=locations_.find(id.value);if(i==locations_.end())return;auto b=buckets_.find(i->second);if(b!=buckets_.end()){auto&v=b->second;v.erase(std::remove(v.begin(),v.end(),id),v.end());if(v.empty())buckets_.erase(b);}locations_.erase(i);positions_.erase(id.value);}
+ std::vector<EntityID> query(Vec3 p,double radius)const{std::vector<EntityID>out;if(radius<0)return out;auto lo=grid_.coordinate({p.x-radius,p.y-radius,p.z-radius}),hi=grid_.coordinate({p.x+radius,p.y+radius,p.z+radius});auto r2=radius*radius;for(auto x=lo.x;x<=hi.x;++x)for(auto y=lo.y;y<=hi.y;++y)for(auto z=lo.z;z<=hi.z;++z){auto i=buckets_.find({x,y,z});if(i==buckets_.end())continue;for(auto id:i->second){auto q=positions_.find(id.value);if(q!=positions_.end()&&distance_squared(p,q->second)<=r2)out.push_back(id);}}return out;}
+ std::size_t bucket_count()const noexcept{return buckets_.size();}
+private:WorldGrid grid_;std::unordered_map<CellCoord,std::vector<EntityID>,CellCoordHash>buckets_;std::unordered_map<std::uint64_t,CellCoord>locations_;std::unordered_map<std::uint64_t,Vec3>positions_;
+};
+struct ReplicatedEntity{EntityID id{};EntityType type{EntityType::Unknown};EntityState state{};};
+enum class ReplicationKind:std::uint8_t{Snapshot,Delta,Despawn};
+struct ReplicationBatch{ReplicationKind kind{ReplicationKind::Snapshot};std::uint64_t sequence{0};std::vector<ReplicatedEntity>entities;std::vector<EntityID>despawns;std::size_t estimated_bytes{0};};
+struct ReplicationClientState{Vec3 position{};double view_distance{500};bool initialized{false};std::uint64_t sequence{0};std::unordered_map<std::uint64_t,std::uint64_t>revisions;};
+class ReplicationManager{
+public:
+ bool add_client(ClientID id,Vec3 p,double d){if(!id||d<0)return false;clients_[id.value]={p,d,false,0,{}};return true;}
+ bool update_client(ClientID id,Vec3 p,double d){auto i=clients_.find(id.value);if(i==clients_.end()||d<0)return false;i->second.position=p;i->second.view_distance=d;return true;}
+ bool remove_client(ClientID id){return clients_.erase(id.value)!=0;}
+ ReplicationBatch build(ClientID id,const EntityRegistry&entities,const SpatialHashGrid&spatial){ReplicationBatch b;auto i=clients_.find(id.value);if(i==clients_.end())return b;auto&c=i->second;++c.sequence;b.kind=c.initialized?ReplicationKind::Delta:ReplicationKind::Snapshot;b.sequence=c.sequence;auto visible=spatial.query(c.position,c.view_distance);std::unordered_set<std::uint64_t>now;now.reserve(visible.size());for(auto id2:visible){auto*e=entities.find(id2);if(!e)continue;now.insert(id2.value);auto old=c.revisions.find(id2.value);if(old==c.revisions.end()||old->second!=e->state.revision){b.entities.push_back({id2,e->type,e->state});c.revisions[id2.value]=e->state.revision;b.estimated_bytes+=sizeof(std::uint64_t)+sizeof(std::uint16_t)+sizeof(EntityState);}}for(auto j=c.revisions.begin();j!=c.revisions.end();){if(!now.contains(j->first)){b.despawns.push_back({j->first});b.estimated_bytes+=sizeof(std::uint64_t);j=c.revisions.erase(j);}else ++j;}c.initialized=true;return b;}
+ std::size_t client_count()const noexcept{return clients_.size();}
+private:std::unordered_map<std::uint64_t,ReplicationClientState>clients_;
+};
+} // namespace dwe::world
