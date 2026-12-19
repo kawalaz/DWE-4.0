@@ -229,3 +229,35 @@ The service is a serialized world-thread primitive: callers must not race it wit
 `RegionReplicationServerBridge.h` adds `queue_region_replication_batch`. It rechecks bootstrap readiness, active route, owner and exact live authority epoch immediately before building and atomically admitting the complete encoded batch to the bounded `ReplicationOutbox`. The existing manager commit point remains successful all-chunk outbox admission; a rejected queue does not advance the revision baseline. A stale owner or a region in migration does not build or enqueue a batch.
 
 This is a sender-side host integration boundary. The host must create and retain one region-scoped replication manager per region/client population, call this bridge for authoritative region publication, and serialize it with entity, routing and authority operations. Direct use of `ReplicationManager::build`, `send_replication_batch`, `queue_replication_batch` or raw outbox APIs can still bypass the region gate. This does not yet add an ownership-epoch field to the DWRP wire format or validate region epochs at a receiving server; queued packets already admitted before a lease transfer require a separate receiver/forwarder fencing policy.
+
+
+## Epoch-fenced region replication receive path
+
+`RegionReplicationClientReceiver.h` wraps the session-scoped DWRP receiver with the
+DWRE region/ownership-epoch envelope. For every delivered `WorldSync` message, the
+host must call `accept()` on the serialized client/world consumer thread. The wrapper
+validates the authenticated session, channel, region and exact currently authorized
+epoch before copying the inner DWRP chunk into the assembler. Wrong-region and stale-
+epoch packets are rejected before they can consume assembler capacity or reach the
+world apply callback.
+
+When the host receives a trusted authority/lease update, it must call
+`update_authority(region, epoch)` on that same serialized consumer thread before
+processing packets for the new assignment. This clears incomplete old-epoch chunks
+and resets the DWRP sequence baseline, requiring a fresh snapshot from the new owner.
+The wrapper is deliberately not internally synchronized; concurrent authority updates
+and packet acceptance are unsupported.
+
+`tests/integration/RegionReplicationTransportTests.cpp` exercises the full loopback
+UDP path with an authenticated DWEP session, reliable-ordered `WorldSync`, DWRE
+envelopes and the region receiver. It verifies stale epoch and wrong-region rejection,
+then an authority change followed by rejection of the old epoch and successful
+initialization from the new owner's snapshot.
+
+This is receive-path integration coverage and a host-facing adapter, not an automatic
+hook inside `ClientConnection`: the application still owns the drain/dispatch loop,
+must source region/epoch from its trusted lease or routing authority, and must apply
+complete batches atomically. No production game host currently owns this loop in the
+repository. The DWRE envelope is not authentication; DWEP packet authentication
+protects this client transport hop. A multi-hop forwarding path must preserve the
+envelope and independently authenticate each transport peer.
