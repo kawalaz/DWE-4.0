@@ -71,7 +71,8 @@ public:
         const auto route = directory_.lookup(region);
         return lease && route && lease->owner == server && lease->epoch == expected_epoch &&
                route->owner == server && route->epoch == expected_epoch &&
-               route->status == RegionRouteStatus::Active;
+               (route->status == RegionRouteStatus::Active ||
+                route->status == RegionRouteStatus::Migrating);
     }
 
     std::optional<RegionRoute> lookup(RegionID region) const {
