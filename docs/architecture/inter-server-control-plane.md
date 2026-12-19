@@ -116,3 +116,19 @@ The reciprocal shutdown path also handles a close notification first observed by
 `RegionHandoffControlPlaneAdapter` bridges the existing versioned DWHT codec to the TLS service's reliable ordered `ServerControlFrameKind::Handoff` channel. The host supplies the service's `IAuthenticatedServerTransport` identity view and a queue callback (normally `ControlPlaneService::queue`). It binds a session only after the mTLS service publishes its authenticated `(SessionId, ServerID)` identity, wraps outbound DWHT bytes in a Handoff frame, and rechecks the live authenticated identity before accepting inbound DWHT. The payload's `sender` and `target` are checked against the certificate-derived peer identity and local server ID; they are never used to establish identity. The host must call `bind_session` on `PeerAuthenticated`, `receive` on `FrameReceived`, and `unbind_session` on disconnect/retirement. Calls are serialized on the host/control-plane consumer thread. A successful send means only that the bounded service command queue accepted the frame, not that the remote staged or committed the transfer.
 
 The adapter is a transport bridge, not yet the production handoff dispatcher: host lifecycle wiring, transfer-state quotas across peers, ACK/NACK/status policy, and calls into `RegionHandoffCoordinator` remain subsequent work. The current unit tests cover frame wrapping, authenticated sender/target validation, forged sender rejection, wrong frame-kind rejection, and session unbinding.
+
+
+## Host-side handoff event dispatcher
+
+`RegionHandoffControlPlaneDispatcher` is the first host-side consumer for the mTLS service event stream. The host drains `ControlPlaneService::drain_events()` on one serialized control-plane consumer thread and passes events to the dispatcher. It binds authenticated sessions on `PeerAuthenticated`, decodes and identity-checks only `Handoff` frames on `FrameReceived`, and removes session transfer state on disconnect, connect failure, removal, or retirement. Other service events are ignored by this component.
+
+The dispatcher applies bounded admission before forwarding a decoded DWHT message to a host callback:
+
+- maximum active transfers globally and per authenticated peer;
+- reservation of the manifest-declared snapshot payload against global and per-peer byte budgets before accepting the transfer;
+- bounded chunk-index tracking, rejection of duplicate chunk indexes, and rejection of chunk bytes beyond the declared snapshot size;
+- monotonically increasing per-transfer message sequence checks;
+- final-delta delivery only after all declared snapshot chunks and bytes have arrived;
+- transfer deadlines, explicit expiry, and quota release on abort or peer teardown.
+
+The callback receives the authenticated peer identity and decoded message. It must enqueue immutable work for the world/simulation thread; it must not mutate live world state on the TLS I/O worker or the dispatcher consumer thread. Expiration only releases local reservations; it does not send an abort or provide recovery. The dispatcher does not yet execute the `RegionHandoffCoordinator` state machine, send ACK/NACK responses, persist transfer state, or guarantee exactly-once processing. Those remain follow-up integration work.
