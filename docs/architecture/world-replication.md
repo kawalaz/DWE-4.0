@@ -135,6 +135,12 @@ durable world-state recovery, a globally consistent snapshot, or automatic retry
 rejected regions. The host controls page size, scheduling, retry policy and startup
 readiness.
 
+## Epoch-fenced region mutation commits
+
+`RegionRoutingAdmissionGate::commit_if_authoritative(region, server, expected_epoch, callback)` rechecks bootstrap readiness, an Active local route, exact owner/epoch, and the current authority-store lease immediately before invoking a synchronous mutation callback. The callback receives the region, server, and expected epoch. It is not invoked for stale epochs, a migrating route, a non-owner, an offline owner, or a failed/incomplete bootstrap. This closes the stale-local-route case where the authority CAS has already moved to another owner but local route reconciliation has not yet run.
+
+This is a host integration primitive, not an automatic hook into entity mutation or persistence. The host must route every authoritative mutation through it. The callback must commit synchronously; queued/deferred work must carry the epoch and revalidate at execution. For a multi-process deployment, a database or durable mutation backend must compare the supplied epoch atomically with the write. A prior lease read followed by an unguarded remote write is still vulnerable to a cross-process time-of-check/time-of-use race; this helper does not create a distributed transaction or consensus protocol.
+
 ## Region-serving admission gate
 
 `RegionRoutingAdmissionGate` is the host-facing fail-closed check layered over the startup reconciliation state. It allows a local server to serve a region only after `RegionRoutingBootstrap` reaches `Ready`, and only when the current local route is `Active`, owned by that server, and matches the caller's expected ownership epoch. It rejects pre-start/reconciling/failed bootstrap states, unknown regions, offline owners, migration-in-progress routes, non-owners, and stale/future epochs.
