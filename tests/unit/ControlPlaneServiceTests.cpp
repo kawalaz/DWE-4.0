@@ -45,6 +45,27 @@ int main() {
     check(!service.running(), "service reports stopped after join");
     check(!service.start(), "stopped service is terminal and cannot restart");
 
+    dwe::world::ControlPlaneService removal_validation(make_manager());
+    check(removal_validation.start(), "peer-removal validation service starts");
+    check(!removal_validation.remove_peer(dwe::world::ServerID{}),
+          "reject empty ServerID before queuing peer removal");
+    check(removal_validation.remove_peer(dwe::world::ServerID{99}),
+          "accept a syntactically valid asynchronous peer-removal command");
+    bool unknown_peer_rejected = false;
+    for (int attempt = 0; attempt < 1000 && !unknown_peer_rejected; ++attempt) {
+        for (const auto& event : removal_validation.drain_events(8)) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected &&
+                event.server == dwe::world::ServerID{99} &&
+                event.message.find("not registered") != std::string::npos)
+                unknown_peer_rejected = true;
+        }
+        if (!unknown_peer_rejected)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(unknown_peer_rejected,
+          "report removal of an unknown desired peer asynchronously");
+    removal_validation.stop();
+
     dwe::world::ControlPlaneServiceLimits tiny_command_budget;
     tiny_command_budget.max_command_bytes = 1;
     dwe::world::ControlPlaneService byte_bounded(
