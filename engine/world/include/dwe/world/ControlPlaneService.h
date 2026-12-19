@@ -63,12 +63,26 @@ enum class ControlPlanePeerState : std::uint8_t {
     Failed
 };
 
+enum class ControlPlanePeerFailureKind : std::uint8_t {
+    None,
+    ConnectionLost,
+    ConnectFailed,
+    HeartbeatTimeout
+};
+
 struct ControlPlanePeerHealth {
     ServerID server{};
     ControlPlanePeerState state{ControlPlanePeerState::Failed};
     dwe::core::SessionId session{0};
     std::uint32_t retry_attempts{0};
     std::chrono::milliseconds retry_in{0};
+    std::uint64_t disconnect_count{0};
+    std::uint64_t connect_failure_count{0};
+    std::uint64_t heartbeat_timeout_count{0};
+    ControlPlanePeerFailureKind last_failure{ControlPlanePeerFailureKind::None};
+    bool last_failure_retryable{false};
+    std::chrono::milliseconds last_failure_age{0};
+    std::string last_failure_message;
 };
 
 struct ControlPlaneServiceHealth {
@@ -156,6 +170,15 @@ private:
         std::uint16_t port{0};
         std::string server_name;
     };
+    struct PeerDiagnostics {
+        std::uint64_t disconnect_count{0};
+        std::uint64_t connect_failure_count{0};
+        std::uint64_t heartbeat_timeout_count{0};
+        ControlPlanePeerFailureKind last_failure{ControlPlanePeerFailureKind::None};
+        bool last_failure_retryable{false};
+        std::chrono::steady_clock::time_point last_failure_at{};
+        std::string last_failure_message;
+    };
     struct RemovePeerCommand { ServerID server{}; };
     using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand>;
 
@@ -174,6 +197,8 @@ private:
     std::size_t desired_peer_bytes_{0};
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> authenticated_sessions_;
+    // Worker-owned diagnostics are bounded by the desired-peer limit.
+    std::unordered_map<std::uint64_t, PeerDiagnostics> peer_diagnostics_;
     OutboundPeerReconnectPolicy reconnect_policy_;
 
     mutable std::mutex mutex_;
