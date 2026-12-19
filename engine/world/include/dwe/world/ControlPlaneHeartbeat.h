@@ -29,6 +29,7 @@ enum class ControlPlaneHeartbeatFrameResult : std::uint8_t {
 
 struct ControlPlaneHeartbeatAction {
     dwe::core::SessionId session{0};
+    ServerID server{};
     bool timed_out{false};
     ServerControlFrame frame{};
 };
@@ -46,12 +47,12 @@ public:
                limits_.max_peers > 0;
     }
 
-    bool authenticated(dwe::core::SessionId session,
+    bool authenticated(dwe::core::SessionId session, ServerID server,
                        Clock::time_point now = Clock::now()) {
-        if (!valid() || session == 0) return false;
+        if (!valid() || session == 0 || !server) return false;
         if (peers_.find(session) != peers_.end()) return true;
         if (peers_.size() >= limits_.max_peers) return false;
-        peers_.emplace(session, Peer{now, {}, 0, 1});
+        peers_.emplace(session, Peer{server, now, {}, 0, 1});
         return true;
     }
 
@@ -96,7 +97,7 @@ public:
         for (auto& [session, peer] : peers_) {
             if (peer.outstanding != 0) {
                 if (now >= peer.ping_sent && now - peer.ping_sent >= limits_.timeout)
-                    actions.push_back({session, true, {}});
+                    actions.push_back({session, peer.server, true, {}});
                 continue;
             }
             if (now < peer.last_activity ||
@@ -107,7 +108,7 @@ public:
             if (peer.next_sequence == 0) peer.next_sequence = 1;
             peer.outstanding = sequence;
             peer.ping_sent = now;
-            actions.push_back({session, false, make_frame(0, sequence)});
+            actions.push_back({session, peer.server, false, make_frame(0, sequence)});
         }
         return actions;
     }
@@ -116,6 +117,7 @@ public:
 
 private:
     struct Peer {
+        ServerID server{};
         Clock::time_point last_activity;
         Clock::time_point ping_sent;
         std::uint64_t outstanding{0};
