@@ -166,7 +166,7 @@ int main() {
     dwe::world::ControlPlaneServiceLimits stress_limits;
     stress_limits.command_capacity = 32;
     stress_limits.max_command_bytes = 256u * 1024u;
-    stress_limits.event_capacity = 1024;
+    stress_limits.event_capacity = 2048;
     dwe::world::ControlPlaneService concurrent(make_manager(), stress_limits);
     check(concurrent.start(), "concurrency service starts");
     constexpr int producer_count = 4;
