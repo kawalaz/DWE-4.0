@@ -18,7 +18,7 @@ int main() {
     ReplicationLoadMetrics::Config config;
     config.slow_queue_bytes = 1024;
     config.slow_queue_batches = 2;
-    config.slow_ack_latency_ms = 100.0;
+    config.slow_ack_latency_ms = 55.0;
     config.slow_consecutive_timeouts = 2;
     ReplicationLoadMetrics metrics(config);
     const auto start = ReplicationLoadMetrics::Clock::now();
