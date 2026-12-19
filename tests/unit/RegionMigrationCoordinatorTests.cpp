@@ -277,6 +277,49 @@ int main() {
     check(!failed_admission_gate.can_serve_region({21}, {8}, 1),
           "failed bootstrap never opens region admission");
 
+    // Mutation commits re-check the authoritative lease immediately before the
+    // synchronous callback and pass the exact epoch to the storage commit boundary.
+    RegionAuthority mutation_authority;
+    WorldRegionDirectory mutation_directory;
+    RegionMigrationCoordinator mutation_migration(mutation_authority, mutation_directory);
+    check(mutation_directory.register_server({41}), "register mutation owner");
+    check(mutation_directory.register_server({42}), "register mutation successor");
+    check(mutation_migration.assign_region({401}, {41}), "assign mutation test region");
+    RegionRoutingBootstrap mutation_bootstrap(mutation_migration);
+    mutation_bootstrap.start();
+    check(mutation_bootstrap.advance().ready(), "mutation bootstrap completes");
+    RegionRoutingAdmissionGate mutation_gate(mutation_bootstrap, mutation_migration);
+    std::uint64_t committed_epoch = 0;
+    check(mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID region, ServerID owner, std::uint64_t epoch) {
+              committed_epoch = epoch;
+              return region == RegionID{401} && owner == ServerID{41};
+          }), "current owner may enter synchronous mutation commit");
+    check(committed_epoch == 1, "mutation callback receives ownership epoch");
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 2,
+          [](RegionID, ServerID, std::uint64_t) { return true; }),
+          "stale or future epoch never reaches mutation callback");
+    bool mutation_called = false;
+    check(mutation_migration.begin_migration({401}, {41}, {42}, 1),
+          "begin mutation test migration");
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID, ServerID, std::uint64_t) {
+              mutation_called = true;
+              return true;
+          }), "migration staging closes new mutation commits");
+    check(!mutation_called, "rejected mutation callback is not invoked");
+    check(mutation_migration.abort_migration({401}, {41}, 1),
+          "abort mutation test migration");
+    check(mutation_authority.transfer({401}, {41}, 1, {42}),
+          "simulate authority CAS before local route reconciliation");
+    mutation_called = false;
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID, ServerID, std::uint64_t) {
+              mutation_called = true;
+              return true;
+          }), "authority lease change fences stale local owner");
+    check(!mutation_called, "stale owner callback is not invoked after authority CAS");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
