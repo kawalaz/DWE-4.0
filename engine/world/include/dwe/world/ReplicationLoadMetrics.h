@@ -39,7 +39,9 @@ public:
         double max_ack_latency_ms{0.0};
     };
 
-    ReplicationLoadMetrics() = default;\n\n    explicit ReplicationLoadMetrics(Config config) : config_(config) {
+    ReplicationLoadMetrics() = default;
+
+    explicit ReplicationLoadMetrics(Config config) : config_(config) {
         config_.ewma_alpha = std::clamp(config_.ewma_alpha, 0.0, 1.0);
     }
 
