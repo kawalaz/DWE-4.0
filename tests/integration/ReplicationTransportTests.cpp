@@ -3,6 +3,7 @@
 #include "dwe/network/UdpTransport.h"
 #include "dwe/world/ReplicationClientReceiver.h"
 #include "dwe/world/ReplicationServerBridge.h"
+#include "dwe/world/ReplicationSessionCoordinator.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -68,17 +69,17 @@ int main() {
 
     constexpr ClientID client_id{77};
     ReplicationManager manager;
-    check(manager.add_client(client_id, {0, 0, 0}, 500), "replication client registered");
-    ReplicationAckTracker ack_tracker;
-    check(ack_tracker.add_client(client_id), "application ACK tracker client registered");
-    server.set_message_handler([&](Server&, const ChannelMessage& message) {
-        process_replication_control(ack_tracker, client_id, message);
-    });
-
     EntityRegistry registry;
     SpatialHashGrid spatial;
     const auto entity_id = registry.create(EntityType::Actor, {1}, {1}, {10, 0, 0});
     spatial.upsert(entity_id, {10, 0, 0});
+
+    ReplicationSessionCoordinator coordinator(server, manager, registry, spatial, 500ms);
+    check(coordinator.add_client(client_id, client.session_id(), {0, 0, 0}, 500),
+          "authenticated replication session registered");
+    server.set_message_handler([&](Server&, const ChannelMessage& message) {
+        coordinator.handle_message(message);
+    });
 
     ReplicationClientReceiver receiver(client.session_id());
     std::unordered_map<std::uint64_t, ReplicatedEntity> client_world;
@@ -96,10 +97,8 @@ int main() {
         for (const auto& message : delivered) receiver.accept(message, apply);
     };
 
-    auto snapshot = manager.build(client_id, registry, spatial);
-    const auto snapshot_send = send_replication_batch(server, manager, client_id,
-                                                       client.session_id(), snapshot);
-    check(snapshot_send.complete(), "all snapshot chunks accepted and manager committed");
+    const auto snapshot_send = coordinator.send_snapshot(client_id);
+    check(snapshot_send.complete(), "initial snapshot accepted and tracked for application ACK");
     check(pump_until(server, client, [&] {
         consume();
         return applied_batches == 1;
@@ -114,16 +113,13 @@ int main() {
     check(client.send(ChannelId::Control, snapshot_ack_wire) == SendStatus::Ok,
           "client queues snapshot application ACK on Control");
     check(pump_until(server, client, [&] {
-        return ack_tracker.last_acknowledged(client_id) == snapshot.sequence;
+        return coordinator.last_acknowledged(client_id) == receiver.last_applied_sequence();
     }), "server receives application ACK for applied snapshot");
 
     check(registry.update(entity_id, {25, 0, 0}, {2, 0, 0}), "server entity updated");
     spatial.upsert(entity_id, {25, 0, 0});
-    auto delta = manager.build(client_id, registry, spatial);
-    check(delta.kind == ReplicationKind::Delta, "second batch is a delta");
-    const auto delta_send = send_replication_batch(server, manager, client_id,
-                                                    client.session_id(), delta);
-    check(delta_send.complete(), "delta chunks accepted and manager committed");
+    const auto delta_send = coordinator.send_delta(client_id);
+    check(delta_send.complete(), "delta sent only after snapshot application ACK");
     check(pump_until(server, client, [&] {
         consume();
         return applied_batches == 2;
@@ -139,16 +135,37 @@ int main() {
     check(client.send(ChannelId::Control, delta_ack_wire) == SendStatus::Ok,
           "client queues delta application ACK on Control");
     check(pump_until(server, client, [&] {
-        return ack_tracker.last_acknowledged(client_id) == delta.sequence;
+        return coordinator.last_acknowledged(client_id) == receiver.last_applied_sequence();
     }), "server receives application ACK for applied delta");
 
+    const auto delta_sequence = receiver.last_applied_sequence();
     const auto resync_wire = ReplicationControlCodec::encode(
-        {ReplicationControlKind::ResyncRequest, delta.sequence + 1});
+        {ReplicationControlKind::ResyncRequest, delta_sequence + 1});
     check(client.send(ChannelId::Control, resync_wire) == SendStatus::Ok,
           "client queues sequence-gap resync request on Control");
     check(pump_until(server, client, [&] {
-        return ack_tracker.snapshot_required(client_id);
-    }), "server marks client snapshot-required after resync request");
+        consume();
+        return applied_batches == 3;
+    }), "server automatically sends a replacement snapshot after resync");
+    check(receiver.last_applied_sequence() > delta_sequence,
+          "replacement snapshot advances the receiver sequence");
+    check(client_world.contains(entity_id.value) &&
+          client_world.at(entity_id.value).state.position.x == 25.0,
+          "replacement snapshot restores the current world state");
+    check(coordinator.snapshot_required(client_id),
+          "replacement snapshot remains pending until application ACK");
+
+    check(!coordinator.send_delta(client_id).complete(),
+          "server gates deltas while replacement snapshot is unacknowledged");
+    const auto replacement_ack = receiver.acknowledgement();
+    check(replacement_ack.has_value(), "receiver exposes replacement snapshot ACK");
+    const auto replacement_ack_wire = ReplicationControlCodec::encode(*replacement_ack);
+    check(client.send(ChannelId::Control, replacement_ack_wire) == SendStatus::Ok,
+          "client queues replacement snapshot ACK");
+    check(pump_until(server, client, [&] {
+        return !coordinator.snapshot_required(client_id) &&
+               !coordinator.has_unacknowledged(client_id);
+    }), "server resumes replication after replacement snapshot ACK");
 
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);
