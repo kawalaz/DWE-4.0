@@ -112,7 +112,7 @@ private:
     // Worker-thread-owned desired outbound endpoints and active outbound sessions.
     std::unordered_map<std::uint64_t, DesiredPeer> desired_peers_;
     std::size_t desired_peer_bytes_{0};
-    std::unordered_map<std::uint64_t, dwe::core::SessionId> outbound_sessions_;
+    std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
     OutboundPeerReconnectPolicy reconnect_policy_;
 
     mutable std::mutex mutex_;
