@@ -46,7 +46,7 @@ public:
             region_it->second.size() >= limits_.max_clients_per_region) return false;
 
         client_regions_.emplace(client.value, region);
-        region_clients_[region.value].insert(client);
+        region_clients_[region.value].insert(client.value);
         return true;
     }
 
@@ -54,10 +54,10 @@ public:
         const auto existing = client_regions_.find(client.value);
         if (existing == client_regions_.end()) return false;
         const auto region = existing->second;
-        client_regions_.erase(existing);
-
         auto region_it = region_clients_.find(region.value);
-        if (region_it == region_clients_.end()) return false;
+        if (region_it == region_clients_.end() ||
+            !region_it->second.contains(client.value)) return false;
+        client_regions_.erase(existing);
         region_it->second.erase(client.value);
         if (region_it->second.empty()) region_clients_.erase(region_it);
         return true;
