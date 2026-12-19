@@ -495,7 +495,9 @@ to rebind every interested client's `ReplicationSessionCoordinator` with
 publishes its first snapshot. If any client binding fails, the handoff remains in
 `AuthorityCommitted` (the old owner is still fenced) and the host can retry the
 callback. A successful callback is remembered and is not run again on repeated
-commit calls. Hosts must make the callback idempotent because some clients may have
+commit calls. Target activation is rejected until this callback succeeds, preventing
+the new owner from publishing its first snapshot while client ACK scopes still point
+to the old epoch. Hosts must make the callback idempotent because some clients may have
 been rebound before another client's binding fails.
 
 This is a host integration seam, not automatic client discovery: the host must
