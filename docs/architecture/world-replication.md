@@ -485,3 +485,20 @@ orchestration must call `set_client_scope(client, region, ownership_epoch)` for 
 authenticated session before publishing the successor snapshot, and must serialize
 that call with the session's replication producer. The test does not provide durable
 cross-process authority storage or prove that every production host invokes the API.
+## Retryable host hook after authority commit
+
+`RegionHandoffCoordinator::commit_authority()` accepts an optional
+`AuthorityCommittedFn(region, new_owner, new_epoch)` callback. The authority lease
+and route are committed first; the callback then gives the serialized host a place
+to rebind every interested client's `ReplicationSessionCoordinator` with
+`set_client_scope(client, region, new_epoch)` before the target is activated and
+publishes its first snapshot. If any client binding fails, the handoff remains in
+`AuthorityCommitted` (the old owner is still fenced) and the host can retry the
+callback. A successful callback is remembered and is not run again on repeated
+commit calls. Hosts must make the callback idempotent because some clients may have
+been rebound before another client's binding fails.
+
+This is a host integration seam, not automatic client discovery: the host must
+maintain the region-to-interested-client mapping and invoke `set_client_scope` for
+each relevant client. The callback runs synchronously on the serialized handoff
+thread; it must not block on network delivery or mutate world state from an I/O thread.
