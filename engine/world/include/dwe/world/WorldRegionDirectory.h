@@ -50,11 +50,15 @@ public:
         return it->second;
     }
 
+    bool can_assign_region(RegionID region, ServerID owner, std::uint64_t epoch) const {
+        return region && owner && epoch != 0 && !regions_.contains(region.value) &&
+               accepts_new_regions(owner);
+    }
+
     // Initial directory assignment mirrors an already-established RegionAuthority lease.
     // The directory never silently chooses an owner or accepts epoch zero.
     bool assign_region(RegionID region, ServerID owner, std::uint64_t epoch) {
-        if (!region || !owner || epoch == 0 || regions_.contains(region.value) ||
-            !accepts_new_regions(owner)) return false;
+        if (!can_assign_region(region, owner, epoch)) return false;
         regions_.emplace(region.value,
                          RegionRoute{region, owner, epoch, RegionRouteStatus::Active, {}});
         return true;
@@ -75,17 +79,24 @@ public:
         return true;
     }
 
+    bool can_commit_migration(RegionID region, ServerID expected_owner, ServerID target,
+                              std::uint64_t expected_epoch, std::uint64_t new_epoch) const {
+        auto it = regions_.find(region.value);
+        return it != regions_.end() && it->second.owner == expected_owner &&
+               it->second.epoch == expected_epoch &&
+               it->second.status == RegionRouteStatus::Migrating &&
+               it->second.migration_target == target &&
+               expected_epoch != std::numeric_limits<std::uint64_t>::max() &&
+               new_epoch == expected_epoch + 1 && can_remain_owner(target);
+    }
+
     // Call only after RegionAuthority::transfer succeeds. Requiring the exact next epoch
     // prevents stale or duplicated control-plane updates from changing the route.
     bool commit_migration(RegionID region, ServerID expected_owner, ServerID target,
                           std::uint64_t expected_epoch, std::uint64_t new_epoch) {
+        if (!can_commit_migration(region, expected_owner, target, expected_epoch, new_epoch))
+            return false;
         auto it = regions_.find(region.value);
-        if (it == regions_.end() || it->second.owner != expected_owner ||
-            it->second.epoch != expected_epoch ||
-            it->second.status != RegionRouteStatus::Migrating ||
-            it->second.migration_target != target ||
-            expected_epoch == std::numeric_limits<std::uint64_t>::max() ||
-            new_epoch != expected_epoch + 1 || !can_remain_owner(target)) return false;
         it->second.owner = target;
         it->second.epoch = new_epoch;
         it->second.status = RegionRouteStatus::Active;

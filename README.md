@@ -1,4 +1,4 @@
-# DWE Foundation 0.6.0 - World Region Directory
+# DWE Foundation 0.6.1 - Coordinated Region Migration
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -24,6 +24,15 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - Per-client packet budgets prevent one busy client from consuming the entire dispatch pass; a total packet budget caps work per tick.
 - A transport rejection retains that client's packet and ends only its turn. The scheduler continues dispatching other clients.
 - The round-robin cursor rotates between calls to avoid persistent preference for the lowest client ID.
+
+### Coordinated region migration (0.6.1)
+
+- Added `RegionMigrationCoordinator` to keep `RegionAuthority` leases and `WorldRegionDirectory` routes in sync.
+- Initial region assignment now creates the authority lease and its routing record through one serialized coordinator API.
+- Migration commit checks source owner, current epoch, target availability and the exact next epoch before transferring authority.
+- The old owner remains authoritative while a route is staged as Migrating; after commit the old owner is fenced and the directory publishes the same new owner/epoch as the authority lease.
+- A target that goes Offline before commit blocks the transfer without changing the authority lease. A previously reserved Draining target may finish its migration.
+- Host code must serialize coordinator calls on one world/control-plane thread. This is not a distributed transaction or consensus protocol.
 
 ### Multi-server region directory (0.6.0)
 
@@ -256,4 +265,4 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-Next: connect the region directory to a real cross-server control-plane service, implement durable state handoff and fencing, then add authenticated inter-server routing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
+Next: implement state serialization and transfer for region handoff, then add authenticated inter-server control-plane messages and durable ownership fencing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.

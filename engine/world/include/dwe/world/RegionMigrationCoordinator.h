@@ -1,0 +1,87 @@
+#pragma once
+
+#include "dwe/world/WorldRegionDirectory.h"
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+
+namespace dwe::world {
+
+// Coordinates the in-process ownership lease and routing directory.
+// All calls must be serialized on the host's world/control-plane thread.
+class RegionMigrationCoordinator {
+public:
+    RegionMigrationCoordinator(RegionAuthority& authority, WorldRegionDirectory& directory)
+        : authority_(authority), directory_(directory) {}
+
+    bool assign_region(RegionID region, ServerID owner) {
+        if (!region || !owner || authority_.lease(region) ||
+            !directory_.can_assign_region(region, owner, 1)) return false;
+        if (!authority_.assign(region, owner)) return false;
+        const auto lease = authority_.lease(region);
+        return lease && lease->owner == owner && lease->epoch == 1 &&
+               directory_.assign_region(region, owner, lease->epoch);
+    }
+
+    bool begin_migration(RegionID region, ServerID expected_owner,
+                         ServerID target, std::uint64_t expected_epoch) {
+        const auto lease = authority_.lease(region);
+        const auto route = directory_.lookup(region);
+        if (!lease || !route || lease->owner != expected_owner ||
+            lease->epoch != expected_epoch || route->owner != expected_owner ||
+            route->epoch != expected_epoch || route->status != RegionRouteStatus::Active)
+            return false;
+        return directory_.begin_migration(region, expected_owner, target, expected_epoch);
+    }
+
+    // The host must complete state preparation/freeze before calling this method.
+    // The authority lease is fenced first; the route is then published at the same epoch.
+    bool commit_migration(RegionID region, ServerID expected_owner, ServerID target,
+                          std::uint64_t expected_epoch) {
+        if (expected_epoch == std::numeric_limits<std::uint64_t>::max()) return false;
+        const auto next_epoch = expected_epoch + 1;
+        const auto lease = authority_.lease(region);
+        if (!lease || lease->owner != expected_owner || lease->epoch != expected_epoch ||
+            !authority_.can_transfer(region, expected_owner, expected_epoch, target) ||
+            !directory_.can_commit_migration(region, expected_owner, target,
+                                             expected_epoch, next_epoch)) return false;
+
+        if (!authority_.transfer(region, expected_owner, expected_epoch, target)) return false;
+        const auto committed_lease = authority_.lease(region);
+        if (!committed_lease || committed_lease->owner != target ||
+            committed_lease->epoch != next_epoch) return false;
+
+        // With serialized access, the preflight above makes this directory commit deterministic.
+        return directory_.commit_migration(region, expected_owner, target,
+                                           expected_epoch, next_epoch);
+    }
+
+    bool abort_migration(RegionID region, ServerID expected_owner,
+                         std::uint64_t expected_epoch) {
+        const auto lease = authority_.lease(region);
+        if (!lease || lease->owner != expected_owner || lease->epoch != expected_epoch)
+            return false;
+        return directory_.abort_migration(region, expected_owner, expected_epoch);
+    }
+
+    bool is_authority(RegionID region, ServerID server,
+                      std::uint64_t expected_epoch) const {
+        const auto lease = authority_.lease(region);
+        const auto route = directory_.lookup(region);
+        return lease && route && lease->owner == server && lease->epoch == expected_epoch &&
+               route->owner == server && route->epoch == expected_epoch &&
+               (route->status == RegionRouteStatus::Active ||
+                route->status == RegionRouteStatus::Migrating);
+    }
+
+    std::optional<RegionRoute> lookup(RegionID region) const {
+        return directory_.lookup(region);
+    }
+
+private:
+    RegionAuthority& authority_;
+    WorldRegionDirectory& directory_;
+};
+
+} // namespace dwe::world

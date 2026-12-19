@@ -1,3 +1,11 @@
+## 0.6.1 - Coordinated Region Migration
+
+- Added `RegionMigrationCoordinator` to synchronize `RegionAuthority` leases with `WorldRegionDirectory` routes.
+- Added epoch-aware authority transfer preflight and overflow protection.
+- Added directory preflight checks for initial assignment and migration commit.
+- Added tests for synchronized assignment, stale-owner fencing, failed migration when a target goes offline, retry after recovery, abort, and completion by a reserved draining target.
+- Documented the serialized single-threaded contract and the remaining distributed-system requirements.
+
 ## 0.6.0 - World Region Directory
 
 - Added `WorldRegionDirectory` mapping regions to server owners and monotonic lease epochs.
