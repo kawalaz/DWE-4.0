@@ -287,16 +287,15 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - mTLS CI now runs all matching tests using `ctest -R 'dwe_mtls.*_tests'`, including the control-plane manager test.
 - `ServerControlFrameDecoder::feed` accepts an optional per-call frame budget.
 - Both zero-payload and nonzero-payload completion paths enforce the effective per-call budget.
-- `OpenSslMtlsControlChannel::pump_read` accepts a remaining frame budget and limits the TLS read to at most 12 bytes per remaining frame. Since every DWSC frame requires at least a 12-byte header, this prevents a valid burst from exceeding the event batch and being treated as malformed input.
+- `ServerControlFrameDecoder::feed_some` consumes only the prefix needed to complete the remaining frame budget and reports the exact consumed byte count. The channel retains the unread suffix in a per-peer buffer capped by one 16 KiB TLS read, drains it before reading more, and clears it on close. This preserves throughput while preventing valid bursts from being treated as malformed input.
 - The manager passes its remaining per-poll frame budget to the channel.
-- Added decoder coverage for the per-call budget with two non-empty frames.
+- Added decoder coverage for strict per-call budgets and resumable prefix consumption across two non-empty frames.
 - Added an mTLS loopback burst test: 40 client-to-manager frames with a 16-frame event budget must drain across polls without disconnecting the authenticated peer.
 - The existing manager round-robin peer read order remains inherited from master.
 
 ### Current verification
-- Current branch head at this note: `7dae765213a42f9a2573c223d9a01d3b142a8230`.
-- Compare against master: ahead 12, behind 0.
-- Exact-head CI run must be checked before reporting build/test results. Earlier run #50480704543 belongs to an intermediate head and is not sufficient.
+- Current branch is `feature/tcp-mtls-control-plane-manager-sync`, based directly on master SHA `707f98bd31b7a3471e42604bea6223d422c0664a`; the original divergent branch remains untouched as a backup.
+- Re-check the exact current branch HEAD and matching CI run before reporting build/test results. Earlier runs #50480704543 and #50480855094 belong to intermediate heads and are not sufficient.
 - No local build has been run through this workflow; only GitHub Actions can currently establish CI results.
 - No PR has been created and no branch has been merged.
 
