@@ -464,14 +464,20 @@ int main() {
                                 check(client_channel.queue(burst_frame),
                                       "queue bounded inbound burst frame");
                             }
-                            std::size_t burst_received = 0;
                             for (int attempt = 0; attempt < 4000 &&
-                                 burst_received < burst_frame_count; ++attempt) {
+                                 client_channel.queued_frames() != 0; ++attempt) {
                                 const auto write_result = client_channel.pump_write();
                                 if (write_result.status == ControlChannelStatus::Error ||
                                     write_result.status == ControlChannelStatus::Closed ||
                                     write_result.status == ControlChannelStatus::ProtocolError)
                                     manager_transfer_failed = true;
+                            }
+                            check(!manager_transfer_failed && client_channel.queued_frames() == 0,
+                                  "flush the complete burst into the TCP stream");
+
+                            std::size_t burst_received = 0;
+                            for (int attempt = 0; attempt < 4000 &&
+                                 burst_received < burst_frame_count; ++attempt) {
                                 manager_events.clear();
                                 manager.poll(manager_events);
                                 for (const auto& event : manager_events) {
