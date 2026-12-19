@@ -379,3 +379,20 @@ The unit tests cover exact-capacity admission, one-byte overflow, an overflowing
 multi-packet batch, empty batches, empty packets, and oversized packets. These are
 local outbox admission tests; they do not establish end-to-end backpressure behavior
 for a production host or guarantee that a remote transport will accept admitted data.
+
+
+## Replication sequence rollback on outbox admission failure
+
+A replication batch reserves a monotonically increasing sequence when it is built.
+If bounded outbox admission rejects the complete batch, no packet from that batch is
+visible to the client. The publisher therefore releases the most recently allocated
+uncommitted sequence before returning the queue-full result. A subsequent build can
+retry the same logical state at the expected next sequence instead of creating a gap
+that would make an initialized client request a fresh snapshot.
+
+`ReplicationManager::discard_uncommitted()` only rolls back the current tail
+reservation and refuses to rewind a committed sequence or an earlier reservation.
+Both generic and region-scoped outbox publishers use it for rejected admission (and
+encoding failures). This relies on the documented serialized producer/consumer model;
+it is not a general concurrent reservation allocator. Direct transport sends that
+partially accept chunks still require the receiver's timeout/resync recovery path.
