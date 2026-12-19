@@ -76,6 +76,8 @@ public:
                       std::string server_name, dwe::core::SessionId* session = nullptr,
                       std::string* error = nullptr, bool* retryable = nullptr);
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
+    // Closes one session and emits its lifecycle event when applicable.
+    bool close_peer(dwe::core::SessionId session, std::vector<ControlPlaneEvent>& events);
     void close() noexcept;
 
     bool listening() const noexcept { return listener_.is_open(); }
