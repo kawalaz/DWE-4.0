@@ -783,8 +783,8 @@ int main() {
                 check(!unexpected_reauthentication && service_registry.size() == 0,
                       "removed desired peer is not automatically reconnected");
 
-                check(!reconnect_service.remove_peer(ServerID{10}),
-                      "reject invalid or empty peer-removal identity at API boundary");
+                check(!reconnect_service.remove_peer(ServerID{}),
+                      "reject an empty peer-removal identity at API boundary");
 
                 reconnect_service.stop();
                 reconnect_acceptor.close();
