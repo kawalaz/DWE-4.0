@@ -1,5 +1,6 @@
 #include "dwe/world/RegionMigrationCoordinator.h"
 #include "dwe/world/RegionRoutingBootstrap.h"
+#include "dwe/world/RegionRoutingAdmissionGate.h"
 
 #include <iostream>
 
