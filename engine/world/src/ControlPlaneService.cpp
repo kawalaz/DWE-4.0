@@ -322,6 +322,10 @@ void ControlPlaneService::run() noexcept {
                         case ControlPlaneEventKind::PeerDisconnected:
                             converted.kind = ControlPlaneServiceEventKind::PeerDisconnected;
                             break;
+                        case ControlPlaneEventKind::PeerConnectFailed:
+                            converted.kind = ControlPlaneServiceEventKind::PeerConnectFailed;
+                            converted.retryable = event.retryable;
+                            break;
                     }
                     const auto bytes = event_bytes(converted);
                     if (bytes > std::numeric_limits<std::size_t>::max() - batch_bytes) {
