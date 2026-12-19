@@ -12,6 +12,10 @@ The current DWEP handshake/session layer authenticates packets with a session ke
 
 This milestone adds a bounded, staged region-state handoff primitive on top of the existing DWRP replication and 0.6.1 region migration control plane.
 
+## Ordered server-side authority publication
+
+`queue_region_authority_update()` admits DWLU into the same bounded per-client `ReplicationOutbox` used by region snapshots. The host must enqueue the authority update and the successor's first snapshot on the same serialized world thread, using the same `ReplicationPriority` lane; FIFO ordering within that lane then preserves DWLU-before-snapshot when the outbox is later flushed to reliable-ordered `WorldSync`. Do not mix direct `Server::send` publication with deferred outbox publication for the same handoff stream. The queue helper still relies on the host to commit the durable lease first and enumerate interested clients. The unit test verifies both packets and their order in the outbox; this is not yet a production host orchestration loop or a real-network end-to-end migration test.
+
 ## Region state handoff (0.7.0)
 
 `RegionStateTransfer.h` defines a versioned binary snapshot payload for one region. A source snapshot carries the region, source server, source ownership epoch and monotonic transfer sequence. Each entity record contains its stable ID, type, lifecycle, revision, transform, world/region/sector/cell identity. Process-local `EntityHandle` values are intentionally not transferred.
