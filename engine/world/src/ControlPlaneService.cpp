@@ -82,6 +82,7 @@ bool ControlPlaneService::start() {
     if (started_ || stopping_ || stopped_ || worker_exited_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
         service_limits_.max_command_bytes == 0 ||
+        service_limits_.max_desired_peer_bytes == 0 ||
         service_limits_.max_event_bytes == 0 ||
         service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
@@ -269,18 +270,39 @@ void ControlPlaneService::run() noexcept {
                         failed = true;
                         error = "desired outbound peer capacity is exhausted";
                     } else {
-                        desired_peers_[key] = DesiredPeer{
+                        DesiredPeer desired{
                             connect->host, connect->port, connect->server_name};
-                        failed = !control_plane_->connect_peer(
-                            connect->host, connect->port, connect->expected_server,
-                            connect->server_name, &session, &error, &retryable);
-                        if (!failed) {
-                            outbound_sessions_[key] = session;
-                            reconnect_policy_.forget(connect->expected_server);
-                        } else if (retryable) {
-                            reconnect_policy_.schedule_retry(connect->expected_server);
+                        std::size_t retained_bytes = sizeof(DesiredPeer) + sizeof(std::uint64_t);
+                        const auto existing = desired_peers_.find(key);
+                        const auto old_bytes = existing == desired_peers_.end()
+                            ? 0u
+                            : sizeof(DesiredPeer) + sizeof(std::uint64_t) +
+                                  existing->second.host.capacity() +
+                                  existing->second.server_name.capacity();
+                        const bool valid_bytes =
+                            checked_add(retained_bytes, desired.host.capacity(), retained_bytes) &&
+                            checked_add(retained_bytes, desired.server_name.capacity(), retained_bytes);
+                        if (!valid_bytes || old_bytes > desired_peer_bytes_ ||
+                            retained_bytes > service_limits_.max_desired_peer_bytes ||
+                            desired_peer_bytes_ - old_bytes >
+                                service_limits_.max_desired_peer_bytes - retained_bytes) {
+                            failed = true;
+                            error = "desired outbound endpoint memory budget is exhausted";
                         } else {
-                            reconnect_policy_.forget(connect->expected_server);
+                            desired_peer_bytes_ -= old_bytes;
+                            desired_peer_bytes_ += retained_bytes;
+                            desired_peers_[key] = std::move(desired);
+                            failed = !control_plane_->connect_peer(
+                                connect->host, connect->port, connect->expected_server,
+                                connect->server_name, &session, &error, &retryable);
+                            if (!failed) {
+                                outbound_sessions_[key] = session;
+                                reconnect_policy_.forget(connect->expected_server);
+                            } else if (retryable) {
+                                reconnect_policy_.schedule_retry(connect->expected_server);
+                            } else {
+                                reconnect_policy_.forget(connect->expected_server);
+                            }
                         }
                     }
                     rejected.server = connect->expected_server;
@@ -420,6 +442,7 @@ void ControlPlaneService::run() noexcept {
         worker_failed = true;
     }
     desired_peers_.clear();
+    desired_peer_bytes_ = 0;
     outbound_sessions_.clear();
     reconnect_policy_.clear();
 
