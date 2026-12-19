@@ -141,3 +141,10 @@ The dispatcher now exposes authenticated outbound helpers for ACK, NACK, STATUS,
 Inbound ACK/NACK/STATUS messages are delivered to a separate host control callback even when this endpoint is the sender and has no inbound snapshot receiver state for that transfer. ABORT is routed to that callback when no inbound receiver exists; otherwise it is delivered to the active transfer callback and releases its local reservation. Control message sequence numbers are strictly increasing per (session, transfer ID), and the sequence tracking tables have an explicit configured capacity. Replay or capacity exhaustion rejects the message. Session teardown and transfer expiry clear associated sequence entries.
 
 This adds protocol transport primitives, not the complete handoff transaction: the host callback still owns source-side transfer state, coordinator transitions, ACK/NACK policy, and retry decisions. The dispatcher does not infer that a queued ACK means the remote side committed state.
+
+
+### Replication delta payload codec
+
+`RegionHandoffReplicationCodec` defines a bounded, versioned binary representation for `ReplicationKind::Delta` batches. It carries entity updates (identity, type, lifecycle, revision, position and velocity) plus despawn IDs. Encoding and decoding reject invalid IDs/types/revisions, non-finite state, duplicate IDs, update/despawn collisions, oversized counts/payloads, malformed headers, and trailing bytes. Helpers add/read the 64-bit sequence prefix required by the DWHT `FinalDelta` payload.
+
+This provides a concrete serialization boundary for the host to pass decoded `ReplicationBatch` values into `RegionHandoffCoordinator::apply_final_delta`. It does not itself call the coordinator, freeze the source, stage/activate target state, or commit authority; those operations still require host-owned callbacks and an agreed authority-fencing model across server processes.
