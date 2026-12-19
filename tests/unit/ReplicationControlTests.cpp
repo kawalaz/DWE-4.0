@@ -48,19 +48,19 @@ int main() {
     check(tracker.note_sent(ClientID{7}, 1, true), "snapshot recorded");
     check(!tracker.acknowledge(ClientID{7}, 2), "ack beyond sent sequence rejected");
     check(tracker.acknowledge(ClientID{7}, 1), "snapshot application acknowledged");
-    check(!tracker.snapshot_required(7), "snapshot requirement cleared after app ack");
+    check(!tracker.snapshot_required(ClientID{7}), "snapshot requirement cleared after app ack");
     check(tracker.note_sent(ClientID{7}, 2, false), "delta recorded");
     check(tracker.acknowledge(ClientID{7}, 2), "delta acknowledged");
     check(tracker.last_acknowledged(ClientID{7}) == 2, "last application ack tracked");
     check(!tracker.note_sent(ClientID{7}, 2, false), "duplicate sent sequence rejected");
     check(tracker.request_resync(ClientID{7}, 3), "client can request next-sequence resync");
-    check(tracker.snapshot_required(7), "resync request requires fresh snapshot");
+    check(tracker.snapshot_required(ClientID{7}), "resync request requires fresh snapshot");
     check(tracker.note_sent(ClientID{7}, 3, true), "replacement snapshot recorded");
     check(tracker.acknowledge(ClientID{7}, 3), "replacement snapshot acknowledged");
-    check(!tracker.snapshot_required(7), "replacement snapshot clears resync state");
+    check(!tracker.snapshot_required(ClientID{7}), "replacement snapshot clears resync state");
     check(!tracker.request_resync(ClientID{999}, 1), "unknown client cannot request resync");
     check(tracker.remove_client(ClientID{7}), "client removed");
-    check(tracker.snapshot_required(7), "removed client is treated as unknown");
+    check(tracker.snapshot_required(ClientID{7}), "removed client is treated as unknown");
 
     if (failures != 0) {
         std::cerr << failures << " failure(s)\n";
