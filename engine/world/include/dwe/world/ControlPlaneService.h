@@ -38,7 +38,8 @@ enum class ControlPlaneServiceEventKind : std::uint8_t {
     PeerDisconnected,
     PeerConnectFailed,
     CommandRejected,
-    WorkerFailed
+    WorkerFailed,
+    PeerRemoved
 };
 
 struct ControlPlaneServiceEvent {
@@ -77,6 +78,8 @@ public:
     bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
                       std::string server_name = {});
     bool queue(dwe::core::SessionId session, ServerControlFrame frame);
+    // Removes a desired peer and cancels reconnects; true means command queued.
+    bool remove_peer(ServerID server);
 
     // Drains up to max_events in FIFO order. Returns immediately.
     std::vector<ControlPlaneServiceEvent> drain_events(std::size_t max_events);
@@ -97,7 +100,8 @@ private:
         std::uint16_t port{0};
         std::string server_name;
     };
-    using Command = std::variant<ConnectCommand, QueueCommand>;
+    struct RemovePeerCommand { ServerID server{}; };
+    using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand>;
 
     void run() noexcept;
     bool push_command(Command command);
