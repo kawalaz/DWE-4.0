@@ -51,12 +51,12 @@ public:
  }
 };
 class ReplicationOutbox {
- struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::chrono::steady_clock::time_point last{};};
+ struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::chrono::steady_clock::time_point last{};};
  std::unordered_map<std::uint64_t,Client>clients_;
 public:
- bool configure(ClientID id,double bytes_per_second,double burst){if(!id||bytes_per_second<0||burst<dwe::core::kMaxChannelDataSize)return false;auto&c=clients_[id.value];c.rate=bytes_per_second;c.burst=burst;c.tokens=burst;c.last=std::chrono::steady_clock::now();return true;}
- bool enqueue(ClientID id,ReplicationPriority p,std::vector<std::uint8_t>d){auto i=clients_.find(id.value);if(i==clients_.end()||d.empty()||d.size()>dwe::core::kMaxChannelDataSize)return false;i->second.q[std::size_t(p)].push_back(std::move(d));return true;}
- std::vector<std::vector<std::uint8_t>> drain(ClientID id,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){std::vector<std::vector<std::uint8_t>>out;auto i=clients_.find(id.value);if(i==clients_.end())return out;auto&c=i->second;auto dt=std::chrono::duration<double>(now-c.last).count();if(dt>0){c.tokens=std::min(c.burst,c.tokens+dt*c.rate);c.last=now;}while(out.size()<max_packets){bool found=false;for(auto&q:c.q)if(!q.empty()){auto size=q.front().size();if(c.tokens<double(size))return out;c.tokens-=double(size);out.push_back(std::move(q.front()));q.pop_front();found=true;break;}if(!found)break;}return out;}
+ bool configure(ClientID id,double bytes_per_second,double burst,std::size_t max_queued_bytes=4u<<20){if(!id||bytes_per_second<0||burst<dwe::core::kMaxChannelDataSize||max_queued_bytes<dwe::core::kMaxChannelDataSize)return false;auto&c=clients_[id.value];c.rate=bytes_per_second;c.burst=burst;c.tokens=burst;c.max_queued_bytes=max_queued_bytes;c.last=std::chrono::steady_clock::now();return true;}
+ bool enqueue(ClientID id,ReplicationPriority p,std::vector<std::uint8_t>d){auto i=clients_.find(id.value);if(i==clients_.end()||d.empty()||d.size()>dwe::core::kMaxChannelDataSize||d.size()>i->second.max_queued_bytes-i->second.queued_bytes)return false;i->second.queued_bytes+=d.size();i->second.q[std::size_t(p)].push_back(std::move(d));return true;}
+ std::vector<std::vector<std::uint8_t>> drain(ClientID id,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){std::vector<std::vector<std::uint8_t>>out;auto i=clients_.find(id.value);if(i==clients_.end())return out;auto&c=i->second;auto dt=std::chrono::duration<double>(now-c.last).count();if(dt>0){c.tokens=std::min(c.burst,c.tokens+dt*c.rate);c.last=now;}while(out.size()<max_packets){bool found=false;for(auto&q:c.q)if(!q.empty()){auto size=q.front().size();if(c.tokens<double(size))return out;c.tokens-=double(size);c.queued_bytes-=size;out.push_back(std::move(q.front()));q.pop_front();found=true;break;}if(!found)break;}return out;}
  std::size_t queued(ClientID id)const{auto i=clients_.find(id.value);if(i==clients_.end())return 0;std::size_t n=0;for(auto&q:i->second.q)n+=q.size();return n;}
 };
 enum class MigrationPhase:std::uint8_t{Idle,Prepared,Frozen,Committed,Activated,Aborted};
