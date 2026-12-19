@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 if (!(Test-Path $Server)) { throw "Server executable not found: $Server" }
 if (!(Test-Path $Loadgen)) { throw "Loadgen executable not found: $Loadgen" }
 $log = Join-Path $PWD "udp-replication-server.log"
-$proc = Start-Process -FilePath $Server -ArgumentList @("$Port","2200","--no-echo","--stats-interval","5") -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+$proc = Start-Process -FilePath $Server -ArgumentList @("$Port","2200","--stats-interval","5") -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 try {
  Start-Sleep -Seconds 2
  foreach ($n in @(128,500,2000)) {
