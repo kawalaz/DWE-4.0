@@ -105,7 +105,9 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
         return {ControlChannelStatus::WantWrite, 0, 0, result.ssl_error, result.native_error};
     if (result.status == MtlsIoStatus::Closed) {
         const bool partial = decoder_.has_partial_frame();
-        close();
+        if (partial) close();
+        // Keep the TLS object alive on a clean close_notify. The manager must
+        // complete the reciprocal close_notify exchange before releasing the socket.
         return {partial ? ControlChannelStatus::ProtocolError : ControlChannelStatus::Closed,
                 0, 0, result.ssl_error, result.native_error};
     }
