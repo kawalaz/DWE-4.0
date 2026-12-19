@@ -1126,3 +1126,26 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Test commit: ee7bb03eb09ce91b0f17658935685a1316100f05. Architecture documentation
   commit: 3720e12afd5244a473b2d1462ea3791211067f86. Exact-head CI pending; no local
   build was run. Branch remains feature/mtls-control-plane-service; master untouched.
+
+## 2026-12-20 update — server-coordinated resync over loopback UDP
+
+- Verified CI run #997 (`50552025230`) for prior HEAD
+  `cfc56b82fa2fa93175ea991660536c2f1b9aa3f2`: success.
+- Extended `tests/integration/ReplicationTransportTests.cpp` to cover the
+  full server-coordinated recovery path over authenticated loopback UDP:
+  client Control-channel `ResyncRequest`, server
+  `ReplicationSessionCoordinator::handle_message`, replacement snapshot,
+  delayed pre-resync delta rejection, replacement-snapshot application ACK,
+  and acceptance of the next contiguous delta.
+- The stale-delta assertion verifies that the delayed packet is actually received,
+  does not invoke the application callback, and does not change the replacement
+  snapshot sequence or client world state. The follow-up delta must advance the
+  baseline by exactly one.
+- Updated `docs/architecture/world-replication.md` with the test scope and limits.
+- Commits: `5ccc6594589ae097b3e1e6940ebb77df1ffaadda` (stale delta scenario),
+  `4d56974a02329997b335bbdd9f3c2e34738fc070` (contiguous delta),
+  `a4f6607b9fb542e5fe5746b3f52be97e8c8a8049` (architecture documentation),
+  and `98c302c10782f49bc9c11f933879965b2bd5adcd` (tightened delivery/count assertions).
+- Exact-HEAD CI is pending; no local build was run. Branch remains
+  `feature/mtls-control-plane-service`; no PR or merge was created and
+  `master` remains untouched.
