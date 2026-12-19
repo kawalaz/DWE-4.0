@@ -1,4 +1,5 @@
 #include "dwe/world/ReplicationClientReceiver.h"
+#include "dwe/world/RegionReplicationClientReceiver.h"
 
 #include <iostream>
 #include <vector>
@@ -125,6 +126,87 @@ int main() {
     check(uninitialized.accept(message, [](const ReplicationBatch&) { return true; }) ==
               ReplicationReceiveStatus::PendingOrRejected,
           "delta cannot initialize an empty receiver");
+
+
+    // Region envelope validation must happen before the ordinary DWRP assembler.
+    RegionReplicationClientReceiver region_receiver(42, RegionID{7}, 11);
+    ReplicationBatch region_snapshot;
+    region_snapshot.kind = ReplicationKind::Snapshot;
+    region_snapshot.sequence = 1;
+    ReplicatedEntity region_entity;
+    region_entity.id = {700};
+    region_entity.type = EntityType::Actor;
+    region_entity.state.revision = 1;
+    region_snapshot.entities.push_back(region_entity);
+    const auto region_chunks = BinaryReplicationCodec::encode(region_snapshot);
+    std::vector<std::uint8_t> region_wire;
+    check(RegionReplicationEnvelopeCodec::encode(RegionID{7}, 10, region_chunks.front(), region_wire),
+          "old epoch envelope encodes");
+    message.session_id = 42;
+    message.channel = dwe::core::ChannelId::WorldSync;
+    message.data = region_wire;
+    check(region_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              RegionReplicationReceiveStatus::RejectedRegionOrEpoch,
+          "stale ownership epoch rejected");
+    check(region_receiver.pending_batches() == 0,
+          "stale envelope never reaches the chunk assembler");
+    check(RegionReplicationEnvelopeCodec::encode(RegionID{8}, 11, region_chunks.front(), region_wire),
+          "wrong region envelope encodes");
+    message.data = region_wire;
+    check(region_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              RegionReplicationReceiveStatus::RejectedRegionOrEpoch,
+          "wrong region rejected");
+    check(RegionReplicationEnvelopeCodec::encode(RegionID{7}, 11, region_chunks.front(), region_wire),
+          "current region epoch envelope encodes");
+    message.data = region_wire;
+    check(region_receiver.accept(message, [](const ReplicationBatch& batch) {
+              return batch.sequence == 1 && batch.entities.size() == 1;
+          }) == RegionReplicationReceiveStatus::Applied,
+          "current region epoch snapshot applies");
+    check(region_receiver.last_applied_sequence() == 1,
+          "region receiver tracks applied sequence");
+    const auto region_ack = region_receiver.acknowledgement();
+    check(region_ack && region_ack->sequence == 1,
+          "region receiver exposes application acknowledgement");
+
+    // A transfer changes the expected epoch and clears incomplete chunks and sequence state.
+    ReplicationBatch fragmented_region_snapshot;
+    fragmented_region_snapshot.kind = ReplicationKind::Snapshot;
+    fragmented_region_snapshot.sequence = 2;
+    for (std::uint64_t id = 1; id <= 180; ++id) {
+        ReplicatedEntity entity;
+        entity.id = {1000 + id};
+        entity.type = EntityType::Actor;
+        entity.state.revision = 1;
+        entity.state.position = {double(id), 0, 0};
+        fragmented_region_snapshot.entities.push_back(entity);
+    }
+    const auto fragmented_region_chunks = BinaryReplicationCodec::encode(fragmented_region_snapshot);
+    check(fragmented_region_chunks.size() > 1, "region snapshot is fragmented");
+    check(RegionReplicationEnvelopeCodec::encode(RegionID{7}, 11,
+              fragmented_region_chunks.front(), region_wire),
+          "current epoch fragment envelope encodes");
+    message.data = region_wire;
+    check(region_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              RegionReplicationReceiveStatus::PendingOrRejected,
+          "current epoch fragment is buffered");
+    check(region_receiver.pending_batches() == 1, "current epoch fragment occupies assembler");
+    check(region_receiver.update_authority(RegionID{7}, 12),
+          "receiver accepts a newer ownership epoch");
+    check(region_receiver.pending_batches() == 0 && region_receiver.pending_bytes() == 0,
+          "epoch change clears buffered old-owner fragments");
+    check(region_receiver.last_applied_sequence() == 0 && !region_receiver.initialized(),
+          "epoch change resets old replication baseline");
+    check(region_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              RegionReplicationReceiveStatus::RejectedRegionOrEpoch,
+          "queued old-owner packet rejected after epoch change");
+    check(RegionReplicationEnvelopeCodec::encode(RegionID{7}, 12,
+              region_chunks.front(), region_wire),
+          "new epoch envelope encodes");
+    message.data = region_wire;
+    check(region_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              RegionReplicationReceiveStatus::Applied,
+          "new owner snapshot initializes receiver");
 
     if (failures) {
         std::cerr << failures << " failure(s)\n";
