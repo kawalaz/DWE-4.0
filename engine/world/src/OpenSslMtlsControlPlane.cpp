@@ -55,7 +55,12 @@ bool OpenSslMtlsControlPlane::connect_peer(
     if (error) error->clear();
     if (session) *session = 0;
     const int verify_mode = client_context_ ? SSL_CTX_get_verify_mode(client_context_) : 0;
-    if (!client_context_ || (verify_mode & SSL_VERIFY_PEER) == 0 ||
+    const bool client_identity_ready = client_context_ &&
+        SSL_CTX_get0_certificate(client_context_) != nullptr &&
+        SSL_CTX_get0_privatekey(client_context_) != nullptr &&
+        SSL_CTX_check_private_key(client_context_) == 1;
+    if (!client_context_ || !client_identity_ready ||
+        (verify_mode & SSL_VERIFY_PEER) == 0 ||
         host.empty() || port == 0 || !expected_server ||
         limits_.max_peers == 0 || peers_.size() >= limits_.max_peers ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
