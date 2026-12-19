@@ -167,6 +167,10 @@ ControlPlaneServiceHealth ControlPlaneService::health() const {
     snapshot.pending_command_bytes = pending_command_bytes_;
     snapshot.queued_events = events_.size();
     snapshot.pending_event_bytes = pending_event_bytes_;
+    snapshot.command_admission_rejections = command_admission_rejections_;
+    snapshot.command_execution_rejections = command_execution_rejections_;
+    snapshot.event_queue_high_watermark = event_queue_high_watermark_;
+    snapshot.event_bytes_high_watermark = event_bytes_high_watermark_;
     snapshot.desired_peers = published_desired_peers_;
     snapshot.active_desired_peers = published_active_desired_peers_;
     snapshot.reconnect_attempts = published_reconnect_attempts_;
@@ -219,8 +223,10 @@ bool ControlPlaneService::push_command(Command command) {
         if (!started_ || stopping_ || stopped_ || worker_exited_ ||
             pending_command_count_ >= service_limits_.command_capacity ||
             bytes > service_limits_.max_command_bytes ||
-            pending_command_bytes_ > service_limits_.max_command_bytes - bytes)
+            pending_command_bytes_ > service_limits_.max_command_bytes - bytes) {
+            ++command_admission_rejections_;
             return false;
+        }
         commands_.push_back(std::move(command));
         pending_command_bytes_ += bytes;
         ++pending_command_count_;
@@ -410,12 +416,19 @@ void ControlPlaneService::run() noexcept {
                         ? pending_command_bytes_ - retained_command_bytes : 0;
                     if (pending_command_count_ > 0) --pending_command_count_;
                     if (failed || rejected.kind == ControlPlaneServiceEventKind::PeerRemoved) {
-                        if (failed) rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
+                        if (failed) {
+                            ++command_execution_rejections_;
+                            rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
+                        }
                         const auto bytes = event_bytes(rejected);
                         if (events_.size() < service_limits_.event_capacity &&
                             bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
                             pending_event_bytes_ += bytes;
                             events_.push_back(std::move(rejected));
+                            event_queue_high_watermark_ = std::max(
+                                event_queue_high_watermark_, events_.size());
+                            event_bytes_high_watermark_ = std::max(
+                                event_bytes_high_watermark_, pending_event_bytes_);
                         } else {
                             worker_failed = true;
                         }
@@ -640,6 +653,10 @@ void ControlPlaneService::run() noexcept {
                     pending_event_bytes_ += batch_bytes;
                     for (auto& event : converted_batch)
                         events_.push_back(std::move(event));
+                    event_queue_high_watermark_ = std::max(
+                        event_queue_high_watermark_, events_.size());
+                    event_bytes_high_watermark_ = std::max(
+                        event_bytes_high_watermark_, pending_event_bytes_);
                 }
             }
         }
@@ -681,6 +698,10 @@ void ControlPlaneService::run() noexcept {
             if (bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
                 pending_event_bytes_ += bytes;
                 events_.push_back(std::move(failure));
+                event_queue_high_watermark_ = std::max(
+                    event_queue_high_watermark_, events_.size());
+                event_bytes_high_watermark_ = std::max(
+                    event_bytes_high_watermark_, pending_event_bytes_);
             }
         }
         worker_exited_ = true;
