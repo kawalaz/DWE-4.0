@@ -80,9 +80,13 @@ class ServerControlFrameDecoder {
 public:
     explicit ServerControlFrameDecoder(ServerControlFrameLimits limits = {}) : limits_(limits) {}
 
-    bool feed(std::span<const std::uint8_t> input, std::vector<ServerControlFrame>& completed) {
+    bool feed(std::span<const std::uint8_t> input, std::vector<ServerControlFrame>& completed,
+              std::size_t max_frames_this_feed = 0) {
         using namespace server_control_frame_detail;
-        if (failed_ || limits_.max_frame_bytes == 0 || limits_.max_frames_per_feed == 0) return false;
+        const auto frame_limit = max_frames_this_feed == 0
+            ? limits_.max_frames_per_feed
+            : std::min(limits_.max_frames_per_feed, max_frames_this_feed);
+        if (failed_ || limits_.max_frame_bytes == 0 || frame_limit == 0) return false;
 
         std::size_t offset = 0;
         std::size_t produced = 0;
@@ -109,7 +113,7 @@ public:
                 payload_.clear();
                 payload_.reserve(expected_payload_);
                 if (expected_payload_ == 0) {
-                    if (produced >= limits_.max_frames_per_feed) {
+                    if (produced >= frame_limit) {
                         failed_ = true;
                         return false;
                     }
