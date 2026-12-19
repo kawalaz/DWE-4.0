@@ -398,3 +398,10 @@ it is not a general concurrent reservation allocator. Direct transport sends tha
 partially accept chunks still require the receiver's timeout/resync recovery path.
 
 The sequence rollback regression also covers codec failure before outbox admission. If an entity transform cannot be represented by the wire quantization ranges, encoding throws and the publisher releases the tail reservation while leaving the outbox untouched. After the invalid state is corrected, the next snapshot can use the same sequence and be admitted normally. This applies to the queued publisher path; direct transport partial-send failures still require receiver timeout/resync recovery.
+
+
+## Multiple outstanding replication sequence reservations
+
+ReplicationManager permits more than one batch to be built before earlier batches are committed, but its sequence allocator and revision baseline are owned by one serialized producer thread. discard_uncommitted() may release only the current tail reservation: an older reservation cannot be rewound while a newer one exists. After the tail is discarded, the same sequence can be allocated again; an earlier outstanding batch can still commit, followed by the replacement tail batch.
+
+commit() rejects any sequence at or below the last committed sequence. Thus a newer outstanding batch may complete first, but a later completion of an older batch cannot roll the committed sequence or revision baseline backwards. Duplicate commits are rejected. This is ordering protection, not concurrent thread safety or an out-of-order delivery protocol: callers must serialize build, discard, and commit, and should avoid allowing a newer batch to become visible if an older batch is still expected to be committed first.
