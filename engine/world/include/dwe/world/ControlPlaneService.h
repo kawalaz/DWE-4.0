@@ -22,6 +22,8 @@ struct ControlPlaneServiceLimits {
     std::size_t max_command_bytes{8u * 1024u * 1024u};
     // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
     std::size_t event_capacity{2048};
+    // Aggregate retained event memory, including frame payloads and bounded messages.
+    std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
 };
 
@@ -86,6 +88,9 @@ private:
     void run() noexcept;
     bool push_command(Command command);
     static std::size_t command_bytes(const Command& command) noexcept;
+    static std::size_t event_bytes(const ControlPlaneServiceEvent& event) noexcept;
+    std::size_t manager_event_reserve_bytes() const noexcept;
+    std::size_t command_event_reserve_bytes() const noexcept;
 
     std::unique_ptr<OpenSslMtlsControlPlane> control_plane_;
     ControlPlaneServiceLimits service_limits_;
@@ -98,6 +103,7 @@ private:
     // Counts queued plus worker-owned commands, matching command_capacity semantics.
     std::size_t pending_command_count_{0};
     std::deque<ControlPlaneServiceEvent> events_;
+    std::size_t pending_event_bytes_{0};
     std::thread worker_;
     bool started_{false};
     bool stopping_{false};
