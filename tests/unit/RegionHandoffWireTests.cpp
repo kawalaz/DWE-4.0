@@ -5,6 +5,15 @@
 
 using namespace dwe::world;
 
+class TestAuthenticatedServerTransport final : public IAuthenticatedServerTransport {
+public:
+    std::optional<AuthenticatedServerPeer> authenticated_peer(dwe::core::SessionId session) const override {
+        const auto it = identities.find(session);
+        return it == identities.end() ? std::nullopt : std::optional<AuthenticatedServerPeer>(it->second);
+    }
+    std::unordered_map<dwe::core::SessionId, AuthenticatedServerPeer> identities;
+};
+
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
@@ -100,22 +109,30 @@ int main() {
           "enforce per-frame byte limit");
 
     RegionHandoffPeerDirectory peers({20}, 2);
-    check(peers.bind_authenticated(100, {10}), "bind authenticated peer session");
-    check(!peers.bind_authenticated(100, {11}), "reject duplicate session binding");
-    check(!peers.bind_authenticated(101, {10}), "reject duplicate peer binding");
-    check(!peers.bind_authenticated(102, {20}), "reject local server as peer");
+    TestAuthenticatedServerTransport transport;
+    check(!peers.bind_from_transport(100, transport), "fail closed when transport has no verified identity");
+    transport.identities.emplace(100, AuthenticatedServerPeer{100, {10}});
+    check(peers.bind_from_transport(100, transport), "bind identity supplied by authenticated transport");
+    check(!peers.bind_from_transport(100, transport), "reject duplicate session binding");
+    transport.identities.emplace(101, AuthenticatedServerPeer{101, {10}});
+    check(!peers.bind_from_transport(101, transport), "reject duplicate peer binding");
+    transport.identities.emplace(102, AuthenticatedServerPeer{102, {20}});
+    check(!peers.bind_from_transport(102, transport), "reject local server as peer");
+    transport.identities.emplace(104, AuthenticatedServerPeer{999, {11}});
+    check(!peers.bind_from_transport(104, transport), "reject identity for a different session");
     check(peers.peer_for(100) == ServerID{10}, "resolve peer by authenticated session");
     check(peers.validate_inbound(100, manifest), "accept matching authenticated sender and target");
 
     auto forged = manifest;
     forged.sender = {11};
-    check(!peers.validate_inbound(100, forged), "reject claimed sender that differs from session identity");
+    check(!peers.validate_inbound(100, forged), "reject claimed sender that differs from transport identity");
     forged = manifest;
     forged.target = {99};
     check(!peers.validate_inbound(100, forged), "reject frame addressed to another server");
-    check(!peers.bind_authenticated(103, {12}), "enforce peer table capacity");
+    transport.identities.emplace(103, AuthenticatedServerPeer{103, {12}});
+    check(!peers.bind_from_transport(103, transport), "enforce peer table capacity");
     check(peers.unbind(100) && !peers.peer_for(100), "unbind peer session");
-    check(peers.bind_authenticated(103, {12}), "reuse capacity after unbind");
+    check(peers.bind_from_transport(103, transport), "reuse capacity after unbind");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff wire tests: PASS\n";
