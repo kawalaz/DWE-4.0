@@ -71,10 +71,10 @@ int main() {
     check(migration.is_authority({5}, {2}, 2),
           "abort preserves current authority and epoch");
 
-    check(directory.set_server_availability({1}, ServerAvailability::Draining),
-          "target enters draining state");
     check(migration.begin_migration({5}, {2}, {1}, 2),
-          "draining target reservation accepted only after it was online");
+          "begin migration while target is online");
+    check(directory.set_server_availability({1}, ServerAvailability::Draining),
+          "reserved target enters draining state");
     check(migration.commit_migration({5}, {2}, {1}, 2),
           "reserved draining target can complete migration");
     check(migration.is_authority({5}, {1}, 3), "draining target becomes authority");
