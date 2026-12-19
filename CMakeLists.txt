@@ -179,3 +179,7 @@ add_test(NAME dwe_world_replication_tests COMMAND dwe_world_replication_tests)
 add_executable(dwe_replication_wire_tests tests/unit/ReplicationWireTests.cpp)
 target_link_libraries(dwe_replication_wire_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_wire_tests COMMAND dwe_replication_wire_tests)
+
+add_executable(dwe_replication_receiver_tests tests/unit/ReplicationClientReceiverTests.cpp)
+target_link_libraries(dwe_replication_receiver_tests PRIVATE dwe_world)
+add_test(NAME dwe_replication_receiver_tests COMMAND dwe_replication_receiver_tests)
