@@ -495,8 +495,8 @@ void ControlPlaneService::run() noexcept {
                             }
                         }
                         rejected.message = "TLS contexts rotated; scheduled graceful retirement of " +
-                            std::to_string(scheduled_outbound) + " outbound and " +
-                            std::to_string(scheduled_inbound) + " inbound authenticated session(s) after " +
+                            std::to_string(scheduled_outbound) + " authenticated outbound session(s) and " +
+                            std::to_string(scheduled_inbound) + " authenticated inbound session(s) after " +
                             std::to_string(service_limits_.tls_rotation_grace_period.count()) +
                             " ms grace period";
                     }
