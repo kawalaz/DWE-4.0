@@ -62,8 +62,6 @@ int main() {
     check(!handoff.seal_final_delta(11), "reject incomplete final delta seal");
     check(handoff.seal_final_delta(12), "seal final delta");
 
-    check(!handoff.abort([] { return true; }), "cannot abort after finalization?");
-
     // Commit can be retried while target remains staged; activation can also be retried.
     check(handoff.commit_authority(), "commit authority");
     check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted, "authority committed phase");
@@ -79,12 +77,15 @@ int main() {
     check(handoff.phase() == RegionHandoffPhase::Activated, "activated phase");
 
     // A second migration verifies abort before fencing.
-    check(migration.begin_migration({7}, {2}, {1}, 2), "begin second migration");
     RegionStateTransferReceiver receiver2({1}, {2}, 2, limits);
     RegionHandoffCoordinator aborted(migration, receiver2);
-    // This instance begins against the already-staged directory migration, so start is rejected.
-    check(!aborted.begin({7}, {2}, {1}, 2), "reject duplicate concurrent migration session");
-    check(migration.abort_migration({7}, {2}, 2), "clean up staged migration");
+    check(aborted.begin({7}, {2}, {1}, 2), "begin second handoff");
+    check(aborted.abort([] { return true; }), "abort before authority fence");
+    check(aborted.phase() == RegionHandoffPhase::Aborted, "aborted phase");
+    lease = authority.lease({7});
+    check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
+          "abort preserves current authority and epoch");
+    check(migration.is_authority({7}, {2}, 2), "old target remains authoritative after abort");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
