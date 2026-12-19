@@ -74,8 +74,7 @@ X509_CRL* make_revocation_list(X509* ca, EVP_PKEY* ca_key, X509* revoked_certifi
         X509_CRL_set_version(crl, 1) == 1 &&
         X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca)) == 1 &&
         X509_gmtime_adj(X509_CRL_getm_lastUpdate(crl), -60) != nullptr &&
-        X509_gmtime_adj(X509_CRL_getm_nextUpdate(crl), 3600) != nullptr &&
-        ASN1_INTEGER_set(X509_REVOKED_get0_serialNumber(revoked), 2) == 1;
+        X509_gmtime_adj(X509_CRL_getm_nextUpdate(crl), 3600) != nullptr;
     // The revoked entry owns a copy of the certificate serial and an explicit
     // revocation timestamp; the CRL is signed by the issuing CA.
     ASN1_INTEGER* serial = revoked_certificate
