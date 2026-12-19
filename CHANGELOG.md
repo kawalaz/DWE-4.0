@@ -2,9 +2,9 @@
 
 - Added a bounded, versioned DWHT frame codec for handoff manifests, snapshot chunks, final deltas, ACK/NACK, abort and status messages.
 - Bound each frame to explicit source/target server IDs, region, source ownership epoch, transfer ID and monotonic message sequence; malformed, truncated, oversized and unsupported frames are rejected.
-- Added a bounded authenticated-session-to-server peer directory. Inbound identity is checked against the session binding, and outbound handoff messages use the existing authenticated reliable-ordered WorldSync channel.
+- Added a fail-closed authenticated-transport identity contract. The peer directory can bind a session only when a trusted transport adapter supplies a verified server identity; the plain DWEP/UDP server does not implement this contract.
 - Added tests for round-trip encoding, invalid headers and payloads, size limits, peer identity spoofing, duplicate bindings and session removal.
-- Security boundary: the host must authenticate server credentials before calling `bind_authenticated`. DWEP authenticates the established session but the existing player-login flow does not itself establish a server identity. The handoff codec and peer directory do not add mutual TLS, encryption, durable delivery, consensus or crash recovery.
+- Security boundary: no mutual-authentication transport implementation is included yet. `IAuthenticatedServerTransport` is an integration contract for a future mTLS or equivalent vetted transport; the current DWEP/UDP server fails closed and cannot bind handoff peers. The existing player-login flow is not server authentication. No encryption, durable delivery, consensus or crash recovery is claimed.
 
 ## 0.8.0 - Coordinated Region Handoff
 
