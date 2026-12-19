@@ -135,6 +135,27 @@ durable world-state recovery, a globally consistent snapshot, or automatic retry
 rejected regions. The host controls page size, scheduling, retry policy and startup
 readiness.
 
+## Region routing startup readiness gate
+
+`RegionRoutingBootstrap.h` drives `RegionMigrationCoordinator::reconcile_page`
+with bounded work per host update. Its page size is limited by the authority-store
+hard cap; `max_pages_per_advance` bounds how much startup reconciliation runs in
+one call so the host can interleave other control-plane work.
+
+The host must keep region-serving admission closed until
+`RegionRoutingBootstrapStatus::ready()` becomes true. Ready is published only after
+the full keyset scan completes and every lease in the scan has been reconciled.
+Unknown/unregistered owners fail the gate; a bounded sample of rejected region IDs
+is retained for diagnostics. Authority read failures and malformed/non-progressing
+page results also fail closed. Call `start()` to explicitly reset and retry a scan.
+
+Ready means the local routing directory has been rebuilt from the completed scan. It
+does not mean all owners are online, does not create world state, and does not imply a
+globally consistent cross-page snapshot. Offline owners remain represented as
+Unavailable. The host remains responsible for wiring this gate into actual listener,
+session and region-work admission; the bootstrap class does not start or stop network
+listeners itself.
+
 ## Real UDP DWRP replication benchmark
 
 Build Release and run:
