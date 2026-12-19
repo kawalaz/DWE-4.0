@@ -17,13 +17,19 @@ ControlPlaneService::~ControlPlaneService() { stop(); }
 
 bool ControlPlaneService::start() {
     std::lock_guard lock(mutex_);
+    const auto poll_events = plane_limits_.max_events_per_poll;
+    const auto peers = plane_limits_.max_peers;
     if (started_ || stopping_ || stopped_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
         service_limits_.poll_interval.count() <= 0 ||
-        plane_limits_.max_peers > (std::numeric_limits<std::size_t>::max() -
-                                   plane_limits_.max_events_per_poll) / 2 ||
+        peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
+        return false;
+    }
+    const auto manager_events = poll_events + 2 * peers;
+    if (manager_events > std::numeric_limits<std::size_t>::max() -
+                             service_limits_.command_capacity ||
         service_limits_.event_capacity <
-            plane_limits_.max_events_per_poll + 2 * plane_limits_.max_peers) {
+            service_limits_.command_capacity + manager_events) {
         return false;
     }
     started_ = true;
@@ -91,82 +97,95 @@ std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
         result.push_back(std::move(events_.front()));
         events_.pop_front();
     }
+    wake_.notify_one();
     return result;
 }
 
 void ControlPlaneService::run() noexcept {
-    for (;;) {
-        std::deque<Command> commands;
-        {
-            std::unique_lock lock(mutex_);
-            wake_.wait_for(lock, service_limits_.poll_interval, [this] {
-                return stopping_ || !commands_.empty();
-            });
-            if (stopping_) break;
-            commands.swap(commands_);
-        }
-
-        for (auto& command : commands) {
-            ControlPlaneServiceEvent rejected;
-            rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
-            bool failed = false;
-            if (auto* connect = std::get_if<ConnectCommand>(&command)) {
-                std::string error;
-                failed = !control_plane_->connect_peer(
-                    connect->host, connect->port, connect->expected_server,
-                    std::move(connect->server_name), nullptr, &error);
-                rejected.server = connect->expected_server;
-                rejected.message = std::move(error);
-            } else if (auto* send = std::get_if<QueueCommand>(&command)) {
-                failed = !control_plane_->queue(send->session, send->frame);
-                rejected.session = send->session;
-                if (failed) rejected.message = "control-plane queue rejected the frame";
-            }
-            if (failed) {
-                std::lock_guard lock(mutex_);
-                // A failed command consumes one reserved slot in the event budget.
-                // start() reserves a full poll batch, so this cannot overflow.
-                if (events_.size() < service_limits_.event_capacity)
-                    events_.push_back(std::move(rejected));
-            }
-        }
-
-        bool may_poll = false;
-        {
-            std::lock_guard lock(mutex_);
-            const auto required = plane_limits_.max_events_per_poll +
-                                  2 * plane_limits_.max_peers;
-            may_poll = events_.size() <= service_limits_.event_capacity - required;
-        }
-        if (!may_poll) continue;
-
-        std::vector<ControlPlaneEvent> batch;
-        control_plane_->poll(batch);
-        if (!batch.empty()) {
-            std::lock_guard lock(mutex_);
-            for (auto& event : batch) {
-                ControlPlaneServiceEvent converted;
-                converted.session = event.session;
-                converted.server = event.server;
-                converted.frame = std::move(event.frame);
-                switch (event.kind) {
-                    case ControlPlaneEventKind::PeerAuthenticated:
-                        converted.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
-                        break;
-                    case ControlPlaneEventKind::FrameReceived:
-                        converted.kind = ControlPlaneServiceEventKind::FrameReceived;
-                        break;
-                    case ControlPlaneEventKind::PeerDisconnected:
-                        converted.kind = ControlPlaneServiceEventKind::PeerDisconnected;
-                        break;
+    try {
+        for (;;) {
+            std::deque<Command> commands;
+            {
+                std::unique_lock lock(mutex_);
+                wake_.wait_for(lock, service_limits_.poll_interval, [this] {
+                    return stopping_ ||
+                        (!commands_.empty() &&
+                         events_.size() <= service_limits_.event_capacity -
+                                               service_limits_.command_capacity);
+                });
+                if (stopping_) break;
+                if (events_.size() <= service_limits_.event_capacity -
+                                          service_limits_.command_capacity) {
+                    commands.swap(commands_);
                 }
-                events_.push_back(std::move(converted));
+            }
+
+            for (auto& command : commands) {
+                ControlPlaneServiceEvent rejected;
+                rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
+                bool failed = false;
+                if (auto* connect = std::get_if<ConnectCommand>(&command)) {
+                    std::string error;
+                    failed = !control_plane_->connect_peer(
+                        connect->host, connect->port, connect->expected_server,
+                        std::move(connect->server_name), nullptr, &error);
+                    rejected.server = connect->expected_server;
+                    rejected.message = std::move(error);
+                } else if (auto* send = std::get_if<QueueCommand>(&command)) {
+                    failed = !control_plane_->queue(send->session, send->frame);
+                    rejected.session = send->session;
+                    if (failed) rejected.message = "control-plane queue rejected the frame";
+                }
+                if (failed) {
+                    std::lock_guard lock(mutex_);
+                    if (events_.size() < service_limits_.event_capacity)
+                        events_.push_back(std::move(rejected));
+                }
+            }
+
+            bool may_poll = false;
+            {
+                std::lock_guard lock(mutex_);
+                const auto required = plane_limits_.max_events_per_poll +
+                                      2 * plane_limits_.max_peers;
+                may_poll = events_.size() <= service_limits_.event_capacity - required;
+            }
+            if (!may_poll) continue;
+
+            std::vector<ControlPlaneEvent> batch;
+            control_plane_->poll(batch);
+            if (!batch.empty()) {
+                std::lock_guard lock(mutex_);
+                for (auto& event : batch) {
+                    ControlPlaneServiceEvent converted;
+                    converted.session = event.session;
+                    converted.server = event.server;
+                    converted.frame = std::move(event.frame);
+                    switch (event.kind) {
+                        case ControlPlaneEventKind::PeerAuthenticated:
+                            converted.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+                            break;
+                        case ControlPlaneEventKind::FrameReceived:
+                            converted.kind = ControlPlaneServiceEventKind::FrameReceived;
+                            break;
+                        case ControlPlaneEventKind::PeerDisconnected:
+                            converted.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+                            break;
+                    }
+                    events_.push_back(std::move(converted));
+                }
             }
         }
+    } catch (...) {
+        // Keep the noexcept worker boundary: a failed manager operation terminates
+        // the service rather than allowing an exception to escape the thread entry.
     }
 
-    // The manager is destroyed/closed only by its I/O owner thread.
-    control_plane_->close();
+    try {
+        control_plane_->close();
+    } catch (...) {
+        // Destruction must not propagate from the worker thread.
+    }
 }
 
 } // namespace dwe::world
