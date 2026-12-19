@@ -873,3 +873,9 @@ The startup routing readiness milestone now has a host-facing helper in `engine/
 This is an explicit host integration point, not automatic wiring into the UDP listener, player sessions, or simulation scheduler. The host must call it at every region-serving/admission boundary and independently enforce epoch fencing for every authoritative mutation, including in-flight work. It does not by itself provide global consistency, durable authority, or distributed consensus.
 
 Tests were added to `tests/unit/RegionMigrationCoordinatorTests.cpp` for pre-start/reconciling/ready/failed bootstrap states, owner and epoch mismatch, migration state, and offline owner behavior. CI has not yet run for this new admission-gate change. Branch remains `feature/mtls-control-plane-service`; no PR or merge was created and `master` was not changed.
+
+## 2026-12-19 update — epoch-fenced mutation commit boundary
+
+Extended `RegionRoutingAdmissionGate` with `commit_if_authoritative(region, server, expected_epoch, callback)`. It rechecks bootstrap Ready, Active route, exact local owner/epoch, and the live authority-store lease immediately before invoking a synchronous callback. The callback receives region/server/epoch so the host can pass the expected epoch to its durable mutation backend. `can_serve_region` now also checks the current authority-store lease, not only the process-local route.
+
+Tests cover accepted current-epoch callback, epoch mismatch, migration staging, and authority CAS occurring before local route reconciliation; rejected callbacks are never invoked. Important limitation: this is not automatic world mutation wiring. Hosts must route all authoritative mutations through it, deferred work must revalidate at execution, and persistent multi-process storage must compare the epoch atomically with the write to close cross-process TOCTOU races. CI has not yet run for this extension.
