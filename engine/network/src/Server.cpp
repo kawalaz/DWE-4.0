@@ -55,10 +55,14 @@ void Server::handle_datagram(const TransportDatagram& datagram, TimePoint now) {
     stats_.bytes_received += datagram.bytes.size();
     const NetworkEndpoint endpoint{datagram.address, datagram.port};
 
-    // Flow control comes first: a flooder must cost as little as possible and learn nothing.
-    if (!manager_.admit(endpoint, datagram.bytes.size(), now)) {
-        ++stats_.rate_limited;
-        return;
+    // Admission comes first: a flooder must cost as little as possible and learn nothing. It looks at the raw
+    // bytes and allocates no per-sender state.
+    switch (manager_.admit_datagram(endpoint, datagram.bytes, now)) {
+        case ConnectionManager::Admission::Process: break;
+        case ConnectionManager::Admission::DropMalformed: ++stats_.malformed; return;
+        case ConnectionManager::Admission::DropUnsolicited: ++stats_.dropped_unsolicited; return;
+        case ConnectionManager::Admission::DropHelloLimited:
+        case ConnectionManager::Admission::DropVerificationShed: ++stats_.rate_limited; return;
     }
     Packet packet;
     std::string error;

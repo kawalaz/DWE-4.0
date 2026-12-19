@@ -8,6 +8,7 @@
 // Each client sends sequence-numbered messages on every channel and checks the echoes against the
 // channel's guarantee (exactly once and in order for reliable channels). Exit code 0 = all guarantees held.
 #include "dwe/core/Cli.h"
+#include "dwe/core/SecretFile.h"
 #include "dwe/network/ClientConnection.h"
 #include "dwe/network/EchoWorkload.h"
 #include "dwe/network/LossyTransport.h"
@@ -230,8 +231,10 @@ int report(const Options& o, Totals& t, double wall_s, double sim_or_run_s, cons
         std::cout << "\n-- Server (in process)\n";
         std::cout << "  sessions: created " << ms.sessions_created << ", expired " << ms.sessions_expired << ", failed " << ms.sessions_failed << ", rejected (full) " << ms.rejected_full
                   << ", active at end " << server->connections().active_sessions() << "\n";
-        std::cout << "  datagrams rx " << ss.datagrams_received << ", tx " << ss.packets_sent << ", malformed " << ss.malformed << ", rate-limited " << ss.rate_limited
-                  << " (Hello-limited " << ms.rate_limited_hellos << ")\n";
+        std::cout << "  datagrams rx " << ss.datagrams_received << ", tx " << ss.packets_sent << ", malformed " << ss.malformed << "\n";
+        std::cout << "  admission drops: unsolicited " << ms.dropped_unsolicited << ", Hello over per-endpoint limit " << ms.hello_endpoint_limited
+                  << ", session packets shed by the verification budget " << ms.verification_shed << ", over a session's own limit " << ms.session_rate_limited
+                  << ", new-session limit " << ms.rate_limited_hellos << "\n";
         std::cout << "  security: challenges sent " << ms.challenges_sent << ", bad cookies " << ms.cookie_failures << ", logins accepted " << ms.auth_accepted << ", rejected " << ms.auth_rejected
                   << ", tag failures " << ms.tag_failures << ", replays dropped " << ms.replays_dropped << ", challenge-limited " << ms.challenge_rate_limited << "\n";
         if (g_forged_sent != 0) std::cout << "  spoofed-source flood: " << g_forged_sent << " forged Hellos injected -> sessions created by them: " << (ms.sessions_created > o.clients ? ms.sessions_created - o.clients : 0) << "\n";
@@ -264,7 +267,7 @@ void usage() {
         "          --tick-ms N (sim 2, udp 5)   --no-require-clean (always exit 0)\n"
         " sim:     --loss P  --dup P  --reorder P (0-1)  --latency MS  --jitter MS   --no-server-rate-limit\n"
         "          --spoof-flood N   forge N Hello packets per second from random source addresses (cookie test)\n"
-        " login:   --auth (sim: tokens with a generated secret)   --auth-secret HEX (udp: must match dwe_server --auth-secret)\n"
+        " login:   --auth (sim: tokens with a generated secret)   --auth-secret HEX | --auth-secret-file PATH (udp: must match the server)\n"
         " udp:     --host H (127.0.0.1)  --port P (27015)  --threads N (1)  --drop P  --transport udp|gns\n";
 }
 
@@ -298,6 +301,11 @@ int main(int argc, char** argv) {
         else if (a == "--no-server-rate-limit") o.server_rate_limit = false;
         else if (a == "--auth") o.auth = true;
         else if (a == "--auth-secret") { auto v = parse_hex(val(), 16, 1024); need(v.has_value()); o.auth_secret = *v; o.auth = true; }
+        else if (a == "--auth-secret-file") {
+            std::string err; auto v = load_secret_file(val(), 16, &err);
+            if (!v) { std::cerr << "dwe_loadgen: " << err << "\n"; return 2; }
+            o.auth_secret = *v; o.auth = true;
+        }
         else if (a == "--spoof-flood") { auto v = parse_fraction(val(), 0, 100000000); need(v.has_value()); o.spoof_flood = *v; }
         else if (a == "--no-require-clean") o.require_clean = false;
         else if (a == "--host") o.host = val();
@@ -326,7 +334,7 @@ int main(int argc, char** argv) {
         sc.connection.max_sessions = o.clients + 64;
         sc.connection.security.random = deterministic_random(o.seed * 7919 + 1);  // reproducible secrets (NOT secure; simulation only)
         if (!o.server_rate_limit) sc.connection.rate = RateLimitConfig::unlimited();
-        if (o.auth && o.auth_secret.empty()) { o.auth_secret.assign(32, 0); deterministic_random(o.seed + 99)(o.auth_secret.data(), o.auth_secret.size()); }
+        if (o.auth && o.auth_secret.empty()) { o.auth_secret.assign(32, 0); (void)deterministic_random(o.seed + 99)(o.auth_secret.data(), o.auth_secret.size()); }
         if (o.auth) {
             TokenAuthenticator::Config tc;
             tc.secret = o.auth_secret;
@@ -415,7 +423,7 @@ int main(int argc, char** argv) {
         if (cc.nonce == 0) cc.nonce = 1;
         if (o.auth) {
             std::uint8_t id_bytes[8];
-            os_random(id_bytes, sizeof(id_bytes));
+            if (!os_random(id_bytes, sizeof(id_bytes))) { std::cerr << "dwe_loadgen: no secure random source available\n"; return 1; }
             std::uint64_t token_id = 0;
             for (const auto b : id_bytes) token_id = (token_id << 8) | b;
             cc.credentials = TokenAuthenticator::issue(o.auth_secret, i + 1, unix_now() + 3600, token_id);

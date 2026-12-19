@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.1 - Security Hotfix
+
+Fixes two weaknesses of the 0.4.0 admission path (both documented there as limitations, reproduced and measured first) and
+tightens key management. See `docs/decisions/ADR-0006-admission-control-and-key-management.md`.
+
+### Fixed (security)
+- **Limiter tables could be saturated before the handshake cookie was checked.** The per-endpoint tables were keyed by the
+  forgeable source address; 70 000 forged packets filled them and a legitimate new client was refused (a 700 000 pps forged-Hello
+  flood left 24 of 100 clients connected). Admission no longer keeps any state keyed by an unverified address: unknown endpoints
+  may only send `Hello`, limited in a **fixed-size salted hash table** that cannot fill up (95 of 100 connect under the same flood).
+- **A victim's packet budget could be exhausted by forging its address** (20 000 forged pps: 2 of 100 genuine packets accepted).
+  Session packets now pass a global verification budget (CPU guard) and are limited **per session after the tag verified**, so a
+  forgery cannot spend anybody's budget (100 of 100 accepted).
+- A partial wipe of key schedules (`total_bytes_` was left in memory because a plain assignment before the end of an object's
+  lifetime may be optimized away); found by the new zeroization test.
+
+### Added
+- **Key management**: OS CSPRNG called directly (`getrandom` / `BCryptGenRandom` / `arc4random_buf`) with explicit failure
+  (`RandomFn` returns `bool`; the server refuses to start without randomness, a login that cannot get a session key is rejected
+  without disturbing other sessions, a failed secret rotation keeps the old secret, a client does not connect without a nonce);
+  **cookie-secret rotation** (default 10 min, one generation of overlap); wiping of HMAC key schedules, session keys, token
+  secrets and the client's login token; login secrets from **files** (mode-checked on POSIX), `DWE_AUTH_SECRET` or the command
+  line; login-secret **rotation** (`accept_also`, `--auth-secret-previous[-file]`, at most 4); refusal of secrets shorter than
+  16 bytes; `ClientConnection::set_credentials`, `ClientConfig::random`.
+- `HashedRateLimiter`, `ConnectionManager::admit_datagram` / `Admission`, new statistics (`dropped_malformed`,
+  `dropped_unsolicited`, `hello_endpoint_limited`, `verification_shed`, `session_rate_limited`, `rng_failures`,
+  `cookie_secret_rotations`), `Server` counter `dropped_unsolicited`, `dwe_token --secret-file`.
+- Tests: `dwe_admission_tests` (saturation, victim exhaustion, 1 M forged Hello/s, CPU bound, state bounds, fuzz), `dwe_keys_tests`
+  (rotation, failure injection, zeroization, secret rotation, files, environment, OS random), `dwe_resilience_tests` (end-to-end:
+  200 000 forged packets naming a victim, 2.1 M forged Hellos while 30 clients connect, the CPU guard, rotation under live traffic,
+  credential wiping). 21 deliberate defects injected; all detected.
+
+### Changed (breaking for code that configures or embeds the server)
+- `RateLimitConfig::packets/bytes` -> `session_packets/session_bytes` (per session, after authentication); new `verify_global`,
+  `hello_slots`; `ConnectionManager::admit(endpoint, size, now)` -> `admit_datagram(endpoint, bytes, now)`.
+- `RandomFn` now returns `bool`; `os_random` is `[[nodiscard]]`.
+- `TokenAuthenticator` throws `std::invalid_argument` for a secret shorter than 16 bytes.
+- Defaults: Hello per endpoint 4/s (burst 8) in a hashed table (was 2/s per endpoint in a map); cookie budget 100 000/s (was 20 000/s).
+- `dwe_server --rate-pps/--rate-kbps` apply per session. `--auth-secret` is still accepted but discouraged (visible in `ps`).
+
+### Known limitations
+Unchanged from 0.4.0: the session key is sent in the clear (protection against attackers who cannot read the traffic), no encryption,
+no server authentication. A flood beyond the server's capacity still delays new connections in proportion; forged session packets
+above the global verification budget are shed unverified and then also hit genuine ones in proportion. The Windows branch of the
+random source was only type-checked against a stub, and nothing was built or run on Windows/MSVC or with the real GNS library.
+
 ## 0.4.0 - Network Security
 
 **Breaking:** the wire protocol is now DWEP **v3** (v1/v2 peers are rejected). The handshake needs two round trips,

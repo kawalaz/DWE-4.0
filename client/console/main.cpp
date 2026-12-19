@@ -25,7 +25,7 @@ void usage() {
 int main(int argc, char** argv) {
     using namespace dwe::core;
     using namespace dwe::network;
-    std::string host, message = "hello DWE 0.4.0", transport_name = "udp";
+    std::string host, message = "hello DWE 0.4.1", transport_name = "udp";
     std::uint16_t port = 0;
     double drop = 0.0;
     std::uint64_t timeout_s = 10;

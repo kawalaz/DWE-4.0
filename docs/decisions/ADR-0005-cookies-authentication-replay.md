@@ -38,8 +38,8 @@ touch the rest of the system.
 * **Bind the key to the cookie (derive it on both sides):** rejected; it breaks idempotent retransmission of Welcome
   across cookie epochs and gains no secrecy, since the cookie is sent in the clear.
 * **Per-IP limits instead of cookies:** rejected; source addresses are forgeable.
-* **Rate limiting only after authentication:** better against address-spoofing DoS of a victim's budget; planned for 0.5.0
-  together with priority-aware limiting.
+* **Rate limiting only after authentication:** better against address-spoofing DoS of a victim's budget; done in 0.4.1
+  (ADR-0006). Priority-aware limiting by channel remains open.
 
 ## Consequences
 * One extra round trip in the handshake (2 RTT instead of 1); 16 bytes less application data per datagram (1163).

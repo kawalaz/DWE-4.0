@@ -1,6 +1,5 @@
 #include "dwe/network/ClientConnection.h"
 
-#include <random>
 #include <utility>
 #include <algorithm>
 #include <chrono>
@@ -31,9 +30,14 @@ ClientConnection::ClientConnection(ITransport& transport, ClientConfig config, C
       channels_(1, config_.channel) {
     nonce_ = config_.nonce;
     if (nonce_ == 0) {
-        std::random_device rd;
-        nonce_ = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
-        if (nonce_ == 0) nonce_ = 1;
+        std::uint8_t bytes[8];
+        const RandomFn rng = config_.random ? config_.random : default_random();
+        if (!rng(bytes, sizeof(bytes))) {
+            random_failed_ = true;  // connect() will report it; never fall back to a guessable nonce
+        } else {
+            for (const auto b : bytes) nonce_ = (nonce_ << 8) | b;
+            if (nonce_ == 0) nonce_ = 1;
+        }
     }
 }
 
@@ -91,6 +95,10 @@ void ClientConnection::send_disconnect(TimePoint now) {
 
 void ClientConnection::connect() {
     if (state_ != ClientState::Idle && state_ != ClientState::Closed && state_ != ClientState::Failed) return;
+    if (random_failed_) {
+        fail("no secure random source available");
+        return;
+    }
     const TimePoint now = clock_();
     state_ = ClientState::Connecting;
     failure_reason_.clear();
@@ -180,6 +188,10 @@ void ClientConnection::handle_datagram(const TransportDatagram& datagram, TimePo
             keys_ready_ = true;
             send_packet_number_ = 1;
             replay_ = ReplayWindow{};
+            // The login is done: the credentials (a single-use token) have no further use and must not linger.
+            secure_zero(config_.credentials.data(), config_.credentials.size());
+            config_.credentials.clear();
+            cookie_.clear();
             channels_ = ChannelManager(welcome.session_id, config_.channel);
             state_ = ClientState::Connected;
             last_received_ = last_sent_ = now;

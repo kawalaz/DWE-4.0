@@ -1,11 +1,15 @@
 #pragma once
 
+#include "dwe/core/Crypto.h"
 #include "dwe/network/Time.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <vector>
 #include <chrono>
 
 namespace dwe::network {
@@ -82,6 +86,35 @@ private:
     TimePoint last_prune_{};
     bool pruned_once_{false};
     std::uint64_t rejected_table_full_{0};
+};
+
+// Token buckets in a table of FIXED size, indexed by a keyed hash of the key (HMAC-SHA-256 under a random
+// secret, so an attacker cannot engineer collisions).
+//
+// This is what limits traffic from senders that are not yet authenticated. A table keyed by the sender's
+// address (EndpointRateLimiter) can be saturated by an attacker who forges many source addresses: it either
+// grows without bound or, when capped, starts refusing new senders - which turns the limiter into the attack.
+// Here memory is constant and nothing is ever refused for lack of room: unrelated senders only share a bucket
+// when they hash to the same slot, so collateral damage is proportional to the attacker's share of the slots.
+class HashedRateLimiter {
+public:
+    HashedRateLimiter(TokenBucketConfig config, std::size_t slots, std::span<const std::uint8_t> hash_key);
+
+    bool allow(std::string_view key, TimePoint now);
+
+    std::size_t slots() const { return slots_.size(); }
+    std::size_t slot_of(std::string_view key) const;     // for tests and diagnostics
+    std::size_t depleted_slots(TimePoint now) const;     // slots that currently refuse a request; O(slots)
+    const TokenBucketConfig& config() const { return config_; }
+
+private:
+    struct Slot {
+        double tokens;
+        std::int64_t last_ns;
+    };
+    TokenBucketConfig config_;
+    dwe::core::HmacSha256 hash_;
+    std::vector<Slot> slots_;
 };
 
 } // namespace dwe::network

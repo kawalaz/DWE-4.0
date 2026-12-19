@@ -1,9 +1,25 @@
-# DWE Foundation 0.4.0 - Network Security
+# DWE Foundation 0.4.1 - Network Security (hotfix)
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
 
-## What 0.4.0 adds (on top of 0.3.0's reliability layer)
+## What 0.4.1 fixes
+
+Two weaknesses of the 0.4.0 admission path (documented there as limitations, reproduced and measured before the fix):
+
+| Weakness in 0.4.0 | Measured on 0.4.0 | Measured on 0.4.1 |
+|---|---|---|
+| **Limiter tables filled up before the cookie check.** Anyone forging source addresses could fill them, after which legitimate *new* clients were refused. | after 70 000 forged packets a legitimate new client was refused; at a 700 000 pps forged-Hello flood **24 of 100** clients connected | admitted; the same flood: **95 of 100** connected (the rest is bounded by the simulated server's own capacity) |
+| **A victim's packet budget could be exhausted by forging its address** (the limiter ran before the tag check). | 20 000 forged pps naming the victim: **2 of 100** genuine packets accepted | **100 of 100** accepted |
+
+How: nothing is keyed by a forgeable address in a table that can fill up. Unknown senders may only send `Hello`, limited in a
+**fixed-size, salted hash table**; packets for an established session pass through a global **verification budget** (a CPU
+guard) and are limited per **session** only after their tag verified, so forgeries cannot spend a victim's budget.
+Key management was tightened: system CSPRNG with explicit failure (no weak keys, ever), cookie-secret **rotation**, key
+material wiped from memory, secrets from **files** (permission-checked) or the environment, login-secret **rotation**,
+refusal of weak secrets. Details: `docs/architecture/security.md`, ADR-0006, `CHANGELOG.md`.
+
+## What 0.4.0 added (on top of 0.3.0's reliability layer)
 
 | # | Feature | Status |
 |---|---|---|
@@ -14,7 +30,7 @@ Unreal Engine 5 remains the planned game client/presentation layer; this reposit
 
 ### Read this before relying on it
 
-0.4.0 stops an attacker who **cannot read** the victim's traffic: off-path spoofers (state exhaustion, reflection, injecting
+0.4.x stops an attacker who **cannot read** the victim's traffic: off-path spoofers (state exhaustion, reflection, injecting
 or forging packets, forged handshake replies) and anyone who recorded traffic without seeing the handshake (replay).
 It does **not** stop an attacker who can read the handshake, because the session key travels in the clear inside `Welcome`.
 There is **no encryption** and **no server authentication**, and login credentials are visible to a sniffer. Closing that
@@ -58,11 +74,16 @@ By default every client is an anonymous guest (player 0). To require a login, st
 give clients tokens minted with the same secret (a real login service would do the minting):
 
 ```bash
-SECRET=$(openssl rand -hex 32)                      # any hex string of at least 16 bytes
-./build/dwe_server 27015 128 --auth-secret $SECRET
-TOKEN=$(./build/dwe_token $SECRET 1001 300)         # player 1001, valid for 300 s, accepted once
+umask 077 && openssl rand -hex 32 > login.key       # 32 random bytes as hex (>= 16 bytes required); keep it private
+./build/dwe_server 27015 128 --auth-secret-file login.key
+TOKEN=$(./build/dwe_token --secret-file login.key 1001 300)   # player 1001, valid for 300 s, accepted once
 ./build/dwe_client 127.0.0.1 27015 "hello" --token $TOKEN
 ```
+
+Prefer `--auth-secret-file` (on POSIX the file must not be readable by group or others, like an ssh key) or the environment
+variable `DWE_AUTH_SECRET`: a secret given as `--auth-secret HEX` is visible in the process list. **Rotating the secret:** start
+signing with the new secret and keep the old one for the tokens still in circulation
+(`--auth-secret-file new.key --auth-secret-previous-file old.key`), then drop the old one once its tokens have expired.
 
 A refused login ends quickly with `authentication failed`. A token is single-use (`--token-reuse` relaxes that); a player who
 logs in twice replaces the old session (`--duplicate-login reject` refuses the new one). In code, implement
@@ -118,15 +139,18 @@ reliability design: `docs/architecture/reliability.md`.
 
 ## Rate limiting (defaults)
 
-Per endpoint 200 packets/s (burst 400) and 256 KiB/s (burst 512 KiB); `Hello` 2/s (burst 6); logins 0.5/s (burst 5) per
-endpoint; globally 1000 new sessions/s and 20 000 cookies/s; at most 65 536 tracked endpoints. Over-limit packets are dropped
+Admission has two tiers (details in `security.md`). **Before authentication:** datagrams from unknown endpoints are accepted
+only if they are a `Hello` (all others are dropped without any state); `Hello` is limited to 4/s (burst 8) per endpoint in a
+fixed-size salted table of 65 536 slots, and globally to 100 000 cookies/s and 1000 new sessions/s; packets for an established
+session draw on a global verification budget of 500 000 tag checks/s. **After authentication:** per session 200 packets/s (burst
+400) and 256 KiB/s (burst 512 KiB); login attempts 0.5/s (burst 5) per cookie-verified endpoint. Over-limit packets are dropped
 silently. The limiter does not distinguish channels yet.
 
 ## Tests
 
-`ctest` runs 17 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
+`ctest` runs 20 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
 rate limiter, simulated network, UDP socket, authenticator, connection manager (cookies, login, tags, replays, limits, fuzz),
-end-to-end reliability and **security** scenarios on the simulator, a real-UDP flow with 25% loss per direction, the transport
+end-to-end reliability, **security** and **resilience** scenarios on the simulator, a real-UDP flow with 25% loss per direction, the transport
 contract, and two load-generator smoke runs. Soak: `DWE_TEST_SEEDS=300 ./build/dwe_reliability_tests`.
 Test quality was checked by injecting deliberate defects (mutation testing); see `docs/architecture/security.md`.
 
@@ -140,18 +164,22 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 ## Important limitations
 
 - **No encryption, no server authentication, key and credentials readable by an on-path attacker** (see above and `security.md`).
-- Spoofing a victim's address can exhaust its per-endpoint packet budget (the limiter runs before the tag check); a flood above
-  the global cookie limit slows new connections down, existing sessions are not affected.
+- A flood beyond what the server can process (and beyond the global cookie budget) still delays *new* connections: unlimited
+  forged Hellos cannot be told apart from real ones. Forged packets above the global verification budget (500 000/s) are shed
+  unverified and then also hit genuine session packets, in proportion. Both degrade gracefully and no longer depend on the
+  attacker forging a specific address.
 - **No fragmentation** (messages above 1163 bytes are refused) and **no congestion control**.
 - The connection survives roughly 25% loss per direction; a reliable channel is failed only when its peer is also silent for 5 s
   or a message is outstanding for 30 s.
-- `config/server/development.json` documents the defaults but is not loaded; use the command-line flags. `--auth-secret` is
-  visible in process listings.
+- `config/server/development.json` documents the defaults but is not loaded; use the command-line flags. A secret given with
+  `--auth-secret HEX` is visible in process listings (use a file or `DWE_AUTH_SECRET`). On Windows the permissions of a secret
+  file are not checked. The Windows random-source branch (`BCryptGenRandom`) was only type-checked, never built or run.
 - **Not verified on Windows/MSVC** (nothing was built or run there) and not on a real network. The CI workflow is untested.
 - The server is a single-threaded receive loop; replication, region ownership and persistence are future milestones.
 - The echo server is a test handler, not gameplay. Do not expose this development server to the public internet.
 
-## Next milestone (0.5.0)
+## Next
 
-Fragmentation and reassembly, congestion control, priority-aware (post-authentication) rate limiting for Combat / Input /
-Snapshot; then an authenticated key exchange or the GNS transport, and the first run of the CI workflow on MSVC.
+0.5.0 World Replication Core (entity / world / region IDs, position sync, snapshots, delta compression, area of interest), then
+0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
+channel-priority limiting, an authenticated key exchange (or the verified GNS transport), and the first CI run on MSVC.

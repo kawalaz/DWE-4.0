@@ -29,7 +29,8 @@ struct ServerStats {
     std::uint64_t datagrams_received = 0;
     std::uint64_t bytes_received = 0;
     std::uint64_t malformed = 0;
-    std::uint64_t rate_limited = 0;
+    std::uint64_t rate_limited = 0;          // dropped by a limiter (Hello per endpoint, verification budget)
+    std::uint64_t dropped_unsolicited = 0;   // from an endpoint with no session and not a Hello
     std::uint64_t transport_errors = 0;
     std::uint64_t packets_sent = 0;
     std::uint64_t bytes_sent = 0;

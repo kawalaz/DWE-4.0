@@ -1,4 +1,4 @@
-# DWE security model (0.4.0)
+# DWE security model (0.4.0, hardened in 0.4.1)
 
 This document says what the security features of 0.4.0 protect against, what they do **not**, and how that was
 checked. Read the "Not protected" column before relying on any of it.
@@ -16,13 +16,14 @@ checked. Read the "Not protected" column before relying on any of it.
 
 | Threat | Off-path spoofer | Late tap | On-path passive | MITM |
 |---|:---:|:---:|:---:|:---:|
-| State exhaustion by spoofed `Hello` floods | **yes** (cookie) | yes | no | no |
+| State exhaustion by spoofed `Hello` floods (incl. saturating the limiter tables, 0.4.1) | **yes** (cookie, fixed-size admission) | yes | no | no |
 | Reflection / amplification through the server | **yes** | yes | no | no |
 | Injecting data, acks, Disconnect or Ping into a live session | **yes** (tag) | **yes** | **no** (it saw the key) | no |
 | Forging the server's handshake replies to a connecting client | **yes** (nonce echo) | yes | no | no |
 | Replaying recorded packets into a session (either direction) | yes | **yes** (packet number window) | **no** | no |
 | Replaying recorded packets into a *later* session of the same endpoint | yes | **yes** (new keys) | yes | no |
 | Keeping a dead peer "alive" with forged or replayed packets | **yes** | yes | no | no |
+| Starving a victim by forging its address (0.4.1) | **yes** (per-session budget after the tag) | yes | no | no |
 | Reading the traffic (confidentiality) | n/a - **nothing is encrypted** | | | |
 | Knowing that the server is the genuine one | **no** (no server authentication) | | | |
 
@@ -51,8 +52,29 @@ ADR-0005). The interface is ready for it; the implementation is not in this proj
   is called after the cookie check with the credentials from the second `Hello`. Credentials are never sent in the first
   `Hello`. Reference implementations: `AnonymousAuthenticator` (default) and `TokenAuthenticator` (HMAC-signed, expiring,
   single-use tokens). One session per player: `KickExisting` (default, the old session is told `Replaced`) or `RejectNew`.
-* **Limits.** Cookies computed per second (global, 20 000), login attempts per endpoint (0.5/s, burst 5), Hello per endpoint
-  and new sessions per second (as in 0.3.0).
+* **Admission control (0.4.1).** The source address of a datagram is forgeable until the sender has shown it receives traffic
+  there, so nothing may be keyed by it in a table that can fill up or be exhausted. Therefore:
+  1. A datagram is first checked for envelope magic and version, without state.
+  2. From an endpoint **without a session** only a `Hello` is accepted; everything else is dropped on the spot.
+  3. `Hello` is limited per endpoint in a **fixed-size table of token buckets indexed by a keyed hash** (HMAC-SHA-256 under a random
+     secret): memory is constant, nothing is ever refused "because the table is full", and unrelated senders only share a bucket
+     if they hash to the same slot. Globally the work is bounded by a cookie budget (100 000/s) and a new-session budget (1000/s).
+  4. A packet for an **established session** is not limited per endpoint (that would let a forger spend the real owner's budget). It
+     draws on a **global verification budget** (500 000 tag checks/s), which only bounds the CPU spent on cryptography.
+  5. Only after the **tag has verified** do per-session buckets (200 packets/s, 256 KiB/s) apply: a forgery cannot consume them.
+  6. Per-endpoint state (login attempts) exists only for endpoints that passed the cookie, i.e. real, reachable addresses.
+* **Key management (0.4.1).**
+  * **Randomness** comes straight from the system CSPRNG (`getrandom`, `BCryptGenRandom`, `arc4random_buf`) and every use checks
+    for failure. Without it the server refuses to start; a login that cannot get a session key is rejected
+    (`AuthenticationUnavailable`) *without* disturbing any existing session; a failed secret rotation keeps the current secret; a
+    client refuses to connect rather than use a guessable nonce.
+  * **Cookie secret rotation**: every 10 minutes by default; the previous secret stays valid for one cookie lifetime, so cookies
+    issued just before a rotation survive it and nothing older does.
+  * **Memory hygiene**: HMAC key schedules, session keys, the token secrets and the client's login token are overwritten with
+    `secure_zero` when no longer needed (verified by a test that inspects freed storage; it caught a partial wipe).
+  * **Login secrets**: read from a file (on POSIX it must not be accessible to group/others), from `DWE_AUTH_SECRET` or from the
+    command line (visible in `ps`; discouraged). A secret shorter than 16 bytes is refused. **Rotation**: a retired secret can stay
+    accepted (`accept_also`, `--auth-secret-previous`) while tokens signed with it are still in circulation (at most 4 secrets).
 
 ## Primitives and their status
 
@@ -69,16 +91,21 @@ probability 2^-64 per attempt), 128 bits for cookies and tokens.
   helps if the legitimate client uses its token first. Use an encrypted transport for real credentials.
 * **The session key is sent in the clear** (see above). The same sniffer can then forge and replay.
 * **No server authentication**: a client cannot tell the real server from an on-path impostor.
-* **Spoofing a victim's address can exhaust the victim's per-endpoint packet budget** (the limiter runs before the tag
-  check), causing it to lose packets. Priority-aware, per-session limiting after authentication is planned for 0.5.0.
-* **A flood above the global cookie limit slows new connections down** (existing sessions are not affected): a spoofed
-  flood of 50 000 Hello/s against 1000 simultaneously connecting clients raised the handshake p95 from about 0.2 s to 2 s
-  and the worst case to 15 s, with no session created by the attacker.
+* **Floods still cost something, but no longer through a forgeable key.** A flood of forged `Hello`s beyond what the server (or the
+  global cookie budget) can process delays *new* connections in proportion, because a forged first Hello cannot be told apart
+  from a real one (a spoofed flood of 700 000 Hello/s let 95 of 100 newcomers connect with a median of 3.7 s; 2.1 million
+  forged Hellos let 30 of 30 connect in 2.8 s median / 4.8 s worst). Forged session packets above the global verification budget
+  are shed unverified and then also hit genuine session packets, in proportion; below it they cost the victim nothing (0.4.0
+  starved a victim at 20 000 pps; now 100 of 100 genuine packets pass). Established sessions are otherwise not affected.
+* A Hello-flood from a single real, reachable endpoint is limited per endpoint (4/s); a botnet of real addresses is not
+  distinguishable from users and is handled by the global budgets only.
 * A replayed *Hello* inside the cookie lifetime (10-20 s) can re-create an empty session for the genuine endpoint. It has
   no keys the attacker knows, carries no traffic and idles out after 15 s.
 * A Disconnect retransmitted after the session was removed cannot be confirmed (the keys are gone); the client gives up
   after 2 s and closes anyway.
-* Command-line secrets (`--auth-secret`) are visible in process listings.
+* A secret given as `--auth-secret HEX` is visible in process listings (use `--auth-secret-file` or `DWE_AUTH_SECRET`). On
+  Windows the access permissions of a secret file are not inspected. The Windows branch of the random source was only
+  type-checked against a self-written stub, never built or run.
 
 ## How it was verified
 
@@ -97,4 +124,12 @@ probability 2^-64 per attempt), 128 bits for cookies and tokens.
 * A million-packet spoofed Hello flood in `dwe_loadgen` created no session while 1000 clients connected and exchanged
   202 155 reliable messages exactly once; ASan/UBSan on the whole suite; 400-seed hostile-network soak with every packet
   authenticated.
+* **0.4.1 resilience tests** (`dwe_admission_tests`, `dwe_keys_tests`, `dwe_resilience_tests`): the saturation and victim-exhaustion
+  scenarios were first reproduced on 0.4.0 (legitimate new client refused after 70 000 forged packets; 2 of 100 victim packets
+  accepted), then turned into regression tests; 1 000 000 forged Hellos/s with 2000 legitimate ones mixed in; 1 000 000 random
+  datagrams that leave no state; fuzzed admission; 200 000 forged session packets with no effect on the victim; 2.1 million forged
+  Hellos while 30 clients connect; the CPU bound (tag checks <= budget x time + burst); secret rotation under live traffic;
+  random-source failure injection; zeroization; login-secret rotation; secret files and environment. 21 deliberate defects in this
+  code (a per-endpoint limit before the tag, no verification budget, a one-slot table, an ignored salt, no rotation, a weak secret
+  on RNG failure, no wiping, a world-readable key file, ...) are all detected.
 * Not verified: any Windows/MSVC build, the GameNetworkingSockets adapter, behaviour on a real network.

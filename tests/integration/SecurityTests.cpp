@@ -243,10 +243,10 @@ void test_replay_attacks() {
     w.clients[0]->disconnect();
     w.run_for(seconds(1));
     check(!w.server->connections().has_session(old_session), "the client disconnected cleanly");
-    const auto closed = w.server->connections().stats();
+    const auto closed_stats = w.server->stats();
     for (const auto& c : session_packets) w.net.inject(a_ep.address, a_ep.port, "10.0.0.1", 27015, c.bytes);
     w.run_for(seconds(1));
-    check(w.server->connections().stats().unknown_session_packets - closed.unknown_session_packets == session_packets.size(), "after the session ended every replay hits 'unknown session'");
+    check(w.server->stats().dropped_unsolicited - closed_stats.dropped_unsolicited == session_packets.size(), "after the session ended every replay is dropped at the door (no session for that endpoint)");
     check(w.server->connections().active_sessions() == 0 && w.server->stats().messages_delivered == delivered_before, "no session was resurrected by replayed session packets");
 
     // (c) replaying the recorded Hello: inside the cookie lifetime it can only re-create an (empty) session
@@ -369,8 +369,8 @@ void test_server_restart() {
     bool all_failed = true;
     for (const auto& c : w.clients) all_failed = all_failed && c->state() == ClientState::Failed;
     check(all_failed, "clients of the old process notice the loss of their server (no valid reply for 10 s) instead of talking to a stranger");
-    check(w.server->connections().active_sessions() == 0 && w.server->connections().stats().tag_failures + w.server->connections().stats().unknown_session_packets > 0,
-          "the new server owes nothing to the old sessions: their packets are rejected");
+    check(w.server->connections().active_sessions() == 0 && w.server->stats().dropped_unsolicited > 0,
+          "the new server owes nothing to the old sessions: their packets are dropped at the door");
     w.workload_defaults.reliable_hz = 0;
     auto& fresh = w.add_client();
     w.run_for(seconds(1));

@@ -26,28 +26,36 @@
     "connect_timeout_ms": 5000
   },
   "rate_limits": {
-    "packets_per_second_per_endpoint": 200,
-    "packet_burst": 400,
-    "bytes_per_second_per_endpoint": 262144,
-    "byte_burst": 524288,
-    "hello_per_second_per_endpoint": 2,
-    "hello_burst": 6,
+    "session_packets_per_second": 200,
+    "session_packet_burst": 400,
+    "session_bytes_per_second": 262144,
+    "session_byte_burst": 524288,
+    "verification_budget_per_second_global": 500000,
+    "verification_burst": 1000000,
+    "hello_per_second_per_endpoint": 4,
+    "hello_burst": 8,
+    "hello_table_slots": 65536,
     "new_sessions_per_second_global": 1000,
     "new_session_burst": 2000,
-    "challenges_per_second_global": 20000,
-    "challenge_burst": 40000,
+    "challenges_per_second_global": 100000,
+    "challenge_burst": 200000,
     "login_attempts_per_second_per_endpoint": 0.5,
     "login_attempt_burst": 5,
-    "max_tracked_endpoints": 65536
+    "max_tracked_verified_endpoints": 65536
   },
   "security": {
     "cookie_interval_seconds": 10,
-    "authentication": "anonymous | token (--auth-secret)",
+    "authentication": "anonymous | token (--auth-secret-file / DWE_AUTH_SECRET)",
     "token_single_use": true,
     "duplicate_login": "kick | reject",
     "max_pending_logins": 1024,
-    "login_timeout_ms": 5000
+    "login_timeout_ms": 5000,
+    "cookie_secret_lifetime_seconds": 600,
+    "accepted_previous_secrets": "--auth-secret-previous-file (rotation, at most 4 in total)"
   },
-  "socket_buffers": { "receive_bytes": 4194304, "send_bytes": 1048576 },
+  "socket_buffers": {
+    "receive_bytes": 4194304,
+    "send_bytes": 1048576
+  },
   "environment": "development"
 }

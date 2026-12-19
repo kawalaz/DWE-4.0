@@ -1,28 +1,42 @@
 #include "dwe/network/ConnectionManager.h"
 
 #include <algorithm>
+#include <cstring>
+#include <stdexcept>
 #include <utility>
 
 namespace dwe::network {
 
 using namespace dwe::core;
 
+namespace {
+// Fresh key material that is wiped when it goes out of scope.
+struct Secret32 {
+    std::array<std::uint8_t, 32> bytes{};
+    ~Secret32() { secure_zero(bytes.data(), bytes.size()); }
+    std::span<const std::uint8_t> span() const { return std::span<const std::uint8_t>(bytes); }
+};
+// A start-up secret must never be weak: if the system has no secure randomness the server refuses to run.
+Secret32 draw_secret(const RandomFn& random) {
+    Secret32 secret;
+    if (!random(secret.bytes.data(), secret.bytes.size())) {
+        throw std::runtime_error("DWE: no secure random source available; refusing to start");
+    }
+    return secret;
+}
+} // namespace
+
 ConnectionManager::ConnectionManager(ConnectionConfig config)
     : config_(std::move(config)),
       random_(config_.security.random ? config_.security.random : default_random()),
       authenticator_(config_.security.authenticator ? config_.security.authenticator
                                                     : std::make_shared<AnonymousAuthenticator>()),
-      packet_limiter_(config_.rate.packets, config_.rate.max_tracked_endpoints),
-      byte_limiter_(config_.rate.bytes, config_.rate.max_tracked_endpoints),
-      hello_limiter_(config_.rate.hello_per_endpoint, config_.rate.max_tracked_endpoints),
+      hello_limiter_(config_.rate.hello_per_endpoint, config_.rate.hello_slots, draw_secret(random_).span()),
       auth_attempt_limiter_(config_.rate.auth_attempts_per_endpoint, config_.rate.max_tracked_endpoints) {
     if (config_.idle_timeout <= std::chrono::milliseconds::zero()) config_.idle_timeout = std::chrono::seconds(15);
     if (config_.security.cookie_interval <= std::chrono::seconds::zero()) config_.security.cookie_interval = std::chrono::seconds(10);
     // The cookie secret never leaves this object; a restart invalidates every outstanding cookie.
-    std::uint8_t secret[32];
-    random_(secret, sizeof(secret));
-    cookie_hmac_.set_key(secret);
-    secure_zero(secret, sizeof(secret));
+    cookie_key_.set_key(draw_secret(random_).span());
 }
 
 ConnectionManager::ConnectionManager(std::size_t max_sessions, std::chrono::milliseconds idle_timeout)
@@ -85,7 +99,7 @@ std::uint64_t ConnectionManager::cookie_epoch(TimePoint now) const {
     return static_cast<std::uint64_t>(seconds / interval);
 }
 
-std::array<std::uint8_t, kCookieSize> ConnectionManager::compute_cookie(const std::string& endpoint_key,
+std::array<std::uint8_t, kCookieSize> ConnectionManager::compute_cookie(const HmacSha256& key, const std::string& endpoint_key,
                                                                         std::uint64_t nonce, std::uint64_t epoch) const {
     // cookie = HMAC(server secret, label | epoch | client nonce | claimed endpoint)[0..16]
     // It is bound to the address the Hello came from, so only a party that receives packets sent to that
@@ -94,7 +108,7 @@ std::array<std::uint8_t, kCookieSize> ConnectionManager::compute_cookie(const st
     std::uint8_t fixed[16];
     for (int i = 0; i < 8; ++i) fixed[i] = static_cast<std::uint8_t>(epoch >> (56 - 8 * i));
     for (int i = 0; i < 8; ++i) fixed[8 + i] = static_cast<std::uint8_t>(nonce >> (56 - 8 * i));
-    const Digest256 tag = cookie_hmac_.compute(
+    const Digest256 tag = key.compute(
         {std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(kLabel), sizeof(kLabel) - 1),
          std::span<const std::uint8_t>(fixed, sizeof(fixed)),
          std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(endpoint_key.data()), endpoint_key.size())});
@@ -107,24 +121,88 @@ bool ConnectionManager::cookie_valid(const std::vector<std::uint8_t>& cookie, co
                                      std::uint64_t nonce, TimePoint now) const {
     if (cookie.size() != kCookieSize) return false;
     const std::uint64_t epoch = cookie_epoch(now);
-    // Evaluate both candidates unconditionally so the timing does not reveal which one matched.
-    const auto current = compute_cookie(endpoint_key, nonce, epoch);
-    const auto previous = compute_cookie(endpoint_key, nonce, epoch == 0 ? 0 : epoch - 1);
-    const bool match_current = constant_time_equal(cookie.data(), current.data(), kCookieSize);
-    const bool match_previous = constant_time_equal(cookie.data(), previous.data(), kCookieSize);
-    return match_current || match_previous;
+    bool match = false;
+    // Evaluate every candidate unconditionally so the timing does not reveal which one matched.
+    const auto check = [&](const HmacSha256& key) {
+        for (const std::uint64_t e : {epoch, epoch == 0 ? std::uint64_t{0} : epoch - 1}) {
+            const auto expected = compute_cookie(key, endpoint_key, nonce, e);
+            match = constant_time_equal(cookie.data(), expected.data(), kCookieSize) || match;
+        }
+    };
+    check(cookie_key_);
+    // Cookies signed with the previous secret stay acceptable until they would have expired anyway.
+    if (has_previous_cookie_key_ && now - cookie_key_since_ < 2 * config_.security.cookie_interval) check(previous_cookie_key_);
+    return match;
+}
+
+void ConnectionManager::maybe_rotate_cookie_secret(TimePoint now) {
+    if (!cookie_key_clock_started_) {
+        cookie_key_clock_started_ = true;
+        cookie_key_since_ = now;
+        return;
+    }
+    if (now - cookie_key_since_ < config_.security.cookie_secret_lifetime) return;
+    Secret32 fresh;
+    if (!random_(fresh.bytes.data(), fresh.bytes.size())) {
+        // Never replace a good secret with a weak one: keep serving with the current key and try again shortly.
+        ++stats_.rng_failures;
+        cookie_key_since_ = now - config_.security.cookie_secret_lifetime + std::chrono::seconds(5);
+        return;
+    }
+    previous_cookie_key_ = cookie_key_;
+    has_previous_cookie_key_ = true;
+    cookie_key_.set_key(fresh.span());
+    cookie_key_since_ = now;
+    ++stats_.cookie_secret_rotations;
+}
+
+void ConnectionManager::init_global_buckets(TimePoint now) {
+    if (global_buckets_ready_) return;
+    hello_global_ = TokenBucket(config_.rate.hello_global, now);
+    challenge_global_ = TokenBucket(config_.rate.challenge_global, now);
+    verify_global_ = TokenBucket(config_.rate.verify_global, now);
+    global_buckets_ready_ = true;
 }
 
 // ------------------------------------------------------------------------------------------ admission
 
-bool ConnectionManager::admit(const NetworkEndpoint& endpoint, std::size_t datagram_bytes, TimePoint now) {
-    const auto key = endpoint_key(endpoint);
-    if (!packet_limiter_.allow(key, 1.0, now) ||
-        !byte_limiter_.allow(key, static_cast<double>(datagram_bytes), now)) {
-        ++stats_.rate_limited_packets;
-        return false;
+ConnectionManager::Admission ConnectionManager::admit_datagram(const NetworkEndpoint& endpoint,
+                                                               std::span<const std::uint8_t> datagram, TimePoint now) {
+    // 1. Is this a DWEP datagram at all? (deserialize() repeats and completes these checks.)
+    static constexpr std::uint8_t kMagicBytes[4] = {'D', 'W', 'E', '1'};
+    if (datagram.size() < kHeaderSize || std::memcmp(datagram.data(), kMagicBytes, sizeof(kMagicBytes)) != 0 ||
+        datagram[4] != kProtocolVersion) {
+        ++stats_.dropped_malformed;
+        return Admission::DropMalformed;
     }
-    return true;
+    init_global_buckets(now);
+    const std::uint8_t type = datagram[5];
+    key_buffer_.assign(endpoint.address);
+    key_buffer_.push_back(':');
+    key_buffer_.append(std::to_string(endpoint.port));
+
+    // 2. A Hello may come from anyone. Its per-endpoint limit lives in a fixed-size salted table, so forging
+    //    many source addresses cannot fill anything up or push a real client out.
+    if (type == static_cast<std::uint8_t>(MessageType::Hello)) {
+        if (!hello_limiter_.allow(key_buffer_, now)) {
+            ++stats_.hello_endpoint_limited;
+            return Admission::DropHelloLimited;
+        }
+        return Admission::Process;
+    }
+    // 3. Session traffic is only meaningful from the endpoint that owns the session. It is not limited per
+    //    endpoint here (a forger could exhaust the real owner's budget); it draws on the global verification
+    //    budget, which only bounds the CPU spent on tag checks, and is limited per session after the tag verifies.
+    if (carries_trailer(static_cast<MessageType>(type)) && endpoint_to_session_.find(key_buffer_) != endpoint_to_session_.end()) {
+        if (!verify_global_.try_consume(1.0, now)) {
+            ++stats_.verification_shed;
+            return Admission::DropVerificationShed;
+        }
+        return Admission::Process;
+    }
+    // 4. Everything else from an unknown endpoint is useless and costs nothing: no state, no reply.
+    ++stats_.dropped_unsolicited;
+    return Admission::DropUnsolicited;
 }
 
 ConnectionManager::Session* ConnectionManager::find_valid(SessionId id, const NetworkEndpoint& endpoint,
@@ -207,6 +285,7 @@ ConnectionResult ConnectionManager::handle_session_packet(Packet packet, const N
     // Every session-phase payload starts with the session ID (readable before verification, which is
     // needed to find the key) and ends with the trailer.
     SessionId id = 0;
+    const std::size_t wire_size = kHeaderSize + packet.payload.size();
     if (packet.payload.size() < kSessionIdSize + kTrailerSize ||
         !decode_session_id(std::span<const std::uint8_t>(packet.payload.data(), kSessionIdSize), id)) {
         result.error = "malformed session packet";
@@ -223,6 +302,14 @@ ConnectionResult ConnectionManager::handle_session_packet(Packet packet, const N
     if (!open_packet(packet, session->keys.receive, packet_number)) {
         ++stats_.tag_failures;
         result.error = "authentication tag mismatch";
+        return result;
+    }
+    // The tag verified: this really is the session's client, so its own budget applies (a forger cannot spend it).
+    if (!session->packet_bucket.try_consume(1.0, now) ||
+        !session->byte_bucket.try_consume(static_cast<double>(wire_size), now)) {
+        ++stats_.session_rate_limited;
+        result.rate_limited = true;
+        result.error = "session rate limit exceeded";
         return result;
     }
     // Only after the tag is verified may the packet number touch the replay window.
@@ -289,19 +376,9 @@ ConnectionResult ConnectionManager::handle_hello(const Packet& packet, const Net
     HelloMessage hello;
     if (!decode_hello_payload(packet.payload, hello, &result.error)) return result;  // silent: nothing is sent to a malformed Hello
 
-    // Hello is the only packet that can create server state or trigger a reply to an unauthenticated
-    // sender, so it has its own, much tighter limits.
-    if (!hello_limiter_.allow(key, 1.0, now)) {
-        ++stats_.rate_limited_hellos;
-        result.rate_limited = true;
-        result.error = "Hello rate limit exceeded";
-        return result;
-    }
-    if (!global_buckets_ready_) {
-        hello_global_ = TokenBucket(config_.rate.hello_global, now);
-        challenge_global_ = TokenBucket(config_.rate.challenge_global, now);
-        global_buckets_ready_ = true;
-    }
+    // Per-endpoint Hello limits were applied at admission (fixed-size table); here only the global budgets.
+    init_global_buckets(now);
+    maybe_rotate_cookie_secret(now);
 
     // ---- Step 1: prove the address. Nothing below this block runs for a sender that has not shown a valid cookie.
     if (!cookie_valid(hello.cookie, key, hello.nonce, now)) {
@@ -314,7 +391,7 @@ ConnectionResult ConnectionManager::handle_hello(const Packet& packet, const Net
         }
         ChallengeMessage challenge;
         challenge.nonce = hello.nonce;
-        challenge.cookie = compute_cookie(key, hello.nonce, cookie_epoch(now));
+        challenge.cookie = compute_cookie(cookie_key_, key, hello.nonce, cookie_epoch(now));
         Packet reply;
         reply.type = MessageType::Challenge;
         reply.sequence = packet.sequence;
@@ -400,6 +477,13 @@ ConnectionResult ConnectionManager::handle_hello(const Packet& packet, const Net
 ConnectionResult ConnectionManager::finish_login(const NetworkEndpoint& endpoint, const std::string& key,
                                                  std::uint64_t nonce, std::uint32_t hello_sequence,
                                                  const AuthIdentity& identity, TimePoint now) {
+    // Draw the session key first: if the system has no secure randomness nothing else may change (nobody is kicked).
+    std::array<std::uint8_t, kSessionKeySize> session_key;
+    if (!random_(session_key.data(), session_key.size())) {
+        secure_zero(session_key.data(), session_key.size());
+        ++stats_.rng_failures;
+        return reject_result(nonce, hello_sequence, RejectReason::AuthenticationUnavailable, "no secure random source");
+    }
     // One session per player: the policy decides who wins when the same player logs in twice.
     if (identity.player_id != 0) {
         const auto owner = player_to_session_.find(identity.player_id);
@@ -408,6 +492,7 @@ ConnectionResult ConnectionManager::finish_login(const NetworkEndpoint& endpoint
             if (old != sessions_.end() && old->second.key != key) {
                 if (config_.security.duplicate_login == DuplicateLoginPolicy::RejectNew) {
                     ++stats_.duplicate_logins_rejected;
+                    secure_zero(session_key.data(), session_key.size());
                     return reject_result(nonce, hello_sequence, RejectReason::AlreadyLoggedIn, "player already logged in");
                 }
                 queue_disconnect(old->second, DisconnectReason::Replaced);
@@ -430,14 +515,13 @@ ConnectionResult ConnectionManager::finish_login(const NetworkEndpoint& endpoint
     }
     if (sessions_.size() >= config_.max_sessions) {  // the table may have filled while an asynchronous login was pending
         ++stats_.rejected_full;
+        secure_zero(session_key.data(), session_key.size());
         return reject_result(nonce, hello_sequence, RejectReason::ServerFull, "server is full");
     }
 
-    std::array<std::uint8_t, kSessionKeySize> session_key;
-    random_(session_key.data(), session_key.size());
     const SessionId session_id = allocate_session_id();
     const auto inserted = sessions_.try_emplace(session_id, session_id, endpoint, key, nonce, identity.player_id,
-                                                session_key, now, config_.channel);
+                                                session_key, now, config_.channel, config_.rate);
     secure_zero(session_key.data(), session_key.size());
     endpoint_to_session_[key] = session_id;
     if (identity.player_id != 0) player_to_session_[identity.player_id] = session_id;
@@ -546,13 +630,11 @@ void ConnectionManager::update(TimePoint now) {
     process_pending_logins(now);
 
     // 5. Housekeeping.
+    maybe_rotate_cookie_secret(now);
     if (!expired_once_ || now - last_expire_ >= config_.expire_interval) expire(now);
     if (!pruned_once_ || now - last_prune_ >= std::chrono::seconds(1)) {
         pruned_once_ = true;
         last_prune_ = now;
-        packet_limiter_.prune(now);
-        byte_limiter_.prune(now);
-        hello_limiter_.prune(now);
         auth_attempt_limiter_.prune(now);
     }
 }

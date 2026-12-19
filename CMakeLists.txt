@@ -19,8 +19,12 @@ find_package(Threads REQUIRED)
 add_library(dwe_core
     engine/core/src/Packet.cpp
     engine/core/src/Crypto.cpp
+    engine/core/src/SecretFile.cpp
 )
 target_include_directories(dwe_core PUBLIC engine/core/include)
+if(WIN32)
+    target_link_libraries(dwe_core PUBLIC bcrypt)
+endif()
 
 add_library(dwe_network
     engine/network/src/UdpSocket.cpp
@@ -99,6 +103,14 @@ add_executable(dwe_auth_tests tests/unit/AuthenticatorTests.cpp)
 target_link_libraries(dwe_auth_tests PRIVATE dwe_network)
 add_test(NAME dwe_auth_tests COMMAND dwe_auth_tests)
 
+add_executable(dwe_admission_tests tests/unit/AdmissionResilienceTests.cpp)
+target_link_libraries(dwe_admission_tests PRIVATE dwe_network)
+add_test(NAME dwe_admission_tests COMMAND dwe_admission_tests)
+
+add_executable(dwe_keys_tests tests/unit/KeyManagementTests.cpp)
+target_link_libraries(dwe_keys_tests PRIVATE dwe_network)
+add_test(NAME dwe_keys_tests COMMAND dwe_keys_tests)
+
 add_executable(dwe_channel_tests tests/unit/ChannelManagerTests.cpp)
 target_link_libraries(dwe_channel_tests PRIVATE dwe_network)
 add_test(NAME dwe_channel_tests COMMAND dwe_channel_tests)
@@ -127,6 +139,10 @@ add_executable(dwe_security_tests tests/integration/SecurityTests.cpp)
 target_link_libraries(dwe_security_tests PRIVATE dwe_network)
 add_test(NAME dwe_security_tests COMMAND dwe_security_tests)
 
+add_executable(dwe_resilience_tests tests/integration/ResilienceTests.cpp)
+target_link_libraries(dwe_resilience_tests PRIVATE dwe_network)
+add_test(NAME dwe_resilience_tests COMMAND dwe_resilience_tests)
+
 add_executable(dwe_integration_tests tests/integration/ConnectionFlowTests.cpp)
 target_link_libraries(dwe_integration_tests PRIVATE dwe_network)
 add_test(NAME dwe_integration_tests COMMAND dwe_integration_tests)
@@ -145,5 +161,5 @@ add_test(NAME dwe_loadgen_smoke
 add_test(NAME dwe_loadgen_smoke_auth
     COMMAND dwe_loadgen --mode sim --clients 100 --duration 4 --auth --spoof-flood 20000 --loss 0.1 --latency 30 --jitter 10 --dup 0.05 --reorder 0.2)
 
-set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
+set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_resilience_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
     PROPERTIES TIMEOUT 180)

@@ -6,7 +6,7 @@
 2. `ITransport` carries datagrams: `UdpTransport` (default), `SimTransport` (deterministic simulator),
    `LossyTransport` (decorator), `GnsTransport` (experimental).
 3. `Server` owns a transport and a `ConnectionManager`; `ClientConnection` is the matching client.
-4. Per datagram: **rate limit -> parse -> (Hello: cookie -> login) | (session packet: endpoint -> tag -> replay window) -> channel handling -> application**.
+4. Per datagram: **admission** (envelope check; unknown endpoints may only send Hello, limited in a fixed-size salted table; session packets draw on a global verification budget; nothing is keyed by an unverified address) -> parse -> (Hello: cookie -> login) | (session packet: endpoint -> tag -> per-session limits -> replay window) -> channel handling -> application.
 5. Each session owns a `ChannelManager`: three delivery mechanisms over seven channels, with acks, retransmission,
    sequence tracking, RTT estimation (see `reliability.md`).
 6. Timers (`update`) flush acks, send queued messages, retransmit, fail dead sessions and expire idle ones.

@@ -1,6 +1,26 @@
 #include "dwe/core/Crypto.h"
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "bcrypt.lib")
+#endif
+#elif defined(__linux__)
+#include <cerrno>
+#include <sys/random.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#include <stdlib.h>
+#endif
+
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -111,6 +131,14 @@ Digest256 Sha256::finish() {
     return out;
 }
 
+void Sha256::wipe() {
+    secure_zero(state_, sizeof(state_));
+    secure_zero(buffer_, sizeof(buffer_));
+    // Plain assignments right before the end of an object's lifetime may be optimized away; these are not.
+    secure_zero(&buffered_, sizeof(buffered_));
+    secure_zero(&total_bytes_, sizeof(total_bytes_));
+}
+
 Digest256 Sha256::hash(std::span<const std::uint8_t> data) {
     Sha256 s;
     s.update(data);
@@ -139,13 +167,21 @@ void HmacSha256::set_key(std::span<const std::uint8_t> key) {
     secure_zero(opad, sizeof(opad));
 }
 
+HmacSha256::~HmacSha256() {
+    inner_.wipe();
+    outer_.wipe();
+}
+
 Digest256 HmacSha256::compute(std::initializer_list<std::span<const std::uint8_t>> parts) const {
     Sha256 inner = inner_;
     for (const auto& part : parts) inner.update(part);
     const Digest256 inner_digest = inner.finish();
     Sha256 outer = outer_;
     outer.update(inner_digest.data(), inner_digest.size());
-    return outer.finish();
+    const Digest256 result = outer.finish();
+    inner.wipe();  // the working copies started from the key schedule
+    outer.wipe();
+    return result;
 }
 
 Digest256 HmacSha256::mac(std::span<const std::uint8_t> key, std::span<const std::uint8_t> message) {
@@ -163,16 +199,51 @@ void secure_zero(void* data, std::size_t length) {
     for (std::size_t i = 0; i < length; ++i) p[i] = 0;
 }
 
-void os_random(std::uint8_t* out, std::size_t length) {
-    static thread_local std::random_device device;
-    std::size_t i = 0;
-    while (i < length) {
-        const std::uint32_t word = device();
-        for (int b = 0; b < 4 && i < length; ++b, ++i) out[i] = static_cast<std::uint8_t>(word >> (8 * b));
+bool os_random(std::uint8_t* out, std::size_t length) {
+    if (length == 0) return true;
+#if defined(_WIN32)
+    while (length > 0) {
+        const ULONG chunk = static_cast<ULONG>(std::min<std::size_t>(length, 1u << 20));
+        if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(out), chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return false;
+        out += chunk;
+        length -= chunk;
     }
+    return true;
+#elif defined(__linux__)
+    while (length > 0) {
+        const ssize_t got = ::getrandom(out, length, 0);
+        if (got < 0) {
+            if (errno == EINTR) continue;
+            break;  // e.g. ENOSYS on a very old kernel: try /dev/urandom below
+        }
+        out += got;
+        length -= static_cast<std::size_t>(got);
+    }
+    if (length == 0) return true;
+    std::FILE* urandom = std::fopen("/dev/urandom", "rb");
+    if (!urandom) return false;
+    const std::size_t read = std::fread(out, 1, length, urandom);
+    std::fclose(urandom);
+    return read == length;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(out, length);
+    return true;
+#else
+    try {
+        static thread_local std::random_device device;
+        std::size_t i = 0;
+        while (i < length) {
+            const std::uint32_t word = device();
+            for (int b = 0; b < 4 && i < length; ++b, ++i) out[i] = static_cast<std::uint8_t>(word >> (8 * b));
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+#endif
 }
 
-RandomFn default_random() { return [](std::uint8_t* out, std::size_t length) { os_random(out, length); }; }
+RandomFn default_random() { return [](std::uint8_t* out, std::size_t length) { return os_random(out, length); }; }
 
 RandomFn deterministic_random(std::uint64_t seed) {
     // splitmix64 stream; shared state so copies of the function continue the same sequence.
@@ -185,6 +256,7 @@ RandomFn deterministic_random(std::uint64_t seed) {
             z ^= z >> 31;
             for (std::size_t b = 0; b < 8 && i + b < length; ++b) out[i + b] = static_cast<std::uint8_t>(z >> (8 * b));
         }
+        return true;
     };
 }
 

@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 #include <span>
+#include <utility>
 
 namespace dwe::network {
 
@@ -23,7 +24,8 @@ const char* client_state_name(ClientState state);
 struct ClientConfig {
     std::string host = "127.0.0.1";
     std::uint16_t port = 27015;
-    std::uint64_t nonce = 0;  // identifies this connection attempt; 0 = pick a random one
+    std::uint64_t nonce = 0;  // identifies this connection attempt; 0 = draw a random one
+    dwe::core::RandomFn random;  // source for that nonce; default: the operating system's CSPRNG (tests inject)
     // Opaque login data (e.g. a token) for the server's IAuthenticator. It is sent only to a server that has
     // already proven its address by answering the Hello (never in the first Hello).
     std::vector<std::uint8_t> credentials;
@@ -65,6 +67,10 @@ public:
     ClientConnection(ITransport& transport, ClientConfig config, ClockFn clock = {});
 
     void connect();
+    // Replaces the login data used by the next connect(). The credentials given at construction are wiped
+    // from memory as soon as the login succeeded (a token is single-use anyway).
+    void set_credentials(std::vector<std::uint8_t> credentials) { config_.credentials = std::move(credentials); }
+    bool has_credentials() const { return !config_.credentials.empty(); }
     // Receives everything pending, runs timers, transmits whatever is due. Never blocks.
     void update();
     // Queues a message. Reliable channels are transmitted (and retransmitted) by update().
@@ -107,6 +113,7 @@ private:
     std::uint64_t send_packet_number_{1};
     dwe::core::ReplayWindow replay_;
     bool keys_ready_{false};
+    bool random_failed_{false};
     ChannelManager channels_{1};       // replaced once the session ID is known
     std::string pinned_address_;       // set from the first valid Welcome; later packets must match
     std::uint16_t pinned_port_{0};

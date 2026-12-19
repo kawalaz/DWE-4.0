@@ -82,8 +82,16 @@ public:
     static constexpr std::size_t kTokenSize = 41;
     using UnixTimeFn = std::function<std::uint64_t()>;
 
+    static constexpr std::size_t kMinSecretBytes = 16;
+    static constexpr std::size_t kMaxSecrets = 4;
+
     struct Config {
+        // The secret the login service signs with. Must be at least kMinSecretBytes (16) long.
         std::vector<std::uint8_t> secret;
+        // Rotation: secrets that are no longer used for signing but whose tokens are still accepted. To rotate,
+        // start signing with the new secret, move the old one here, and drop it once its tokens have expired.
+        // At most kMaxSecrets in total (including `secret`).
+        std::vector<std::vector<std::uint8_t>> accept_also;
         bool single_use = true;
         std::size_t max_remembered_tokens = 100000;  // bound; when full of live tokens, new ones are refused
         UnixTimeFn unix_time;                        // default: system_clock seconds since 1970
@@ -97,7 +105,12 @@ public:
         std::uint64_t rejected_table_full = 0;
     };
 
+    // Throws std::invalid_argument for a missing or short (< 16 bytes) secret or for too many secrets: a weak
+    // login secret is refused rather than silently used.
     explicit TokenAuthenticator(Config config);
+    ~TokenAuthenticator() override;  // wipes the secrets
+    TokenAuthenticator(const TokenAuthenticator&) = delete;
+    TokenAuthenticator& operator=(const TokenAuthenticator&) = delete;
     AuthResult begin(AuthTicket ticket, const AuthRequest& request, TimePoint now) override;
     const Stats& stats() const { return stats_; }
 
@@ -107,7 +120,7 @@ public:
 
 private:
     Config config_;
-    dwe::core::HmacSha256 hmac_;
+    std::vector<dwe::core::HmacSha256> verifiers_;  // [0] = primary secret, then accept_also
     std::unordered_map<std::uint64_t, std::uint64_t> used_;  // token_id -> expires_at
     Stats stats_;
 };

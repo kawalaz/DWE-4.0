@@ -349,7 +349,9 @@ void test_anti_amplification_and_spoofed_flood() {
 }
 
 void test_packet_authentication_and_replay() {
-    ConnectionManager manager(test_config());
+    ConnectionConfig no_limits = test_config();
+    no_limits.rate = RateLimitConfig::unlimited();  // this test is about tags and replays; it sends 1100 packets at once
+    ConnectionManager manager(no_limits);
     TestClient c({"10.2.2.2", 5000}, 0x2222);
     c.handshake(manager, start);
     const auto sid = c.id;
@@ -765,38 +767,101 @@ void test_reply_loops_and_ignored_messages() {
     check(!manager.process(short_hello, c.ep, start).response, "a Hello below the 64-byte minimum gets no reply");
 }
 
-void test_rate_limiting() {
+std::vector<std::uint8_t> wire_bytes(const Packet& p) {
+    std::vector<std::uint8_t> bytes;
+    serialize(p, bytes);
+    return bytes;
+}
+
+void test_admission_and_rate_limiting() {
+    using Adm = ConnectionManager::Admission;
     ConnectionConfig cfg = test_config();
-    cfg.rate.packets = {10.0, 5.0, true};
-    cfg.rate.bytes = {1000.0, 2000.0, true};
+    cfg.rate.session_packets = {10.0, 5.0, true};
+    cfg.rate.session_bytes = {1000.0, 2000.0, true};
     cfg.rate.hello_per_endpoint = {1.0, 3.0, true};
+    cfg.rate.hello_slots = 4096;
     cfg.rate.hello_global = {1.0, 4.0, true};
+    cfg.rate.verify_global = TokenBucketConfig::unlimited();
     ConnectionManager manager(cfg);
-    const NetworkEndpoint flooder{"10.1.1.1", 1111}, victim{"10.2.2.2", 2222};
-    int passed = 0;
-    for (int i = 0; i < 100; ++i) passed += manager.admit(flooder, 100, start);
-    check(passed == 5, "packet burst limit: only 5 of 100 back-to-back packets admitted");
-    check(manager.admit(victim, 100, start), "other endpoints are unaffected by the flooder");
-    check(manager.stats().rate_limited_packets == 95, "dropped packets counted");
-    check(manager.admit(flooder, 100, start + seconds(1)), "the flooder recovers after waiting");
-    check(manager.admit(NetworkEndpoint{"10.3.3.3", 1}, 1000, start) && manager.admit(NetworkEndpoint{"10.3.3.3", 1}, 1000, start) &&
-              !manager.admit(NetworkEndpoint{"10.3.3.3", 1}, 1000, start), "byte-rate limit");
 
-    // Hello flood from one endpoint: 3 answered (Challenges), the rest silent.
+    // --- Hello: limited per endpoint in a fixed-size table; other endpoints unaffected.
     TestClient h({"10.4.4.4", 4444}, 0xFEED);
-    int replies = 0, silent = 0;
+    const auto hello_bytes = wire_bytes(h.hello_packet(false));
+    int admitted = 0, hello_limited = 0;
     for (int i = 0; i < 10; ++i) {
-        auto r = h.hello(manager, start, false);
-        if (r.response) ++replies;
-        if (r.rate_limited) { ++silent; check(!r.response, "a rate-limited Hello gets no reply"); }
+        const auto verdict = manager.admit_datagram(h.ep, hello_bytes, start);
+        admitted += verdict == Adm::Process;
+        hello_limited += verdict == Adm::DropHelloLimited;
     }
-    check(replies == 3 && silent == 7, "per-endpoint Hello limit: 3 answered, 7 dropped silently");
+    check(admitted == 3 && hello_limited == 7, "per-endpoint Hello limit: 3 admitted (burst), 7 dropped");
+    check(manager.admit_datagram(NetworkEndpoint{"10.4.4.5", 4444}, hello_bytes, start) == Adm::Process, "another endpoint is unaffected");
+    check(manager.stats().hello_endpoint_limited == 7, "limited Hellos counted");
+    check(manager.admit_datagram(h.ep, hello_bytes, start + seconds(1)) == Adm::Process, "the endpoint recovers after waiting");
 
-    // Global session-creation limit applies to cookie-validated Hellos only.
+    // --- Malformed and unsolicited datagrams cost no state at all.
+    check(manager.admit_datagram(h.ep, std::vector<std::uint8_t>(5, 1), start) == Adm::DropMalformed, "too short: malformed");
+    auto bad_magic = hello_bytes; bad_magic[0] = 'X';
+    check(manager.admit_datagram(h.ep, bad_magic, start) == Adm::DropMalformed, "bad magic: malformed");
+    auto bad_version = hello_bytes; bad_version[4] = 2;
+    check(manager.admit_datagram(h.ep, bad_version, start) == Adm::DropMalformed, "old protocol version: malformed");
+    Packet ping; ping.type = MessageType::Ping; ping.payload = std::vector<std::uint8_t>(24, 1);
+    Packet data; data.type = MessageType::ChannelData; data.payload = std::vector<std::uint8_t>(40, 2);
+    std::size_t unsolicited = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const NetworkEndpoint stranger{"192.0.2." + std::to_string(i % 250 + 1), static_cast<std::uint16_t>(2000 + i)};
+        unsolicited += manager.admit_datagram(stranger, wire_bytes(i % 2 ? ping : data), start) == Adm::DropUnsolicited;
+    }
+    check(unsolicited == 2000, "session packets from endpoints without a session are dropped at the door");
+    check(manager.tracked_endpoints() == 0 && manager.active_sessions() == 0, "...and left no per-sender state");
+
+    // --- A real session: its packets pass admission; the verification budget bounds tag checks globally.
+    TestClient c({"10.5.5.1", 5000}, 1);
+    c.handshake(manager, start + seconds(2));
+    check(c.has_keys, "client connected");
+    check(manager.admit_datagram(c.ep, wire_bytes(c.ping(1)), start + seconds(2)) == Adm::Process, "a session endpoint's packets are admitted");
+    ConnectionConfig tight = cfg;
+    tight.rate.verify_global = {100.0, 5.0, true};
+    ConnectionManager guarded(tight);
+    TestClient g({"10.5.5.2", 5000}, 2);
+    g.handshake(guarded, start);
+    int pass = 0, shed = 0;
+    for (int i = 0; i < 50; ++i) {
+        const auto verdict = guarded.admit_datagram(g.ep, wire_bytes(g.ping(static_cast<std::uint32_t>(i))), start);
+        pass += verdict == Adm::Process;
+        shed += verdict == Adm::DropVerificationShed;
+    }
+    check(pass == 5 && shed == 45 && guarded.stats().verification_shed == 45, "the global verification budget bounds the tag checks (CPU guard)");
+
+    // --- Per-session limits apply AFTER the tag; forged packets cannot spend them.
+    ConnectionManager session_limited(cfg);
+    TestClient v({"10.6.6.6", 6000}, 3);
+    v.handshake(session_limited, start);
+    TestClient forger({"10.6.6.6", 6000}, 4);
+    forger.id = v.id; forger.keys = derive_session_keys(std::vector<std::uint8_t>(32, 9), true); forger.has_keys = true;
+    for (int i = 0; i < 5000; ++i) session_limited.process(forger.channel(ChannelId::Input, static_cast<std::uint32_t>(i + 1), {1}), v.ep, start);
+    check(session_limited.stats().tag_failures == 5000 && session_limited.stats().session_rate_limited == 0, "5000 forged packets naming the victim failed the tag and spent none of its budget");
+    int accepted = 0, over = 0;
+    for (std::uint32_t i = 1; i <= 100; ++i) {
+        auto r = session_limited.process(v.channel(ChannelId::Input, i, {1}), v.ep, start);
+        accepted += r.accepted;
+        over += r.rate_limited;
+    }
+    check(accepted == 5 && over == 95, "the genuine client then gets its full per-session burst (5 packets) and the rest is limited (" + std::to_string(accepted) + "/" + std::to_string(over) + ")");
+    check(session_limited.stats().session_rate_limited == 95 && session_limited.stats().tag_failures == 5000, "limited packets are counted separately from tag failures");
+    check(session_limited.process(v.channel(ChannelId::Input, 200, {1}), v.ep, start + seconds(1)).accepted, "the session recovers after waiting");
+    // byte bucket: burst 2000 bytes, each datagram ~712 bytes
+    ConnectionManager bytes_m(cfg);
+    TestClient bt({"10.7.7.7", 7000}, 5);
+    bt.handshake(bytes_m, start);
+    int big_ok = 0;
+    for (std::uint32_t i = 1; i <= 4; ++i) big_ok += bytes_m.process(bt.channel(ChannelId::Input, i, std::vector<std::uint8_t>(650, 1)), bt.ep, start).accepted;
+    check(big_ok == 2, "the byte limit applies per session (2 of 4 large packets)");
+
+    // --- Global session-creation limit applies to cookie-validated Hellos only.
     int created = 0;
     for (std::uint16_t i = 0; i < 8; ++i) {
-        TestClient t({"10.5.5.5", static_cast<std::uint16_t>(5000 + i)}, 100u + i);
-        auto r = t.handshake(manager, start);
+        TestClient t({"10.8.8.8", static_cast<std::uint16_t>(5000 + i)}, 100u + i);
+        auto r = t.handshake(manager, start + seconds(10));
         created += r.session_created;
         if (!r.session_created && !r.response) check(r.rate_limited, "the global limit is silent");
     }
@@ -881,7 +946,7 @@ int main() {
     test_reliable_through_manager();
     test_failure_and_idle();
     test_reply_loops_and_ignored_messages();
-    test_rate_limiting();
+    test_admission_and_rate_limiting();
     test_statistics_and_shutdown();
     test_fuzz();
     if (failures == 0) std::cout << "All DWE connection manager tests passed.\n";

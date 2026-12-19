@@ -23,19 +23,31 @@
 
 namespace dwe::network {
 
+// Admission control has two tiers, because the source address of a datagram can be forged until the sender
+// has proven otherwise:
+//
+//  * BEFORE authentication nothing is keyed by the claimed address in a table that can fill up. Datagrams from
+//    unknown endpoints are accepted only if they are a Hello; Hello is limited per endpoint in a FIXED-SIZE
+//    salted hash table (hello_per_endpoint / hello_slots) and globally (challenge_global). A datagram for an
+//    established session consumes only the global verification budget (verify_global, a CPU guard); a forger
+//    naming a victim's address therefore cannot use up the victim's own budget.
+//  * AFTER the tag has verified, per-session buckets (session_packets / session_bytes) limit what a
+//    genuine client may send, and per-endpoint tables are used only for endpoints that already passed the cookie.
 struct RateLimitConfig {
-    TokenBucketConfig packets{200.0, 400.0, true};                 // per endpoint, datagrams per second
-    TokenBucketConfig bytes{256.0 * 1024, 512.0 * 1024, true};     // per endpoint, bytes per second (burst >= 1200)
-    TokenBucketConfig hello_per_endpoint{2.0, 6.0, true};          // Hello packets per endpoint
-    TokenBucketConfig hello_global{1000.0, 2000.0, true};          // new sessions per second, whole server
-    TokenBucketConfig challenge_global{20000.0, 40000.0, true};    // cookies computed per second (CPU guard)
-    TokenBucketConfig auth_attempts_per_endpoint{0.5, 5.0, true};  // login attempts per endpoint (brute-force guard)
-    std::size_t max_tracked_endpoints = 65536;                     // bounds limiter memory under spoofed floods
+    TokenBucketConfig session_packets{200.0, 400.0, true};              // per session, after tag verification
+    TokenBucketConfig session_bytes{256.0 * 1024, 512.0 * 1024, true};  // per session (burst >= 1200)
+    TokenBucketConfig verify_global{500000.0, 1000000.0, true};         // tag verifications per second, whole server
+    TokenBucketConfig hello_per_endpoint{4.0, 8.0, true};               // Hello per endpoint, fixed-size hashed table
+    std::size_t hello_slots = 65536;
+    TokenBucketConfig hello_global{1000.0, 2000.0, true};               // new sessions per second, whole server
+    TokenBucketConfig challenge_global{100000.0, 200000.0, true};       // cookies computed per second (CPU guard)
+    TokenBucketConfig auth_attempts_per_endpoint{0.5, 5.0, true};       // login attempts, cookie-verified endpoints only
+    std::size_t max_tracked_endpoints = 65536;                          // bound for that table (verified addresses only)
 
     static RateLimitConfig unlimited() {
         RateLimitConfig c;
-        c.packets = c.bytes = c.hello_per_endpoint = c.hello_global = TokenBucketConfig::unlimited();
-        c.challenge_global = c.auth_attempts_per_endpoint = TokenBucketConfig::unlimited();
+        c.session_packets = c.session_bytes = c.verify_global = c.hello_per_endpoint = TokenBucketConfig::unlimited();
+        c.hello_global = c.challenge_global = c.auth_attempts_per_endpoint = TokenBucketConfig::unlimited();
         return c;
     }
 };
@@ -50,6 +62,9 @@ struct SecurityConfig {
     std::shared_ptr<IAuthenticator> authenticator;
     // A handshake cookie is valid for the interval it was issued in and the one after it.
     std::chrono::seconds cookie_interval{10};
+    // The cookie secret is replaced this often; the previous one is kept for one cookie lifetime so that
+    // cookies issued just before a rotation stay valid.
+    std::chrono::seconds cookie_secret_lifetime{600};
     std::size_t max_pending_auth = 1024;                            // logins waiting for an asynchronous backend
     std::chrono::milliseconds auth_timeout = std::chrono::seconds(5);
     DuplicateLoginPolicy duplicate_login = DuplicateLoginPolicy::KickExisting;
@@ -101,8 +116,15 @@ struct ManagerStats {
     std::uint64_t sessions_expired = 0;    // idle
     std::uint64_t sessions_failed = 0;     // reliable delivery exhausted its retransmissions
     std::uint64_t rejected_full = 0;
-    std::uint64_t rate_limited_packets = 0;
+    // admission (before authentication)
+    std::uint64_t dropped_malformed = 0;      // not a DWEP datagram (size, magic, version)
+    std::uint64_t dropped_unsolicited = 0;    // from an endpoint without a session and not a Hello
+    std::uint64_t hello_endpoint_limited = 0; // Hello over the per-endpoint limit (fixed-size hashed table)
+    std::uint64_t verification_shed = 0;      // session packets dropped unverified: global verification budget spent
+    std::uint64_t session_rate_limited = 0;   // authenticated packets over the per-session limit
     std::uint64_t rate_limited_hellos = 0;
+    std::uint64_t rng_failures = 0;           // the system random source failed (no key was created)
+    std::uint64_t cookie_secret_rotations = 0;
     std::uint64_t rate_limited_auth = 0;
     std::uint64_t packets_processed = 0;
     // handshake / address validation
@@ -144,9 +166,10 @@ public:
     explicit ConnectionManager(std::size_t max_sessions = 128,
                                std::chrono::milliseconds idle_timeout = std::chrono::seconds(15));
 
-    // Per-endpoint flow control; call before deserializing. false = drop silently (no reply, so a
-    // flooder or a spoofed victim gets nothing back).
-    bool admit(const NetworkEndpoint& endpoint, std::size_t datagram_bytes, TimePoint now);
+    // First look at a raw datagram, before it is deserialized. Everything but Process means: drop it
+    // silently (no reply, so a flooder or a spoofed victim gets nothing back). Allocates no per-sender state.
+    enum class Admission { Process, DropMalformed, DropUnsolicited, DropHelloLimited, DropVerificationShed };
+    Admission admit_datagram(const NetworkEndpoint& endpoint, std::span<const std::uint8_t> datagram, TimePoint now);
 
     ConnectionResult process(const dwe::core::Packet& packet, const NetworkEndpoint& endpoint,
                              TimePoint now = Clock::now());
@@ -178,16 +201,18 @@ public:
     const ManagerStats& stats() const noexcept { return stats_; }
     // Summed over all sessions, including those that have already ended (their counters are kept).
     ChannelStats aggregate_channel_stats() const;
-    std::size_t tracked_endpoints() const noexcept { return packet_limiter_.tracked(); }
+    // Endpoints with limiter state: only addresses that passed the cookie check ever get an entry.
+    std::size_t tracked_endpoints() const noexcept { return auth_attempt_limiter_.tracked(); }
 
 private:
     struct Session {
         Session(dwe::core::SessionId session_id, NetworkEndpoint ep, std::string ep_key, std::uint64_t nonce,
                 PlayerId player, const std::array<std::uint8_t, dwe::core::kSessionKeySize>& key_material,
-                TimePoint now, const ChannelConfig& channel_config)
+                TimePoint now, const ChannelConfig& channel_config, const RateLimitConfig& rate)
             : id(session_id), endpoint(std::move(ep)), key(std::move(ep_key)), client_nonce(nonce), player_id(player),
               session_key(key_material), keys(dwe::core::derive_session_keys(key_material, /*is_client=*/false)),
-              last_seen(now), channels(session_id, channel_config) {}
+              last_seen(now), channels(session_id, channel_config),
+              packet_bucket(rate.session_packets, now), byte_bucket(rate.session_bytes, now) {}
         ~Session() { dwe::core::secure_zero(session_key.data(), session_key.size()); }
         Session(const Session&) = delete;
         Session& operator=(const Session&) = delete;
@@ -203,6 +228,8 @@ private:
         dwe::core::ReplayWindow replay;
         TimePoint last_seen;
         ChannelManager channels;
+        TokenBucket packet_bucket;   // limits what an authenticated client may send
+        TokenBucket byte_bucket;
         bool dirty{false};
     };
 
@@ -227,8 +254,10 @@ private:
     ConnectionResult reject_result(std::uint64_t nonce, std::uint32_t sequence, dwe::core::RejectReason reason, std::string why);
 
     std::uint64_t cookie_epoch(TimePoint now) const;
-    std::array<std::uint8_t, dwe::core::kCookieSize> compute_cookie(const std::string& endpoint_key, std::uint64_t nonce,
-                                                                    std::uint64_t epoch) const;
+    std::array<std::uint8_t, dwe::core::kCookieSize> compute_cookie(const dwe::core::HmacSha256& key, const std::string& endpoint_key,
+                                                                    std::uint64_t nonce, std::uint64_t epoch) const;
+    void maybe_rotate_cookie_secret(TimePoint now);
+    void init_global_buckets(TimePoint now);
     bool cookie_valid(const std::vector<std::uint8_t>& cookie, const std::string& endpoint_key, std::uint64_t nonce,
                       TimePoint now) const;
 
@@ -246,7 +275,11 @@ private:
     ConnectionConfig config_;
     dwe::core::RandomFn random_;
     std::shared_ptr<IAuthenticator> authenticator_;
-    dwe::core::HmacSha256 cookie_hmac_;
+    dwe::core::HmacSha256 cookie_key_;            // signs new cookies
+    dwe::core::HmacSha256 previous_cookie_key_;   // still accepted for one cookie lifetime after a rotation
+    bool has_previous_cookie_key_{false};
+    TimePoint cookie_key_since_{};
+    bool cookie_key_clock_started_{false};
     dwe::core::SessionId next_session_id_{1};
     AuthTicket next_ticket_{1};
     std::unordered_map<dwe::core::SessionId, Session> sessions_;
@@ -258,13 +291,13 @@ private:
     std::vector<ConnectedSession> connected_;
     ChannelStats retired_stats_;  // counters of sessions that no longer exist
 
-    EndpointRateLimiter packet_limiter_;
-    EndpointRateLimiter byte_limiter_;
-    EndpointRateLimiter hello_limiter_;
-    EndpointRateLimiter auth_attempt_limiter_;
+    HashedRateLimiter hello_limiter_;             // unauthenticated senders: fixed size, salted
+    EndpointRateLimiter auth_attempt_limiter_;    // cookie-verified endpoints only
     TokenBucket hello_global_;
     TokenBucket challenge_global_;
+    TokenBucket verify_global_;
     bool global_buckets_ready_{false};
+    std::string key_buffer_;                      // scratch for endpoint keys on the admission path
 
     TimePoint last_timer_scan_{};
     TimePoint last_expire_{};

@@ -282,8 +282,9 @@ void test_flood_is_shed_without_hurting_others() {
     int replies = 0;
     TransportDatagram d;
     while (flooder->receive(d, 0)) ++replies;
-    check(w.server->stats().rate_limited > 4000, "the flood was shed by the rate limiter (limited " + std::to_string(w.server->stats().rate_limited) + " of 5000)");
-    check(replies < 500, "the flooder received only a bounded number of replies (" + std::to_string(replies) + ")");
+    check(w.server->stats().dropped_unsolicited >= 5000, "the flood was dropped at the door: session packets from an endpoint without a session (" + std::to_string(w.server->stats().dropped_unsolicited) + " of 5000)");
+    check(replies == 0, "the flooder received no reply at all (" + std::to_string(replies) + ")");
+    check(w.server->connections().tracked_endpoints() == 0, "and it left no per-sender state on the server");
     check(w.clients[0]->connected() && w.workloads[0]->reliable_complete() && w.violations() == 0, "a legitimate client is unaffected by the flood");
 }
 

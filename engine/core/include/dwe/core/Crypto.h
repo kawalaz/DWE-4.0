@@ -28,6 +28,8 @@ public:
     void update(std::span<const std::uint8_t> data) { update(data.data(), data.size()); }
     // Returns the digest. The object must be reset() before it is used again.
     Digest256 finish();
+    // Overwrites the internal state (it may hold key-derived material).
+    void wipe();
 
     static Digest256 hash(std::span<const std::uint8_t> data);
 
@@ -45,6 +47,11 @@ class HmacSha256 {
 public:
     HmacSha256() = default;
     explicit HmacSha256(std::span<const std::uint8_t> key) { set_key(key); }
+    HmacSha256(const HmacSha256&) = default;
+    HmacSha256(HmacSha256&&) = default;
+    HmacSha256& operator=(const HmacSha256&) = default;
+    HmacSha256& operator=(HmacSha256&&) = default;
+    ~HmacSha256();  // wipes the key schedule
     void set_key(std::span<const std::uint8_t> key);
 
     Digest256 compute(std::initializer_list<std::span<const std::uint8_t>> parts) const;
@@ -66,10 +73,15 @@ inline bool constant_time_equal(std::span<const std::uint8_t> a, std::span<const
 // Overwrites memory in a way the optimizer may not remove (for key material).
 void secure_zero(void* data, std::size_t length);
 
-// Source of random bytes. The default draws from the operating system through std::random_device
-// (getrandom / BCrypt / arc4random on mainstream platforms). Tests inject a deterministic source.
-using RandomFn = std::function<void(std::uint8_t* out, std::size_t length)>;
-void os_random(std::uint8_t* out, std::size_t length);
+// Source of random bytes for secrets and keys. It returns false when no secure randomness could be
+// obtained; callers must then refuse to create keys (never fall back to something weaker).
+//
+// The default draws straight from the operating system's CSPRNG: getrandom() (Linux), BCryptGenRandom
+// (Windows), arc4random_buf (macOS / BSD); only on other platforms from std::random_device (which on
+// some older toolchains, e.g. old MinGW, is deterministic - hence not used where a native call exists).
+// Tests and the simulator inject a deterministic source.
+using RandomFn = std::function<bool(std::uint8_t* out, std::size_t length)>;
+[[nodiscard]] bool os_random(std::uint8_t* out, std::size_t length);
 RandomFn default_random();
 // Deterministic, NOT secure: for reproducible simulations and tests only.
 RandomFn deterministic_random(std::uint64_t seed);

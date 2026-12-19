@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 #include <utility>
 
 namespace dwe::network {
@@ -26,13 +27,25 @@ dwe::core::Digest256 token_tag(const dwe::core::HmacSha256& hmac, const std::uin
 }
 } // namespace
 
-TokenAuthenticator::TokenAuthenticator(Config config) : config_(std::move(config)), hmac_(config_.secret) {
+TokenAuthenticator::TokenAuthenticator(Config config) : config_(std::move(config)) {
+    if (config_.secret.size() < kMinSecretBytes) throw std::invalid_argument("login secret must be at least 16 bytes");
+    if (config_.accept_also.size() + 1 > kMaxSecrets) throw std::invalid_argument("too many login secrets");
+    verifiers_.emplace_back(config_.secret);
+    for (const auto& old : config_.accept_also) {
+        if (old.size() < kMinSecretBytes) throw std::invalid_argument("login secret must be at least 16 bytes");
+        verifiers_.emplace_back(old);
+    }
     if (!config_.unix_time) {
         config_.unix_time = [] {
             return static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
         };
     }
+}
+
+TokenAuthenticator::~TokenAuthenticator() {
+    dwe::core::secure_zero(config_.secret.data(), config_.secret.size());
+    for (auto& old : config_.accept_also) dwe::core::secure_zero(old.data(), old.size());
 }
 
 std::vector<std::uint8_t> TokenAuthenticator::issue(std::span<const std::uint8_t> secret, PlayerId player_id,
@@ -56,9 +69,14 @@ AuthResult TokenAuthenticator::begin(AuthTicket, const AuthRequest& request, Tim
     const auto& c = request.credentials;
     if (c.size() != kTokenSize || c[0] != kVersion) return reject(&Stats::rejected_malformed);
 
-    // Signature first: nothing else in the token is trusted before this check passes.
-    const auto expected = token_tag(hmac_, c.data());
-    if (!dwe::core::constant_time_equal(expected.data(), c.data() + kBodySize, kTagSize)) return reject(&Stats::rejected_bad_tag);
+    // Signature first: nothing else in the token is trusted before this check passes. Every configured secret
+    // is tried (all of them, always, so the time does not reveal which one matched).
+    bool signed_by_a_known_secret = false;
+    for (const auto& verifier : verifiers_) {
+        const auto expected = token_tag(verifier, c.data());
+        signed_by_a_known_secret = dwe::core::constant_time_equal(expected.data(), c.data() + kBodySize, kTagSize) || signed_by_a_known_secret;
+    }
+    if (!signed_by_a_known_secret) return reject(&Stats::rejected_bad_tag);
 
     const PlayerId player = get_u64(c.data() + 1);
     const std::uint64_t expires = get_u64(c.data() + 9);

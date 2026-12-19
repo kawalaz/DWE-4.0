@@ -111,17 +111,16 @@ int main() {
 
     // Random sources.
     std::uint8_t r1[32], r2[32];
-    os_random(r1, sizeof r1);
-    os_random(r2, sizeof r2);
+    check(os_random(r1, sizeof r1) && os_random(r2, sizeof r2), "the OS random source delivers");
     check(!constant_time_equal(r1, r2, 32), "two OS random draws differ");
     int ones = 0;
     std::uint8_t big[4096];
-    os_random(big, sizeof big);
+    check(os_random(big, sizeof big), "the OS random source fills a 4 KiB buffer");
     for (auto byte : big) for (int b = 0; b < 8; ++b) ones += (byte >> b) & 1;
     check(ones > 4096 * 8 * 45 / 100 && ones < 4096 * 8 * 55 / 100, "OS random output is roughly bit-balanced");
     auto d1 = deterministic_random(7), d2 = deterministic_random(7), d3 = deterministic_random(8);
     std::uint8_t a1[40], a2[40], a3[40];
-    d1(a1, sizeof a1); d2(a2, sizeof a2); d3(a3, sizeof a3);
+    check(d1(a1, sizeof a1) && d2(a2, sizeof a2) && d3(a3, sizeof a3), "the deterministic source always succeeds");
     check(constant_time_equal(a1, a2, 40) && !constant_time_equal(a1, a3, 40), "deterministic_random is reproducible per seed");
     d1(a1, sizeof a1);
     check(!constant_time_equal(a1, a2, 40), "deterministic_random advances");
