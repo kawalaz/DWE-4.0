@@ -42,7 +42,8 @@ The replication core, DWEP application bridge and first DWRP-over-UDP loopback b
 - `RegionHandoffPeerDirectory` binds sessions only from an `IAuthenticatedServerTransport` identity assertion for that exact session.
 - The current DWEP/UDP server does not implement this interface. Missing identity evidence is rejected; do not enable inter-server handoff in production until a vetted mTLS/equivalent adapter is integrated.
 - The selected design is a separate TCP + OpenSSL mTLS control plane; TLS is not forced through the datagram-oriented gameplay `ITransport`. See [control-plane architecture](docs/architecture/inter-server-control-plane.md) and [ADR-0007](docs/decisions/ADR-0007-mtls-control-plane.md).
-- This is a design decision only: no TLS listener, certificate validation, TCP control channel or production server authentication has been implemented yet.
+- The optional `DWE_WITH_MTLS=ON` target now configures OpenSSL client/server contexts to require peer-chain verification and registers a peer only after a completed handshake, a valid chain, both `clientAuth` and `serverAuth` EKUs, and exactly one URI SAN mapped through an explicit allow-list to `ServerID`.
+- The bounded incremental stream-frame codec is implemented and tested for fragmented/coalesced reads and oversized lengths. The TCP listener, socket I/O, deadlines, backpressure, certificate revocation and production cross-process handoff are **not implemented yet**. The mTLS adapter is not production-ready.
 - The player login authenticator, packet session tag, source IP and a claimed `ServerID` are not server identity proofs.
 
 ### Coordinated region handoff (0.8.0)
@@ -129,7 +130,7 @@ code is verified against Python but is **unaudited**. Full model: `docs/architec
 
 - CMake 3.20+
 - C++20 compiler: Visual Studio 2022 (MSVC) on Windows, GCC 11+ or Clang 14+ on Linux.
-- No third-party packages (GameNetworkingSockets only for the optional, experimental `-DDWE_WITH_GNS=ON`).
+- No third-party packages for the default build. Optional integrations: GameNetworkingSockets (`-DDWE_WITH_GNS=ON`, experimental) and OpenSSL 1.1.1+ (`-DDWE_WITH_MTLS=ON`, inter-server mTLS identity adapter).
 
 ## Build on Windows 11 (PowerShell)
 
@@ -284,4 +285,16 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-Next: implement state serialization and transfer for region handoff, then add authenticated inter-server control-plane messages and durable ownership fencing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
+Next: implement the TCP accept/connect runtime around the OpenSSL mTLS contexts and bounded stream codec, then add real two-process certificate/handshake tests, deadlines and backpressure. Certificate revocation/rotation policy and durable ownership fencing remain open; the current region directory is still only an in-process routing primitive. The DWEP gameplay data plane still needs its own vetted encryption/authenticated key exchange.
+
+### Optional OpenSSL mTLS adapter
+
+The default build remains dependency-free. On Linux with OpenSSL 1.1.1+ installed:
+
+```bash
+cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON
+cmake --build build-mtls -j
+ctest --test-dir build-mtls -R dwe_mtls_tests --output-on-failure
+```
+
+This currently builds the TLS context configuration and verified-peer identity registry. It is not yet a TCP listener or a complete inter-server connection runtime.

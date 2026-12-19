@@ -93,7 +93,7 @@ A production adapter must use a vetted TLS/mTLS or equivalent library, validate 
 
 The in-tree SHA-256/HMAC implementation remains explicitly unaudited; this milestone deliberately does not build a new authentication protocol on top of it. Until a vetted authenticated transport is integrated and tested, inter-server handoff must remain disabled in production deployments.
 
-The selected implementation direction is a separate TCP control plane using OpenSSL mutual TLS, not TLS layered over the datagram-oriented gameplay `ITransport`. The design and required checks are documented in `docs/architecture/inter-server-control-plane.md` and ADR-0007. This remains a design decision only: no TLS listener, certificate-chain validation, URI-SAN mapping, revocation enforcement or authenticated server connection exists in the code yet.
+The selected implementation is a separate TCP control plane using OpenSSL mutual TLS, not TLS layered over the datagram-oriented gameplay `ITransport`. With `DWE_WITH_MTLS=ON`, the optional adapter now configures client/server `SSL_CTX` objects for peer verification and exposes a registry that accepts a peer only after a completed TLS handshake, successful chain verification, both clientAuth/serverAuth EKUs and exact URI-SAN allow-list mapping to `ServerID`. It does not yet provide TCP sockets, handshake driving, stream framing, revocation checking or a production connection runtime. The current DWEP/UDP server remains unauthenticated as a server.
 
 ## Known limitations
 
