@@ -934,7 +934,9 @@ int main() {
                             rotation_close_notify_received = true;
                     }
                     for (const auto& event : reconnect_service.drain_events(128)) {
-                        if (event.server != ServerID{10}) continue;
+                        if (event.server != ServerID{10} &&
+                            event.kind != ControlPlaneServiceEventKind::TlsContextsRotated)
+                            continue;
                         if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
                             event.message.find("1 authenticated outbound session") !=
                                 std::string::npos)
