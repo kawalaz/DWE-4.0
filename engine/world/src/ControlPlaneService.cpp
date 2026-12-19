@@ -492,7 +492,7 @@ void ControlPlaneService::run() noexcept {
                             for (const auto& [session, server] : inbound_sessions_) {
                                 if (pending_inbound_tls_retirements_.contains(session))
                                     continue;
-                                pending_inbound_tls_retirements_[session] = {session, deadline};
+                                pending_inbound_tls_retirements_[session] = {session, deadline, server};
                                 ++scheduled_inbound;
                             }
                         }
