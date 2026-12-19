@@ -36,16 +36,16 @@ int main() {
     closed_listener.close();
 
     int refused_native_error = 0;
-    auto refused_status = failed_failed_client.connect("127.0.0.1", refused_port, &refused_native_error);
+    auto refused_status = failed_client.connect("127.0.0.1", refused_port, &refused_native_error);
     if (refused_status == TcpSocketStatus::InProgress) {
         for (int i = 0; i < 2000 && refused_status == TcpSocketStatus::InProgress; ++i) {
             std::this_thread::sleep_for(1ms);
-            refused_status = failed_failed_client.finish_connect(&refused_native_error);
+            refused_status = failed_client.finish_connect(&refused_native_error);
         }
     }
     check(refused_status == TcpSocketStatus::Error,
           "connection refusal is reported as a terminal error");
-    check(!failed_failed_client.is_open(),
+    check(!failed_client.is_open(),
           "failed asynchronous connect closes its socket");
 
     TcpSocket listener;
@@ -55,7 +55,7 @@ int main() {
 
     // Reuse the same wrapper after the refused connection was cleaned up.
     int native_error = 0;
-    auto connect_status = failed_failed_client.connect("127.0.0.1", port, &native_error);
+    auto connect_status = failed_client.connect("127.0.0.1", port, &native_error);
     check(connect_status == TcpSocketStatus::Ok ||
           connect_status == TcpSocketStatus::InProgress, "non-blocking connect starts");
 
