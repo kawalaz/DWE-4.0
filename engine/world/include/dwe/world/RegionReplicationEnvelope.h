@@ -47,6 +47,15 @@ public:
         return output.size() <= dwe::core::kMaxChannelDataSize;
     }
 
+    static bool decode_for_epoch(std::span<const std::uint8_t> wire,
+                                  RegionID expected_region,
+                                  std::uint64_t expected_epoch,
+                                  RegionReplicationEnvelopeView& output) noexcept {
+        return expected_region && expected_epoch != 0 &&
+               decode(wire, output) && output.region == expected_region &&
+               output.ownership_epoch == expected_epoch;
+    }
+
     static bool decode(std::span<const std::uint8_t> wire,
                        RegionReplicationEnvelopeView& output) noexcept {
         if (wire.size() < kRegionReplicationEnvelopeHeaderSize ||
