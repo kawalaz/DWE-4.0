@@ -390,7 +390,7 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added `engine/world/include/dwe/world/ControlPlaneService.h` and `engine/world/src/ControlPlaneService.cpp`.
 - Added bounded producer command queue (connect/send), dedicated manager I/O thread, bounded FIFO event drain, and manager close on the I/O owner thread.
 - Event capacity is validated to reserve a worst-case poll batch (`max_events_per_poll + 2 * max_peers`) plus one full command batch, preventing silent loss of command-rejection and manager events under queue backpressure.
-- Default service event capacity is 2048; callers using larger manager limits must raise it accordingly.
+- Default service event capacity is 4096; it was raised to reserve manager poll batches plus one heartbeat-timeout event per peer. Callers using larger manager limits must raise it accordingly.
 - Added `tests/unit/ControlPlaneServiceTests.cpp` for null-manager startup rejection and invalid queue budget validation; registered under optional `DWE_WITH_MTLS` test target.
 - Listener setup is expected before `start()`; `stop()` closes the manager on the I/O thread and the service instance is terminal after stop.
 - Current branch HEAD before this documentation update: `a03ad78958da422aeffff34bc9275344b6602fc6`; exact-head CI run #50484529483 was queued (GCC, Clang, Windows MSVC, ASAN and OpenSSL jobs). Do not report the new service implementation as CI-green until an exact final HEAD run succeeds.
