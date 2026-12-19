@@ -13,9 +13,9 @@ The first standalone world-replication foundation is available as `dwe_world`:
 - single-owner region authority with explicit ownership transfer and lease epochs;
 - per-client snapshots, revision-based deltas and despawn notifications;
 - spatial-hash interest queries with exact radius filtering;
-- `dwe_replication_loadgen` synthetic benchmark for 128, 500 and 2000 clients.
+- `dwe_replication_loadgen` real loopback UDP benchmark: authenticates client sessions, sends DWRP Snapshot/Delta chunks over WorldSync, verifies client-side assembly/application, and reports payload throughput plus p50/p95/p99 batch latency.
 
-The replication core and DWEP application bridge are implemented, but real gameplay integration and DWRP-specific UDP capacity measurements are still pending. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
+The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
 
 ### Replication wire and transport layer (0.5.3)
@@ -27,7 +27,7 @@ The replication core and DWEP application bridge are implemented, but real gamep
 - Per-client weighted 8:4:2:1 priority scheduler (Critical/High/Normal/Low) with byte token-bucket budgeting, atomic all-chunk admission, and retry-safe transport dispatch.
 - Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
 - `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.\n- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
-- `scripts/udp_replication_load_test.ps1` runs real UDP session tests at 128/500/2000 clients. It uses the existing echo load generator, not DWRP replication payloads.
+- `scripts/udp_replication_load_test.ps1` runs the DWRP-specific UDP loopback benchmark at 128/500/2000 clients.
 
 ## What 0.4.1 fixes
 
