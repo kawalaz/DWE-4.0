@@ -33,10 +33,20 @@ private:std::uint64_t next_{1};std::unordered_map<std::uint64_t,Entity> entities
 struct CellCoord{std::int64_t x{},y{},z{};friend bool operator==(CellCoord,CellCoord)=default;};
 struct CellCoordHash{std::size_t operator()(CellCoord c)const noexcept{auto m=[](std::uint64_t x){x^=x>>30;x*=0xbf58476d1ce4e5b9ULL;x^=x>>27;x*=0x94d049bb133111ebULL;return x^(x>>31);};return m(c.x)^(m(c.y)<<1)^(m(c.z)<<2);}};
 class WorldGrid{
-public:explicit WorldGrid(double s=100):size_(s){if(!(s>0))throw std::invalid_argument("cell size must be positive");}
- CellCoord coordinate(Vec3 p)const noexcept{return{static_cast<std::int64_t>(std::floor(p.x/size_)),static_cast<std::int64_t>(std::floor(p.y/size_)),static_cast<std::int64_t>(std::floor(p.z/size_))};}
- CellID cell_id(Vec3 p)const noexcept{return{CellCoordHash{}(coordinate(p))};}double cell_size()const noexcept{return size_;}
-private:double size_;
+public:
+ explicit WorldGrid(double s=100):size_(s){if(!std::isfinite(s)||!(s>0))throw std::invalid_argument("cell size must be finite and positive");}
+ CellCoord coordinate(Vec3 p)const{return{to_cell(p.x),to_cell(p.y),to_cell(p.z)};}
+ CellID cell_id(Vec3 p)const{return{CellCoordHash{}(coordinate(p))};}
+ double cell_size()const noexcept{return size_;}
+private:
+ std::int64_t to_cell(double value)const{
+  if(!std::isfinite(value))throw std::invalid_argument("world position must be finite");
+  const long double cell=std::floor(static_cast<long double>(value)/static_cast<long double>(size_));
+  if(cell<static_cast<long double>(std::numeric_limits<std::int64_t>::min())||cell>static_cast<long double>(std::numeric_limits<std::int64_t>::max()))
+   throw std::out_of_range("world position exceeds cell coordinate range");
+  return static_cast<std::int64_t>(cell);
+ }
+ double size_;
 };
 struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
 class RegionAuthority{
@@ -49,9 +59,28 @@ private:std::unordered_map<std::uint64_t,RegionLease>leases_;
 };
 class SpatialHashGrid{
 public:explicit SpatialHashGrid(double s=100):grid_(s){}
- void upsert(EntityID id,Vec3 p){remove(id);auto c=grid_.coordinate(p);buckets_[c].push_back(id);locations_[id.value]=c;positions_[id.value]=p;}
+ void upsert(EntityID id,Vec3 p){if(!id)throw std::invalid_argument("entity id must be non-zero");auto c=grid_.coordinate(p);remove(id);buckets_[c].push_back(id);locations_[id.value]=c;positions_[id.value]=p;}
  void remove(EntityID id){auto i=locations_.find(id.value);if(i==locations_.end())return;auto b=buckets_.find(i->second);if(b!=buckets_.end()){auto&v=b->second;v.erase(std::remove(v.begin(),v.end(),id),v.end());if(v.empty())buckets_.erase(b);}locations_.erase(i);positions_.erase(id.value);}
- std::vector<EntityID> query(Vec3 p,double radius)const{std::vector<EntityID>out;if(radius<0)return out;auto lo=grid_.coordinate({p.x-radius,p.y-radius,p.z-radius}),hi=grid_.coordinate({p.x+radius,p.y+radius,p.z+radius});auto r2=radius*radius;for(auto x=lo.x;x<=hi.x;++x)for(auto y=lo.y;y<=hi.y;++y)for(auto z=lo.z;z<=hi.z;++z){auto i=buckets_.find({x,y,z});if(i==buckets_.end())continue;for(auto id:i->second){auto q=positions_.find(id.value);if(q!=positions_.end()&&distance_squared(p,q->second)<=r2)out.push_back(id);}}return out;}
+ std::vector<EntityID> query(Vec3 p,double radius)const{
+  std::vector<EntityID>out;
+  if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||!std::isfinite(radius)||radius<0)return out;
+  const Vec3 min{p.x-radius,p.y-radius,p.z-radius},max{p.x+radius,p.y+radius,p.z+radius};
+  if(!std::isfinite(min.x)||!std::isfinite(min.y)||!std::isfinite(min.z)||!std::isfinite(max.x)||!std::isfinite(max.y)||!std::isfinite(max.z))return out;
+  CellCoord lo,hi;
+  try{lo=grid_.coordinate(min);hi=grid_.coordinate(max);}catch(const std::exception&){return out;}
+  const long double nx=static_cast<long double>(hi.x)-lo.x+1,ny=static_cast<long double>(hi.y)-lo.y+1,nz=static_cast<long double>(hi.z)-lo.z+1;
+  constexpr long double max_cells=1048576.0L;
+  if(nx<=0||ny<=0||nz<=0||nx>max_cells||ny>max_cells||nz>max_cells||nx*ny*nz>max_cells)return out;
+  const auto r2=radius*radius;
+  for(auto x=lo.x;;){
+   for(auto y=lo.y;;){
+    for(auto z=lo.z;;){auto i=buckets_.find({x,y,z});if(i!=buckets_.end())for(auto id:i->second){auto q=positions_.find(id.value);if(q!=positions_.end()&&distance_squared(p,q->second)<=r2)out.push_back(id);}if(z==hi.z)break;++z;}
+    if(y==hi.y)break;++y;
+   }
+   if(x==hi.x)break;++x;
+  }
+  return out;
+ }
  std::size_t bucket_count()const noexcept{return buckets_.size();}
 private:WorldGrid grid_;std::unordered_map<CellCoord,std::vector<EntityID>,CellCoordHash>buckets_;std::unordered_map<std::uint64_t,CellCoord>locations_;std::unordered_map<std::uint64_t,Vec3>positions_;
 };
