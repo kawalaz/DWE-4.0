@@ -351,3 +351,32 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 2. Run exact-head CI and fix compiler/test failures.
 3. Add reconnect/backoff and outbound dial scheduling only after the single-dial lifecycle is stable.
 4. Then move to service supervision and bounded event handoff; do not route Heartbeat/Status/Handoff semantics until transport lifecycle is stable.
+
+
+---
+
+## Repository update — outbound reconnect policy foundation (2026-12-19)
+
+### Verification of outbound mTLS dialing
+- Exact branch HEAD before this follow-up: `799038aa5af82d86ca56c141860a70d39d1540e8`.
+- Exact-head GitHub Actions run #50482349520 completed with conclusion `success`.
+- Required jobs passed: mTLS OpenSSL, Linux GCC, Linux Clang, Windows MSVC and Linux GCC ASAN. The manual/experimental GNS adapter was skipped.
+- This is CI evidence for the outbound-dialing implementation at that exact SHA, not for commits added after it.
+
+### New reconnect policy foundation
+- Added `engine/world/include/dwe/world/OutboundPeerReconnectPolicy.h`.
+- Added `tests/unit/OutboundPeerReconnectPolicyTests.cpp` and registered `dwe_mtls_reconnect_policy_tests` in CMake.
+- Policy features:
+  - per-`ServerID` retry state;
+  - capped exponential backoff;
+  - bounded deterministic per-peer jitter;
+  - optional maximum retry count (zero means unlimited);
+  - due-retry consumption that prevents duplicate dispatch;
+  - reset on successful authentication and explicit forget/clear.
+- This policy is a scheduling primitive only. It does not own endpoint configuration, perform I/O, or automatically reconnect peers. The next step is a supervised service that consumes due retries and calls `OpenSslMtlsControlPlane::connect_peer`.
+- Permanent failures (invalid local TLS identity/configuration and remote certificate identity mismatch) must be classified separately from transient network failures and must not enter an unlimited retry loop.
+
+### Current verification status
+- The reconnect-policy commits are newer than run #50482349520 and have not yet been validated by CI.
+- Re-read the current branch HEAD and run exact-head CI before claiming the policy tests or build pass.
+- No PR was created and no merge was performed.
