@@ -86,7 +86,7 @@ bool ControlPlaneService::start() {
         service_limits_.max_event_bytes == 0 ||
         service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() || !service_limits_.heartbeat.valid() ||
         service_limits_.heartbeat.max_peers < peers ||
-        peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
+        peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 3) {
         return false;
     }
     const auto manager_events = poll_events + 3 * peers;
@@ -452,7 +452,7 @@ void ControlPlaneService::run() noexcept {
             // host event stream. All authenticated peers (inbound and outbound) are
             // monitored; only desired outbound peers participate in reconnect policy.
             std::vector<ControlPlaneEvent> application_batch;
-            application_batch.reserve(batch.size() + plane_limits_.max_peers);
+            application_batch.reserve(batch.size());
             for (auto& event : batch) {
                 if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
                     if (!heartbeat_monitor.authenticated(event.session, event.server, retry_now)) {
