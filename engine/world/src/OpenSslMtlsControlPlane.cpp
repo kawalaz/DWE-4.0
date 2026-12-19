@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <openssl/x509_vfy.h>
 #include <utility>
 
 namespace dwe::world {
@@ -210,11 +211,12 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
                 ++result.rejected;
                 continue;
             }
-            const auto connected = peer.pending_socket.finish_connect();
+            int connect_native_error = 0;
+            const auto connected = peer.pending_socket.finish_connect(&connect_native_error);
             if (connected == dwe::network::TcpSocketStatus::InProgress) continue;
             if (connected != dwe::network::TcpSocketStatus::Ok) {
                 schedule_remove(session, true, ControlPlaneFailureReason::TcpConnect,
-                    "non-blocking TCP connect failed");
+                    "non-blocking TCP connect failed", nullptr, connect_native_error);
                 ++result.rejected;
                 continue;
             }
