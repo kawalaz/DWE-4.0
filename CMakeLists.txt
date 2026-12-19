@@ -169,6 +169,10 @@ add_test(NAME dwe_loadgen_smoke
 add_test(NAME dwe_loadgen_smoke_auth
     COMMAND dwe_loadgen --mode sim --clients 100 --duration 4 --auth --spoof-flood 20000 --loss 0.1 --latency 30 --jitter 10 --dup 0.05 --reorder 0.2)
 
+# Exercise the real loopback UDP DWRP path in CI with a small deterministic workload.
+add_test(NAME dwe_replication_loadgen_smoke
+    COMMAND dwe_replication_loadgen --clients 8 --entities 32 --timeout 10)
+
 set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_resilience_tests dwe_integration_tests dwe_transport_contract dwe_loadgen_smoke dwe_loadgen_smoke_auth
     PROPERTIES TIMEOUT 180)
 
@@ -188,3 +192,4 @@ add_executable(dwe_replication_transport_tests tests/integration/ReplicationTran
 target_link_libraries(dwe_replication_transport_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_transport_tests COMMAND dwe_replication_transport_tests)
 set_tests_properties(dwe_replication_transport_tests PROPERTIES TIMEOUT 30)
+set_tests_properties(dwe_replication_loadgen_smoke PROPERTIES TIMEOUT 60)
