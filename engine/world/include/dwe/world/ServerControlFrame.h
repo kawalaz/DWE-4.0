@@ -129,7 +129,7 @@ public:
                                 input.begin() + static_cast<std::ptrdiff_t>(offset + count));
                 offset += count;
                 if (payload_.size() == expected_payload_) {
-                    if (produced >= limits_.max_frames_per_feed) {
+                    if (produced >= frame_limit) {
                         failed_ = true;
                         return false;
                     }
