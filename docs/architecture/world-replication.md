@@ -396,3 +396,5 @@ Both generic and region-scoped outbox publishers use it for rejected admission (
 encoding failures). This relies on the documented serialized producer/consumer model;
 it is not a general concurrent reservation allocator. Direct transport sends that
 partially accept chunks still require the receiver's timeout/resync recovery path.
+
+The sequence rollback regression also covers codec failure before outbox admission. If an entity transform cannot be represented by the wire quantization ranges, encoding throws and the publisher releases the tail reservation while leaving the outbox untouched. After the invalid state is corrected, the next snapshot can use the same sequence and be admitted normally. This applies to the queued publisher path; direct transport partial-send failures still require receiver timeout/resync recovery.
