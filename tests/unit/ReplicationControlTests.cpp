@@ -27,6 +27,21 @@ int main() {
               "control message round-trips 64-bit sequence");
     }
 
+    for (const auto kind : {ReplicationControlKind::Acknowledgement,
+                            ReplicationControlKind::ResyncRequest}) {
+        const ReplicationControlMessage input{kind, 9, RegionID{71}, 4};
+        const auto wire = ReplicationControlCodec::encode(input);
+        ReplicationControlMessage output;
+        check(wire.size() == kScopedReplicationControlWireSize,
+              "scoped control wire includes region authority");
+        check(ReplicationControlCodec::decode(wire, output),
+              "scoped control message decodes");
+        check(output.kind == input.kind && output.sequence == input.sequence &&
+                  output.region == input.region &&
+                  output.ownership_epoch == input.ownership_epoch,
+              "scoped control preserves region and ownership epoch");
+    }
+
     ReplicationControlMessage decoded;
     auto malformed = ReplicationControlCodec::encode(
         {ReplicationControlKind::Acknowledgement, 1});
@@ -91,6 +106,38 @@ int main() {
           "Control-channel resync request is processed");
     check(tracker.snapshot_required(ClientID{7}),
           "processed resync request marks client snapshot-required");
+
+    ReplicationAckTracker epoch_tracker;
+    check(epoch_tracker.add_client(ClientID{8}), "epoch-scoped client registered");
+    check(epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 1),
+          "initial region authority scope installed");
+    check(epoch_tracker.note_sent(ClientID{8}, 1, true),
+          "epoch-1 snapshot recorded");
+    const ReplicationControlMessage old_epoch_ack{
+        ReplicationControlKind::Acknowledgement, 1, RegionID{71}, 1};
+    check(epoch_tracker.acknowledge(ClientID{8}, old_epoch_ack),
+          "matching epoch-1 snapshot ACK accepted");
+    check(epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 2),
+          "successor authority epoch installed");
+    check(epoch_tracker.snapshot_required(ClientID{8}) &&
+              epoch_tracker.highest_sent(ClientID{8}) == 0 &&
+              epoch_tracker.last_acknowledged(ClientID{8}) == 0,
+          "authority change resets delivery baseline and requires snapshot");
+    check(epoch_tracker.note_sent(ClientID{8}, 1, true),
+          "successor epoch may start a fresh local sequence baseline");
+    check(!epoch_tracker.acknowledge(ClientID{8}, old_epoch_ack),
+          "delayed ACK from prior ownership epoch is rejected");
+    const ReplicationControlMessage current_epoch_ack{
+        ReplicationControlKind::Acknowledgement, 1, RegionID{71}, 2};
+    check(epoch_tracker.acknowledge(ClientID{8}, current_epoch_ack),
+          "successor epoch snapshot ACK is accepted");
+    check(!epoch_tracker.snapshot_required(ClientID{8}),
+          "only successor epoch ACK clears snapshot requirement");
+    const ReplicationControlMessage stale_resync{
+        ReplicationControlKind::ResyncRequest, 2, RegionID{71}, 1};
+    check(!epoch_tracker.request_resync(ClientID{8}, stale_resync),
+          "delayed resync request from prior epoch is rejected");
+
     check(tracker.remove_client(ClientID{7}), "client removed");
     check(tracker.snapshot_required(ClientID{7}), "removed client is treated as unknown");
 
