@@ -130,6 +130,18 @@ dwe_loadgen [--mode sim|udp] [--clients N] [--duration SEC] [--ramp-rate N/s] [-
             udp: [--host H] [--port P] [--threads N] [--drop P] [--transport udp|gns] [--auth-secret HEX]
 ```
 
+### DWRP replication load test
+
+The dedicated benchmark starts a loopback UDP server and real client sockets, then sends and applies DWRP Snapshot and Delta batches:
+
+```powershell
+.\build\Release\dwe_replication_loadgen.exe --clients 128 --entities 256 --timeout 30
+.\scripts\udp_replication_load_test.ps1 -ClientCounts @(128,500,2000,5000)
+```
+
+On Linux, use `./build/dwe_replication_loadgen --clients 128 --entities 256 --timeout 30`.
+The reported throughput is loopback payload throughput, not WAN capacity.
+
 ### Load testing
 
 ```bash
