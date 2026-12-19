@@ -41,6 +41,18 @@ int main() {
     check(!service.running(), "service reports stopped after join");
     check(!service.start(), "stopped service is terminal and cannot restart");
 
+    dwe::world::ControlPlaneServiceLimits tiny_command_budget;
+    tiny_command_budget.max_command_bytes = 1;
+    dwe::world::ControlPlaneService byte_bounded(
+        make_manager(), tiny_command_budget);
+    check(byte_bounded.start(), "service starts with a non-zero command byte budget");
+    check(!byte_bounded.connect_peer("127.0.0.1", 9000,
+                                     dwe::world::ServerID{1}),
+          "reject connect command exceeding aggregate byte budget");
+    check(!byte_bounded.queue(1, dwe::world::ServerControlFrame{}),
+          "reject frame command exceeding aggregate byte budget");
+    byte_bounded.stop();
+
     dwe::world::ControlPlaneService stopped_before_start(make_manager());
     stopped_before_start.stop();
     check(!stopped_before_start.start(), "stop before start makes service terminal");
