@@ -92,6 +92,8 @@ int main() {
     lease = authority.lease({7});
     check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
           "new owner fenced at next epoch");
+    check(!handoff.activate_target([] { return true; }),
+          "target activation is blocked until client replication scopes are rebound");
     bool clients_rebound = false;
     check(handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
         ++scope_bind_attempts;
