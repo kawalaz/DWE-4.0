@@ -363,3 +363,19 @@ state from a durable linearizable authority store, or atomically snapshots world
 against concurrent mutations. The host must retire the old session's queues and create
 a new dispatcher from trusted lease state; it must never resume an old session's queued
 authority or replication packets on a new authenticated session.
+
+
+## Bounded replication outbox batch admission
+
+`ReplicationOutbox::enqueue_batch()` admits a non-empty packet batch atomically. Every
+packet must be non-empty and no larger than the channel payload limit, and the total
+queued bytes must remain within the client's configured byte cap. A batch that would
+cross the cap, contains an invalid packet, or is empty is rejected without adding any
+packet or changing the queued-byte count. A batch whose total size exactly equals the
+remaining capacity is accepted. This prevents a fragmented logical replication batch
+from being partially retained when the outbox is full.
+
+The unit tests cover exact-capacity admission, one-byte overflow, an overflowing
+multi-packet batch, empty batches, empty packets, and oversized packets. These are
+local outbox admission tests; they do not establish end-to-end backpressure behavior
+for a production host or guarantee that a remote transport will accept admitted data.
