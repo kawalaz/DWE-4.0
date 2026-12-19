@@ -199,6 +199,38 @@ int main() {
     check(ordered_packets.size() == 2,
           "server outbox contains DWLU followed by successor snapshot");
     if (ordered_packets.size() == 2) {
+        // Model a transport interruption after the authority fence was accepted but
+        // before the successor snapshot. The outbox must retain the unsent head packet.
+        ReplicationOutbox interrupted_outbox;
+        check(interrupted_outbox.configure({2}, 1024 * 1024, 1024 * 1024),
+              "configure outbox for interrupted handoff delivery");
+        check(interrupted_outbox.enqueue_batch(
+                  {2}, ReplicationPriority::Normal, ordered_packets),
+              "queue authority fence and successor snapshot for interrupted delivery");
+        std::vector<std::vector<std::uint8_t>> accepted_before_failure;
+        const auto first_dispatch = interrupted_outbox.dispatch(
+            {2}, [&](std::span<const std::uint8_t> packet) {
+                if (!accepted_before_failure.empty()) return false;
+                accepted_before_failure.emplace_back(packet.begin(), packet.end());
+                return true;
+            });
+        check(first_dispatch == 1 && accepted_before_failure.size() == 1,
+              "transport interruption occurs after authority fence acceptance");
+        check(accepted_before_failure.front() == ordered_packets[0] &&
+                  interrupted_outbox.queued({2}) == 1,
+              "successor snapshot remains queued after partial handoff delivery");
+        std::vector<std::vector<std::uint8_t>> recovered_after_failure;
+        const auto retry_dispatch = interrupted_outbox.dispatch(
+            {2}, [&](std::span<const std::uint8_t> packet) {
+                recovered_after_failure.emplace_back(packet.begin(), packet.end());
+                return true;
+            });
+        check(retry_dispatch == 1 && recovered_after_failure.size() == 1 &&
+                  recovered_after_failure.front() == ordered_packets[1] &&
+                  interrupted_outbox.queued({2}) == 0,
+              "outbox retries the exact successor snapshot after transport recovery");
+    }
+    if (ordered_packets.size() == 2) {
         RegionAuthorityUpdate queued_update;
         check(RegionAuthorityUpdateCodec::decode(ordered_packets[0], queued_update) &&
                   queued_update.region == region &&
