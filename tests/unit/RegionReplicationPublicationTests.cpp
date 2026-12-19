@@ -8,7 +8,7 @@ int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
         if (!ok) {
-            std::cerr << "FAIL: " << message << '\\n';
+            std::cerr << "FAIL: " << message << '\n';
             ++failures;
         }
     };
@@ -70,7 +70,7 @@ int main() {
     check(migration.abort_migration({800}, {81}, 1),
           "abort migration restores source authority");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Region replication publication tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region replication publication tests: PASS\n";
     return failures ? 1 : 0;
 }
