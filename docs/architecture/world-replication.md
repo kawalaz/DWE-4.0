@@ -284,3 +284,29 @@ batches itself. The application callback remains responsible for an atomic world
 commit. The integration test `dwe_region_replication_client_dispatcher_tests` exercises
 snapshot application, application ACK delivery, initial-delta resync, wrong-region
 rejection and authority epoch reset over the authenticated loopback transport.
+
+
+## Ordered client region authority updates (DWLU v1)
+
+`RegionAuthorityUpdate.h` defines a compact DWLU v1 message containing a region ID and
+a non-zero ownership epoch. The server sends this message on the same reliable-ordered
+`WorldSync` channel as DWRE-wrapped snapshots and deltas. Keeping the lease update and
+replication data on one ordered channel is intentional: separate `Control` and
+`WorldSync` channels do not provide a cross-channel ordering guarantee.
+
+`RegionReplicationClientDispatcher` recognizes DWLU before attempting DWRE decoding.
+It accepts only updates for its configured region and only strictly newer epochs;
+duplicates are ignored and stale, malformed or wrong-region updates are rejected.
+Applying a newer epoch resets incomplete assemblies, pending ACK/resync state and the
+DWRP sequence baseline. The next accepted batch must therefore be a fresh snapshot.
+Old-epoch packets queued after the update are rejected before reaching the world callback.
+
+DWLU is not an independent authentication mechanism. The host must send it only after
+the region authority has committed the new lease and over the authenticated client
+session. The server-side host remains responsible for ensuring that the update and all
+subsequent new-owner replication are enqueued in the correct order. The dispatcher
+serializes processing on the same consumer thread and does not discover or verify the
+durable lease itself. A missed update requires reconnect/bootstrap or another trusted
+resynchronization path; a client must not infer ownership from an arbitrary epoch value.
+The loopback dispatcher integration test covers update -> stale old-epoch snapshot ->
+new-epoch snapshot ordering.
