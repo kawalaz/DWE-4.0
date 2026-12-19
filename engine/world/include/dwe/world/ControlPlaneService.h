@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/OpenSslMtlsControlPlane.h"
+#include "dwe/world/OutboundPeerReconnectPolicy.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -25,6 +27,7 @@ struct ControlPlaneServiceLimits {
     // Aggregate retained event memory, including frame payloads and bounded messages.
     std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
+    OutboundPeerReconnectLimits reconnect{};
 };
 
 enum class ControlPlaneServiceEventKind : std::uint8_t {
@@ -85,6 +88,11 @@ private:
         dwe::core::SessionId session{0};
         ServerControlFrame frame;
     };
+    struct DesiredPeer {
+        std::string host;
+        std::uint16_t port{0};
+        std::string server_name;
+    };
     using Command = std::variant<ConnectCommand, QueueCommand>;
 
     void run() noexcept;
@@ -97,6 +105,10 @@ private:
     std::unique_ptr<OpenSslMtlsControlPlane> control_plane_;
     ControlPlaneServiceLimits service_limits_;
     OpenSslMtlsControlPlaneLimits plane_limits_;
+    // Worker-thread-owned desired outbound endpoints and active outbound sessions.
+    std::unordered_map<std::uint64_t, DesiredPeer> desired_peers_;
+    std::unordered_map<std::uint64_t, dwe::core::SessionId> outbound_sessions_;
+    OutboundPeerReconnectPolicy reconnect_policy_;
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
