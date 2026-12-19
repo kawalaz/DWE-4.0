@@ -513,3 +513,11 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added service unit coverage for invalid/unknown peer removal and loopback mTLS integration coverage for closing an authenticated peer, registry cleanup, and absence of automatic reauthentication after removal.
 - Updated architecture docs to clarify that reconnect policy belongs to the service; the host remains responsible for event consumption, operational health monitoring, config reload, and coordinated shutdown.
 - Exact-head CI is pending; no local build was run.
+
+
+### Reconnect deadline overflow hardening (2026-12-19)
+- Reconnect limits now reject maximum delays that cannot be represented by the steady clock's duration, preventing unsafe duration conversion.
+- Scheduling uses a saturating deadline at `TimePoint::max()` when the requested delay would cross the clock's representable range.
+- Added policy tests for unrepresentable configuration and near-maximum clock deadlines.
+- Branch HEAD before this update: `6064ab13e7bf2470c5df98e2789a655c802c7f65`; latest CI run #50489952395 passed all configured jobs (GCC, Clang, MSVC, ASAN, and mTLS OpenSSL; experimental GNS skipped). The new overflow-hardening commits require a fresh exact-head CI run.
+- Current branch comparison before this update: 106 commits ahead and 2 behind `master`. No local build was run; no PR or merge was created.
