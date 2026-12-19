@@ -22,11 +22,10 @@ Run `dwe_replication_loadgen --clients N --entities M --timeout SEC`. This execu
 
 ## Follow-up
 
-1. Add a bounded, versioned binary codec with explicit integer endianness and quantized position representation.
-2. Integrate snapshot/delta messages with `Snapshot` and `WorldSync` channels, respecting the 1200-byte datagram ceiling.
-3. Add per-client byte budgets, priority scheduling, congestion feedback and packet-level metrics.
-4. Add distributed lease fencing and region migration protocol before multi-server ownership is enabled.
-5. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
+1. Add application-level acknowledgements, snapshot resynchronization and recovery after a client detects a sequence gap.
+2. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
+3. Add congestion feedback and channel-aware packet budgets instead of relying only on static token buckets.
+4. Replace the in-process region migration state machine with a durable cross-server handoff protocol and lease fencing.
 
 ## Binary wire format and scheduling (0.5.1)
 
