@@ -59,6 +59,14 @@ public:
                                            expected_epoch, next_epoch);
     }
 
+    // Reconcile one local route from the authoritative lease store after startup,
+    // a control-plane reconnect, or a crash between authority transfer and route publish.
+    // The backing store read must be authoritative; this does not recover world state.
+    bool reconcile_region(RegionID region) {
+        const auto lease = authority_.lease(region);
+        return lease && directory_.reconcile_authority(region, lease->owner, lease->epoch);
+    }
+
     bool abort_migration(RegionID region, ServerID expected_owner,
                          std::uint64_t expected_epoch) {
         const auto lease = authority_.lease(region);
