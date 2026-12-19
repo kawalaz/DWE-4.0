@@ -29,7 +29,7 @@ void bound_message(std::string& message) {
     }
 }
 
-ControlPlaneFailureReason classify_immediate_dial_failure(const std::string& message) noexcept {
+ControlPlaneFailureReason classify_immediate_dial_failure(const std::string& message) {
     if (message.find("TCP connection could not be started") != std::string::npos)
         return ControlPlaneFailureReason::TcpConnect;
     if (message.find("capacity") != std::string::npos ||
