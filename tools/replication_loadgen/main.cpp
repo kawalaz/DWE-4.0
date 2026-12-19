@@ -37,6 +37,7 @@ struct Client {
     std::uint64_t target_sequence{0};
     std::uint64_t applied_sequence{0};
     std::chrono::steady_clock::time_point sent_at{};
+    std::chrono::steady_clock::time_point applied_at{};
     bool phase_done{false};
 };
 struct PhaseResult {
@@ -76,6 +77,7 @@ void pump(Server& server, std::vector<Client>& clients) {
             });
             if (status == ReplicationReceiveStatus::Applied &&
                 client.applied_sequence >= client.target_sequence && client.target_sequence != 0) {
+                client.applied_at = std::chrono::steady_clock::now();
                 client.phase_done = true;
             }
         }
@@ -122,7 +124,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         if (client.target_sequence == 0) continue;
         if (client.phase_done) {
             result.latency_ms.push_back(std::chrono::duration<double, std::milli>(
-                end - client.sent_at).count());
+                client.applied_at - client.sent_at).count());
         }
     }
     std::cout << label << ": " << (result.success ? "delivered" : "TIMEOUT")
