@@ -9,9 +9,10 @@ fields onto every ACK and resync request.
 A region-scoped server must call
 `ReplicationSessionCoordinator::set_client_scope(client, region, ownership_epoch)`
 after registering the authenticated client and before sending that epoch's first
-snapshot. Changing the scope resets the ACK tracker baseline and requires a new
-snapshot. The tracker rejects controls whose region or epoch does not match the
-current scope, including delayed ACKs and resync requests from the previous owner.
+snapshot. Changing the scope resets the ACK tracker baseline, forces the region replication
+manager to build a fresh snapshot, and discards any pending old-scope batch or send
+timer. The tracker rejects controls whose region or epoch does not match the current
+scope, including delayed ACKs and resync requests from the previous owner.
 For a given region, scope epochs cannot be rolled backwards.
 
 This closes the same-sequence ambiguity that existed when a new owner restarted its
