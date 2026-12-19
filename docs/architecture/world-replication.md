@@ -1,4 +1,4 @@
-# World Replication Core 0.5.9
+# World Replication Core 0.6.0
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
 
@@ -19,6 +19,14 @@ ReplicationLoadMetrics is a single-threaded, per-client telemetry primitive inte
 ## Identity and world layout
 
 IDs are strongly typed 64-bit values. `EntityHandle` carries an index and generation for systems that later add slot reuse; `EntityID` is the stable network/gameplay identity. `WorldGrid` maps world-space positions to integer cell coordinates and a stable cell key. The current entity registry stores world and region identity; sector/cell fields are reserved for world partition assignment.
+
+## Multi-server region directory (0.6.0)
+
+`WorldRegionDirectory.h` adds a control-plane lookup from `RegionID` to the current `ServerID`, ownership epoch and route status. Servers are explicitly registered and may be Online, Draining or Offline. Only Online servers can receive new region assignments or become migration targets. An Offline owner resolves as Unavailable; the directory does not guess a replacement owner.
+
+The directory mirrors the lease maintained by `RegionAuthority`; it does not replace that authority. A caller first stages a route with `begin_migration`, while the old owner remains authoritative. The existing `RegionMigrationCoordinator` continues to run the prepare/freeze/commit/activate state machine. Only after its `RegionAuthority::transfer` succeeds should the host call `commit_migration` with the exact next epoch. Stale source owners, stale epochs, skipped epochs and duplicate commits are rejected. An aborted handoff can restore the route to Active without changing owner or epoch.
+
+This is an in-process directory and explicit API boundary. It does not provide distributed consensus, durable discovery, server heartbeats, automatic failover, state serialization/transfer, inter-server authentication or packet forwarding. Those are separate services required before production multi-server operation.
 
 ## Region authority
 
