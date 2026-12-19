@@ -597,3 +597,15 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Limitation: the control-plane manager does not yet provide detailed TLS alert or certificate-verification failure text, so pre-authentication diagnostics currently distinguish retryable versus permanent failures, not exact TLS causes.
 - Implementation commits: `e0b2095` (public snapshot types), `dea4011` (worker tracking), `6237600` (test), `644f502` (architecture documentation).
 - Exact-head CI is pending; do not treat this milestone as verified until the latest branch run completes.
+
+
+---
+
+## Repository update — structured TLS failure diagnostics (2026-12-19)
+
+- Added `ControlPlaneFailureReason` to outbound pre-authentication failure events: TCP connect/timeout, TLS handshake/timeout, certificate verification, peer certificate policy, peer identity, protocol, transport closure, resource limit, and unknown.
+- `MtlsIoResult` captures the OpenSSL SSL error class, OpenSSL error-queue code, native socket error, and X.509 verification result before the TLS connection is closed.
+- The manager propagates bounded failure details through `PeerConnectFailed`; identity mismatch reports `PeerIdentity` with diagnostic text.
+- `ControlPlaneService` carries these details into its event stream and per-peer health snapshot, retaining immediate dial rejection messages as well.
+- Added an integration assertion for structured outbound identity-mismatch diagnostics.
+- Diagnostic fields contain codes and bounded text only; no certificate/private-key material is exposed. Exact-head CI is pending; no local build was run.
