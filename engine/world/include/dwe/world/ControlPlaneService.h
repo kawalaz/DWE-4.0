@@ -125,7 +125,8 @@ public:
     // already claimed by the worker may finish before shutdown completes.
     bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
                       std::string server_name = {});
-    // Heartbeat frames are reserved for the service liveness protocol and are rejected here.\n    bool queue(dwe::core::SessionId session, ServerControlFrame frame);
+    // Heartbeat frames are reserved for the service liveness protocol and are rejected here.
+    bool queue(dwe::core::SessionId session, ServerControlFrame frame);
     // Removes a desired peer, closes its current session, and cancels future retries.
     // true means the command was accepted; completion is reported as PeerRemoved,
     // while an unknown peer is reported as CommandRejected.
