@@ -35,7 +35,8 @@ ControlPlaneService::ControlPlaneService(
     ControlPlaneServiceLimits service_limits,
     OpenSslMtlsControlPlaneLimits plane_limits)
     : control_plane_(std::move(control_plane)),
-      service_limits_(service_limits), plane_limits_(plane_limits) {}
+      service_limits_(service_limits), plane_limits_(plane_limits),
+      reconnect_policy_(service_limits_.reconnect) {}
 
 ControlPlaneService::~ControlPlaneService() { stop(); }
 
@@ -82,7 +83,7 @@ bool ControlPlaneService::start() {
         service_limits_.command_capacity == 0 ||
         service_limits_.max_command_bytes == 0 ||
         service_limits_.max_event_bytes == 0 ||
-        service_limits_.poll_interval.count() <= 0 ||
+        service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
         return false;
     }
@@ -256,11 +257,34 @@ void ControlPlaneService::run() noexcept {
                 rejected.kind = ControlPlaneServiceEventKind::CommandRejected;
                 bool failed = false;
                 if (auto* connect = std::get_if<ConnectCommand>(&command)) {
+                    const auto key = connect->expected_server.value;
                     std::string error;
-                    failed = !control_plane_->connect_peer(
-                        connect->host, connect->port, connect->expected_server,
-                        std::move(connect->server_name), nullptr, &error);
+                    bool retryable = false;
+                    dwe::core::SessionId session = 0;
+                    if (outbound_sessions_.find(key) != outbound_sessions_.end()) {
+                        failed = true;
+                        error = "an outbound session for this ServerID is already active";
+                    } else if (desired_peers_.find(key) == desired_peers_.end() &&
+                               desired_peers_.size() >= plane_limits_.max_peers) {
+                        failed = true;
+                        error = "desired outbound peer capacity is exhausted";
+                    } else {
+                        desired_peers_[key] = DesiredPeer{
+                            connect->host, connect->port, connect->server_name};
+                        failed = !control_plane_->connect_peer(
+                            connect->host, connect->port, connect->expected_server,
+                            connect->server_name, &session, &error, &retryable);
+                        if (!failed) {
+                            outbound_sessions_[key] = session;
+                            reconnect_policy_.forget(connect->expected_server);
+                        } else if (retryable) {
+                            reconnect_policy_.schedule_retry(connect->expected_server);
+                        } else {
+                            reconnect_policy_.forget(connect->expected_server);
+                        }
+                    }
                     rejected.server = connect->expected_server;
+                    rejected.retryable = retryable;
                     rejected.message = std::move(error);
                     bound_message(rejected.message);
                 } else if (auto* send = std::get_if<QueueCommand>(&command)) {
@@ -303,6 +327,45 @@ void ControlPlaneService::run() noexcept {
 
             std::vector<ControlPlaneEvent> batch;
             control_plane_->poll(batch);
+            const auto retry_now = OutboundPeerReconnectPolicy::Clock::now();
+            for (const auto& event : batch) {
+                const auto key = event.server.value;
+                const auto active = outbound_sessions_.find(key);
+                if (active == outbound_sessions_.end() || active->second != event.session)
+                    continue;
+                if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
+                    reconnect_policy_.mark_connected(event.server);
+                } else if (event.kind == ControlPlaneEventKind::PeerDisconnected) {
+                    outbound_sessions_.erase(active);
+                    reconnect_policy_.schedule_retry(event.server, retry_now);
+                } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
+                    outbound_sessions_.erase(active);
+                    if (event.retryable)
+                        reconnect_policy_.schedule_retry(event.server, retry_now);
+                    else
+                        reconnect_policy_.forget(event.server);
+                }
+            }
+
+            // Consume due retries only on the I/O owner thread. A retry is dispatched
+            // once; transient immediate dial failures schedule the next bounded delay.
+            for (const auto& [key, desired] : desired_peers_) {
+                if (outbound_sessions_.find(key) != outbound_sessions_.end()) continue;
+                const ServerID server{key};
+                if (!reconnect_policy_.take_due_retry(server, retry_now)) continue;
+                dwe::core::SessionId session = 0;
+                std::string error;
+                bool retryable = false;
+                if (control_plane_->connect_peer(desired.host, desired.port, server,
+                        desired.server_name, &session, &error, &retryable)) {
+                    outbound_sessions_[key] = session;
+                } else if (retryable) {
+                    reconnect_policy_.schedule_retry(server, retry_now);
+                } else {
+                    reconnect_policy_.forget(server);
+                }
+            }
+
             if (!batch.empty()) {
                 std::vector<ControlPlaneServiceEvent> converted_batch;
                 converted_batch.reserve(batch.size());
@@ -356,6 +419,9 @@ void ControlPlaneService::run() noexcept {
     } catch (...) {
         worker_failed = true;
     }
+    desired_peers_.clear();
+    outbound_sessions_.clear();
+    reconnect_policy_.clear();
 
     {
         std::lock_guard lock(mutex_);
