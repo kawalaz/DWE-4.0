@@ -276,7 +276,7 @@ int main() {
                   reconnected_dispatcher.last_applied_sequence() == 1 &&
                   applied == 3,
               "reconnect bootstrap restores current epoch with a fresh sequence baseline");
-        check(reconnect_pump([&] { return received_controls.size() >= 2; }),
+        check(reconnect_pump([&] { return received_controls.size() >= 3; }),
               "server receives application ACK for reconnect bootstrap snapshot");
         check(received_controls.back().kind == ReplicationControlKind::Acknowledgement &&
                   received_controls.back().sequence == 1,
