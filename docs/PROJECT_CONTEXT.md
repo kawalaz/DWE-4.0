@@ -584,3 +584,16 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Event high-water marks capture the maximum queued event count and accounted retained event bytes observed during the service lifetime. They complement, and do not replace, current queue gauges.
 - Updated unit coverage for pre-start rejection, bounded admission rejection, worker-side rejection, and event queue peaks.
 - Implementation commits: `f29c14b`, `463a2a9`, `ff3d141`. Exact-head CI is pending; no local build was run. No PR or merge was created; master remains unchanged.
+
+
+---
+
+## Repository update — per-peer connection diagnostics (2026-12-19)
+
+- Extended `ControlPlanePeerHealth` with per-peer disconnect, pre-authentication connect-failure and heartbeat-timeout counters.
+- Added latest failure category, retryability, bounded diagnostic message and age since the last failure.
+- Diagnostics are owned by the service I/O worker and included in the existing sorted, mutex-published peer snapshot; explicit removal and shutdown clear per-peer history.
+- Added loopback mTLS reconnect coverage asserting a disconnect is classified and published as retryable.
+- Limitation: the control-plane manager does not yet provide detailed TLS alert or certificate-verification failure text, so pre-authentication diagnostics currently distinguish retryable versus permanent failures, not exact TLS causes.
+- Implementation commits: `e0b2095` (public snapshot types), `dea4011` (worker tracking), `6237600` (test), `644f502` (architecture documentation).
+- Exact-head CI is pending; do not treat this milestone as verified until the latest branch run completes.
