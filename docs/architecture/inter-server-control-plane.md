@@ -110,3 +110,6 @@ The manager now exposes `retire_peer(session)` for authenticated sessions. It ma
 
 
 The service also exposes `ControlPlaneService::retire_peer(ServerID)` for a registered desired outbound peer. The worker accepts retirement only when that peer has an authenticated active session, removes it from heartbeat monitoring, and delegates to the manager. It emits `PeerRetirementStarted` when the close begins and `PeerRetired` after the manager completes or force-closes the TLS shutdown. The existing reconnect policy then schedules a fresh outbound dial. Unknown, connecting, or unauthenticated desired peers are rejected. This API currently covers desired outbound peers only; inbound session retirement and rotation-triggered fleet orchestration remain future work.
+
+
+While a desired outbound session is in its TLS shutdown phase, `ControlPlaneService::peer_health()` reports the peer as `Retiring` rather than `Connected`. Once the disconnect event is processed, the retiring marker is cleared and the normal retry state is published.
