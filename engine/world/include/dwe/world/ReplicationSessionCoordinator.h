@@ -47,6 +47,13 @@ public:
         return true;
     }
 
+    // Region-scoped hosts bind the delivery tracker to the same authority
+    // epoch carried by the client's Control-channel ACK/resync messages.
+    bool set_client_scope(ClientID client, RegionID region,
+                          std::uint64_t ownership_epoch) {
+        return tracker_.set_scope(client, region, ownership_epoch);
+    }
+
     bool remove_client(ClientID client) {
         auto it = clients_.find(client.value);
         if (it == clients_.end()) return false;
