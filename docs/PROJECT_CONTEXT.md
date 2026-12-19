@@ -552,3 +552,13 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Extended the real loopback mTLS reconnect integration test: after authenticated disconnect it asserts one currently scheduled retry and zero dispatched retry attempts; after redial/reauthentication it asserts one retry dial, one successful reauthentication, and zero scheduled/exhausted peers.
 - Commits: `da34f2e06b8350472b89da7d31626725d7b3aac6`, `e5151c7e002752f912a3cf8239937104ca121dd8`.
 - CI for these changes and the exact branch HEAD still needs verification. No local build was run. No PR or merge was created; master was not changed.
+
+
+### Per-peer ControlPlaneService health snapshots (2026-12-19)
+- Added `ControlPlanePeerState` and `ControlPlanePeerHealth`, plus thread-safe `ControlPlaneService::peer_health()`.
+- The snapshot is sorted by `ServerID` and reports each desired outbound peer as `Connecting`, `Connected`, `RetryScheduled`, `RetryExhausted`, or `Failed`, with current session ID, retry attempt count, and remaining backoff.
+- The worker publishes the vector under the service mutex; callers only copy the published snapshot and never inspect worker-owned maps. The vector is cleared at terminal shutdown.
+- Added worker-owned authenticated-session tracking to distinguish a TCP/TLS connection in progress from a fully authenticated peer. It is cleared on disconnect, pre-authentication failure, explicit removal, and shutdown.
+- Extended the loopback mTLS reconnect integration test to verify `RetryScheduled` after disconnect and `Connected` after reauthentication; service unit tests verify empty initial and terminal snapshots.
+- Commits: `1c13bc2bbac5fc2118133b46ec6c3de466edfc6f`, `20f46424dc221779b4edbf3bd7264e33acff6ca1`, `3d23b365ed0d4f6994cb94f043170cb3db05a300`, `e61c7124178b8bf8e305ecdd8960cb7fa78676b7`.
+- CI for these changes is pending. No local build was run. No PR or merge was created; master was not changed.
