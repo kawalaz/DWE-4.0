@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <openssl/err.h>
 #include <openssl/x509_vfy.h>
 #include <utility>
 
@@ -186,6 +187,14 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             pending.native_error = tls->native_error;
             pending.openssl_error = tls->openssl_error;
             pending.certificate_verify_result = tls->certificate_verify_result;
+            if (tls->openssl_error != 0 && pending.diagnostic.size() < 200) {
+                char detail[128]{};
+                ERR_error_string_n(tls->openssl_error, detail, sizeof(detail));
+                if (detail[0] != '\\0') {
+                    if (!pending.diagnostic.empty()) pending.diagnostic += ": ";
+                    pending.diagnostic += detail;
+                }
+            }
         }
         if (pending.diagnostic.size() > 256) pending.diagnostic.resize(256);
         remove.push_back(std::move(pending));
