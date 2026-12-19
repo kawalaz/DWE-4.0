@@ -18,6 +18,8 @@ namespace dwe::world {
 
 struct ControlPlaneServiceLimits {
     std::size_t command_capacity{1024};
+    // Aggregate retained payload/string bytes across queued and in-flight commands.
+    std::size_t max_command_bytes{8u * 1024u * 1024u};
     // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
     std::size_t event_capacity{2048};
     std::chrono::milliseconds poll_interval{2};
@@ -83,6 +85,7 @@ private:
 
     void run() noexcept;
     bool push_command(Command command);
+    static std::size_t command_bytes(const Command& command) noexcept;
 
     std::unique_ptr<OpenSslMtlsControlPlane> control_plane_;
     ControlPlaneServiceLimits service_limits_;
@@ -91,6 +94,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Command> commands_;
+    std::size_t pending_command_bytes_{0};
     std::deque<ControlPlaneServiceEvent> events_;
     std::thread worker_;
     bool started_{false};
