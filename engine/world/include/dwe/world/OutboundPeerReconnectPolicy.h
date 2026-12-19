@@ -31,6 +31,8 @@ public:
         return limits_.initial_delay.count() > 0 &&
                limits_.max_delay >= limits_.initial_delay &&
                limits_.max_delay.count() > 0 &&
+               limits_.max_delay <= std::chrono::duration_cast<std::chrono::milliseconds>(
+                   Clock::duration::max()) &&
                limits_.jitter_percent <= 50;
     }
 
@@ -48,7 +50,11 @@ public:
         ++state.attempts;
         const auto base = backoff_delay(state.attempts);
         const auto delay = apply_jitter(base, server.value, state.attempts);
-        state.next_attempt = now + delay;
+        const auto clock_delay = std::chrono::duration_cast<Clock::duration>(delay);
+        const auto latest_safe_start = TimePoint::max() - clock_delay;
+        state.next_attempt = now > latest_safe_start
+            ? TimePoint::max()
+            : now + clock_delay;
         state.scheduled = true;
         state.exhausted = false;
         return state.next_attempt;
