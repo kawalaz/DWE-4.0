@@ -77,12 +77,12 @@ public:
   if(!BinaryReplicationCodec::decode(wire,part,&index,&total))return std::nullopt;
   auto it=pending_.find(part.sequence);
   if(it==pending_.end()){
-   if(pending_.size()>=max_pending_||wire.size()>max_bytes_-pending_bytes_)return std::nullopt;
+   if(total>max_bytes_/kReplicationWireHeaderSize||pending_.size()>=max_pending_||wire.size()>max_bytes_-pending_bytes_)return std::nullopt;
    Pending p;p.kind=part.kind;p.sequence=part.sequence;p.chunks.resize(total);p.created=now;
    it=pending_.emplace(part.sequence,std::move(p)).first;
   }
   auto& p=it->second;
-  if(p.kind!=part.kind||p.chunks.size()!=total||p.bytes>max_bytes_-pending_bytes_+p.bytes||wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
+  if(p.kind!=part.kind||p.chunks.size()!=total||wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   if(p.chunks[index])return std::nullopt;
   if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   p.bytes+=wire.size();pending_bytes_+=wire.size();p.chunks[index]=std::move(part);
