@@ -49,10 +49,12 @@ public:
                             int* native_error = nullptr);
 
     // Completes a connection started by connect(). Call after writability notification.
+    // A terminal failure closes the socket; a successful result clears connecting state.
     TcpSocketStatus finish_connect(int* native_error = nullptr);
 
-    // One non-blocking stream operation. A successful call may transfer fewer bytes than
-    // requested; callers must retain offsets and retry after readiness notifications.
+    // One non-blocking stream operation. Returns InProgress until connect() completes.
+    // A successful call may transfer fewer bytes than requested; callers must retain
+    // offsets and retry after readiness notifications.
     TcpIoResult send(std::span<const std::uint8_t> bytes);
     TcpIoResult receive(std::span<std::uint8_t> bytes);
 
