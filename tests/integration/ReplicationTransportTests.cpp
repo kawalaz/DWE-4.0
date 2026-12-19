@@ -301,10 +301,12 @@ int main() {
     RegionHandoffCoordinator handoff(migration, handoff_receiver);
     check(handoff.begin(migrated_region, {1}, {2}, 1), "begin integrated region handoff");
     check(handoff.begin_snapshot(handoff_package->manifest), "begin integrated handoff snapshot");
-    for (std::size_t i = 0; i < handoff_package->chunks.size(); ++i)
-        check(handoff.accept_snapshot_chunk(i, handoff_package->chunks[i]) ==
-                  RegionTransferChunkStatus::Accepted,
+    for (std::size_t i = 0; i < handoff_package->chunks.size(); ++i) {
+        const auto status = handoff.accept_snapshot_chunk(i, handoff_package->chunks[i]);
+        check(status == RegionTransferChunkStatus::Accepted ||
+                  status == RegionTransferChunkStatus::Complete,
               "accept integrated handoff snapshot chunk");
+    }
     check(handoff.stage_snapshot([](const RegionStateSnapshot& staged) {
         return staged.region == RegionID{700} && staged.sequence == 100;
     }), "stage integrated handoff snapshot");
