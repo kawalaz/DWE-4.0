@@ -82,7 +82,8 @@ enum class ControlPlanePeerFailureKind : std::uint8_t {
     Timeout,
     ResourceLimit,
     Protocol,
-    TransportClosed
+    TransportClosed,
+    AdministrativeShutdown
 };
 
 struct ControlPlanePeerHealth {
