@@ -465,3 +465,15 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added a test where an empty frame has a preallocated 2 MiB vector capacity; it must be rejected by a 1 MiB command budget even though its logical payload size is zero.
 - Latest branch HEAD before this note: 997168f9e4cb2ef016dd570d18a7a38740e6d506; CI run #50487370169 was queued for the preceding test update. Current exact-head CI must be checked after this documentation/context commit.
 - Current comparison at the time of review: branch is 56 commits ahead and 2 behind master. Do not merge automatically.
+
+
+
+### Outbound connection failure lifecycle (2026-12-19)
+- Exact event-budget CI run #50487407191 completed successfully: Linux GCC, Linux Clang, Windows MSVC, Linux GCC ASAN and mTLS OpenSSL jobs passed; experimental GNS was skipped.
+- Review found that the manager emitted `PeerDisconnected` only for authenticated sessions. Outbound TCP/TLS attempts that failed before authentication were silently removed, so a service-level reconnect scheduler would miss them.
+- Added `PeerConnectFailed` to manager and service event types. It carries the attempted session, expected `ServerID`, and a conservative `retryable` flag. TCP connect failure/timeout and TLS handshake timeout are retryable; TLS handshake/protocol/identity validation failures are treated as permanent. Inbound unauthenticated failures remain silent.
+- Authenticated disconnects continue to emit `PeerDisconnected`. The worst-case event reservation remains bounded by the existing per-peer lifecycle-event allowance.
+- Extended the outbound identity-mismatch integration test to assert that the manager emits a permanent (non-retryable) connection-failure event.
+- Latest implementation commits: `9229c6a79d1dbbde1e2190d51361ad1b24d21ab4`, `f4c341985cabd5faaeb1fac9243fdaa1438e5a89`, `7928aa780ee3e1f8694e70c2f3bfd3ece082a547`, `995a9f6fae84e9546eec50dc1b7e371e318c17e4`, `d50a03750016c00aca61e6967da429982c4831ea`, `162c2921421b3a0fbb1ba02d9175dfc4e2f59d71`, `8769104e0379db81d207214413553d742a6a3dc6`.
+- Exact-head CI for the new event changes is not yet verified. No local build was run. No PR or merge was created.
+- Next: integrate the existing `OutboundPeerReconnectPolicy` into `ControlPlaneService`, retaining desired outbound endpoint configuration and session-to-ServerID ownership only on the I/O thread; retry only events marked retryable and reset state on outbound `PeerAuthenticated`.
