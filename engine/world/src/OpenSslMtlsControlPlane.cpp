@@ -305,6 +305,15 @@ bool OpenSslMtlsControlPlane::queue(dwe::core::SessionId session,
     return found->second.channel->queue(frame);
 }
 
+bool OpenSslMtlsControlPlane::close_peer(
+    dwe::core::SessionId session, std::vector<ControlPlaneEvent>& events) {
+    const auto found = peers_.find(session);
+    if (found == peers_.end()) return false;
+    ControlPlanePollResult result{};
+    disconnect_peer(session, events, result, false);
+    return true;
+}
+
 void OpenSslMtlsControlPlane::close() noexcept {
     listener_.close();
     for (auto& [session, peer] : peers_) {
