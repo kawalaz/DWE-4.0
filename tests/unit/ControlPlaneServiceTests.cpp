@@ -1,6 +1,9 @@
 #include "dwe/world/ControlPlaneService.h"
 
+#include <chrono>
 #include <iostream>
+#include <memory>
+#include <thread>
 
 int main() {
     int failures = 0;
@@ -16,11 +19,31 @@ int main() {
           "commands are rejected before service start");
     check(no_manager.drain_events(8).empty(), "empty service has no events");
 
+    dwe::world::OpenSslMtlsPeerRegistry registry;
+    dwe::world::MtlsServerIdentityMap identities;
+    auto make_manager = [&] {
+        return std::make_unique<dwe::world::OpenSslMtlsControlPlane>(
+            nullptr, registry, identities);
+    };
+
     dwe::world::ControlPlaneServiceLimits invalid_limits;
     invalid_limits.command_capacity = 8;
     invalid_limits.event_capacity = 8;
-    dwe::world::ControlPlaneService invalid(nullptr, invalid_limits);
-    check(!invalid.start(), "invalid event budget is rejected");
+    dwe::world::ControlPlaneService invalid(
+        make_manager(), invalid_limits);
+    check(!invalid.start(), "event capacity below worst-case reservation is rejected");
+
+    dwe::world::ControlPlaneService service(make_manager());
+    check(service.start(), "service starts with a valid manager and resource budget");
+    check(service.running(), "service reports running after start");
+    check(!service.start(), "service rejects a duplicate start");
+    service.stop();
+    check(!service.running(), "service reports stopped after join");
+    check(!service.start(), "stopped service is terminal and cannot restart");
+
+    dwe::world::ControlPlaneService stopped_before_start(make_manager());
+    stopped_before_start.stop();
+    check(!stopped_before_start.start(), "stop before start makes service terminal");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Control plane service tests: PASS\n";
