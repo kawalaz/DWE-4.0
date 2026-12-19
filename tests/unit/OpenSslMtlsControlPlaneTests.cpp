@@ -60,6 +60,13 @@ int main() {
         check(!manager.queue(1, {dwe::world::ServerControlFrameKind::Status, {1}}),
               "reject queue attempts for unknown sessions");
 
+        dwe::core::SessionId outbound_session = 0;
+        error.clear();
+        check(!manager.connect_peer("127.0.0.1", 1, dwe::world::ServerID{1},
+                                    "localhost", &outbound_session, &error) &&
+              outbound_session == 0 && !error.empty(),
+              "reject outbound dials when no verified TLS client context is configured");
+
 
         manager.close();
         check(!manager.listening() && manager.peer_count() == 0,
