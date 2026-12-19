@@ -56,6 +56,8 @@ ControlPlanePeerFailureKind peer_failure_kind(ControlPlaneFailureReason reason) 
         case ControlPlaneFailureReason::TcpConnectTimeout:
         case ControlPlaneFailureReason::TlsHandshakeTimeout:
             return ControlPlanePeerFailureKind::Timeout;
+        case ControlPlaneFailureReason::HeartbeatTimeout:
+            return ControlPlanePeerFailureKind::HeartbeatTimeout;
         case ControlPlaneFailureReason::Protocol:
             return ControlPlanePeerFailureKind::Protocol;
         case ControlPlaneFailureReason::TransportClosed:
