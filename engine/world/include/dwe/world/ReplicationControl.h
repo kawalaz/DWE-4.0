@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
+#include "dwe/world/WorldReplication.h"
+
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -96,17 +98,17 @@ class ReplicationAckTracker {
     std::unordered_map<std::uint64_t, ClientState> clients_;
 
 public:
-    bool add_client(std::uint64_t client_id) {
-        if (client_id == 0) return false;
-        return clients_.emplace(client_id, ClientState{}).second;
+    bool add_client(ClientID client_id) {
+        if (!client_id) return false;
+        return clients_.emplace(client_id.value, ClientState{}).second;
     }
 
     bool remove_client(std::uint64_t client_id) {
-        return clients_.erase(client_id) != 0;
+        return clients_.erase(client_id.value) != 0;
     }
 
     bool note_sent(std::uint64_t client_id, std::uint64_t sequence, bool snapshot) {
-        auto it = clients_.find(client_id);
+        auto it = clients_.find(client_id.value);
         if (it == clients_.end() || sequence == 0 ||
             sequence <= it->second.highest_sent) return false;
         it->second.highest_sent = sequence;
@@ -132,7 +134,7 @@ public:
     bool request_resync(std::uint64_t client_id, std::uint64_t expected_sequence) {
         auto it = clients_.find(client_id);
         if (it == clients_.end() || expected_sequence == 0 ||
-            expected_sequence > it->second.highest_sent + (it->second.highest_sent != UINT64_MAX))
+            expected_sequence > it->second.highest_sent + (it->second.highest_sent != std::numeric_limits<std::uint64_t>::max()))
             return false;
         it->second.snapshot_required = true;
         return true;
