@@ -26,7 +26,7 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
         limits_.max_peers == 0 || limits_.max_accepts_per_poll == 0 ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll == 0 ||
         limits_.max_global_pending_bytes == 0 ||
-        limits_.max_event_bytes_per_poll < limits_.channel.frames.max_frame_bytes ||
+        limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
         limits_.handshake_timeout.count() <= 0 ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
