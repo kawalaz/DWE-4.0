@@ -27,7 +27,8 @@ enum class ControlPlaneServiceEventKind : std::uint8_t {
     PeerAuthenticated,
     FrameReceived,
     PeerDisconnected,
-    CommandRejected
+    CommandRejected,
+    WorkerFailed
 };
 
 struct ControlPlaneServiceEvent {
@@ -91,6 +92,7 @@ private:
     bool started_{false};
     bool stopping_{false};
     bool stopped_{false};
+    bool worker_exited_{false};
     std::mutex stop_mutex_;
 };
 
