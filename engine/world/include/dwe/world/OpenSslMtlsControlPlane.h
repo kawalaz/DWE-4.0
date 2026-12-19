@@ -27,7 +27,8 @@ struct OpenSslMtlsControlPlaneLimits {
 enum class ControlPlaneEventKind : std::uint8_t {
     PeerAuthenticated,
     FrameReceived,
-    PeerDisconnected
+    PeerDisconnected,
+    PeerConnectFailed
 };
 
 struct ControlPlaneEvent {
@@ -35,6 +36,8 @@ struct ControlPlaneEvent {
     dwe::core::SessionId session{0};
     ServerID server{};
     ServerControlFrame frame{};
+    // Meaningful only for PeerConnectFailed; false denotes a permanent/configuration failure.
+    bool retryable{false};
 };
 
 struct ControlPlanePollResult {
@@ -99,7 +102,8 @@ private:
     dwe::core::SessionId allocate_session() noexcept;
     void disconnect_peer(dwe::core::SessionId session,
                          std::vector<ControlPlaneEvent>& events,
-                         ControlPlanePollResult& result);
+                         ControlPlanePollResult& result,
+                         bool retryable = false);
 
     SSL_CTX* server_context_{nullptr};
     SSL_CTX* client_context_{nullptr};
