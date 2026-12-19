@@ -58,7 +58,7 @@ public:
 
         auto region_it = region_clients_.find(region.value);
         if (region_it == region_clients_.end()) return false;
-        region_it->second.erase(client);
+        region_it->second.erase(client.value);
         if (region_it->second.empty()) region_clients_.erase(region_it);
         return true;
     }
@@ -74,7 +74,7 @@ public:
         std::vector<ClientID> clients;
         const auto it = region_clients_.find(region.value);
         if (it == region_clients_.end()) return clients;
-        clients.assign(it->second.begin(), it->second.end());
+        for (const auto client : it->second) clients.push_back(ClientID{client});
         return clients;
     }
 
@@ -101,7 +101,7 @@ public:
 private:
     RegionReplicationInterestLimits limits_;
     std::unordered_map<std::uint64_t, RegionID> client_regions_;
-    std::map<std::uint64_t, std::set<ClientID>> region_clients_;
+    std::map<std::uint64_t, std::set<std::uint64_t>> region_clients_;
 };
 
 } // namespace dwe::world
