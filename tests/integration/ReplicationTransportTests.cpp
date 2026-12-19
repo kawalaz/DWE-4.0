@@ -4,6 +4,7 @@
 #include "dwe/world/ReplicationClientReceiver.h"
 #include "dwe/world/ReplicationServerBridge.h"
 #include "dwe/world/ReplicationSessionCoordinator.h"
+#include "dwe/world/RegionHandoffCoordinator.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -265,10 +266,10 @@ int main() {
                !coordinator.has_unacknowledged(client_id);
     }), "timeout-recovery snapshot is acknowledged");
 
-    // Exercise the session coordinator's authority-scope transition itself.
-    // The old owner has an outstanding delivery when epoch 2 takes over. Its delayed
-    // application ACK must not satisfy the successor's fresh snapshot, even though
-    // both epochs share the same authenticated client session.
+    // Exercise the complete host handoff hook against this live authenticated
+    // replication session. The old owner has an outstanding delivery when epoch 2
+    // takes over; the coordinator callback must rebind the real session before target
+    // activation is allowed.
     const RegionID migrated_region{700};
     check(coordinator.set_client_scope(client_id, migrated_region, 1),
           "bind authenticated replication client to region epoch 1");
@@ -284,8 +285,50 @@ int main() {
               coordinator.has_unacknowledged(client_id),
           "epoch-1 snapshot remains unacknowledged at handoff");
 
-    check(coordinator.set_client_scope(client_id, migrated_region, 2),
-          "coordinator installs successor region epoch and resets delivery state");
+    RegionAuthority handoff_authority;
+    WorldRegionDirectory handoff_directory;
+    RegionMigrationCoordinator migration(handoff_authority, handoff_directory);
+    check(handoff_directory.register_server({1}), "register handoff source server");
+    check(handoff_directory.register_server({2}), "register handoff target server");
+    check(migration.assign_region(migrated_region, {1}), "assign handoff region to source");
+    RegionStateTransferLimits handoff_limits;
+    handoff_limits.max_chunk_bytes = 128;
+    RegionStateSnapshot handoff_snapshot{migrated_region, {1}, 1, 100, {}};
+    const auto handoff_package = make_region_state_transfer(handoff_snapshot, {2}, handoff_limits);
+    check(handoff_package.has_value(), "build handoff snapshot package");
+    if (!handoff_package) return EXIT_FAILURE;
+    RegionStateTransferReceiver handoff_receiver({2}, {1}, 1, handoff_limits);
+    RegionHandoffCoordinator handoff(migration, handoff_receiver);
+    check(handoff.begin(migrated_region, {1}, {2}, 1), "begin integrated region handoff");
+    check(handoff.begin_snapshot(handoff_package->manifest), "begin integrated handoff snapshot");
+    for (std::size_t i = 0; i < handoff_package->chunks.size(); ++i)
+        check(handoff.accept_snapshot_chunk(i, handoff_package->chunks[i]) ==
+                  RegionTransferChunkStatus::Accepted,
+              "accept integrated handoff snapshot chunk");
+    check(handoff.stage_snapshot([](const RegionStateSnapshot& staged) {
+        return staged.region == RegionID{700} && staged.sequence == 100;
+    }), "stage integrated handoff snapshot");
+    check(handoff.freeze_source([] { return true; }), "freeze integrated handoff source");
+    check(handoff.seal_final_delta(100), "seal integrated handoff catch-up stream");
+
+    bool first_scope_bind_attempt = true;
+    check(!handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
+        if (region != migrated_region || owner != ServerID{2} || epoch != 2) return false;
+        if (!coordinator.set_client_scope(client_id, region, epoch)) return false;
+        if (first_scope_bind_attempt) {
+            first_scope_bind_attempt = false;
+            return false; // Simulate another interested client failing after this one was rebound.
+        }
+        return true;
+    }), "integrated handoff reports partial client scope binding for retry");
+    check(!handoff.activate_target([] { return true; }),
+          "integrated target activation waits for every client scope binding");
+    check(handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
+        return region == migrated_region && owner == ServerID{2} &&
+               epoch == 2 && coordinator.set_client_scope(client_id, region, epoch);
+    }), "integrated handoff retries idempotent replication scope binding");
+    check(handoff.activate_target([] { return true; }),
+          "integrated target activates after replication session rebinding");
     const auto successor_snapshot = coordinator.send_snapshot(client_id);
     check(successor_snapshot.complete(),
           "successor sends a fresh snapshot after coordinator scope transition");
