@@ -1,3 +1,12 @@
+## 0.8.0 - Coordinated Region Handoff
+
+- Added a host-driven handoff state machine joining region snapshot staging with the existing migration coordinator.
+- Enforces snapshot identity and source epoch, source freeze before final catch-up, contiguous final-delta sequences, and an explicit final-delta seal.
+- Fences authority only after snapshot and final deltas are staged; target activation is retryable after the authority commit and old-owner rollback is prohibited after fencing.
+- Pre-commit abort returns routing to the source and supports retrying source unfreeze.
+- Added lifecycle tests for stale snapshots, freeze failure, delta gaps, failed delta application, commit, retryable activation and abort.
+- This remains a serialized in-process orchestration primitive. Host callbacks must stage data off-line and atomically publish the target state; durable recovery, authenticated cross-process transport and distributed consensus are not implemented.
+
 ## 0.7.0 - Region State Handoff
 
 - Added deterministic region entity snapshot export from `EntityRegistry`.
