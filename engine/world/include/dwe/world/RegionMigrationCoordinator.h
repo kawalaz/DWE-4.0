@@ -8,11 +8,13 @@
 
 namespace dwe::world {
 
-// Coordinates the in-process ownership lease and routing directory.
-// All calls must be serialized on the host's world/control-plane thread.
+// Coordinates an authoritative lease store with this process's routing-directory view.
+// All calls must be serialized on the host's world/control-plane thread. A production
+// multi-process deployment must inject a shared, linearizable IRegionAuthorityStore; the
+// default RegionAuthority implementation is intentionally in-memory and process-local.
 class RegionMigrationCoordinator {
 public:
-    RegionMigrationCoordinator(RegionAuthority& authority, WorldRegionDirectory& directory)
+    RegionMigrationCoordinator(IRegionAuthorityStore& authority, WorldRegionDirectory& directory)
         : authority_(authority), directory_(directory) {}
 
     bool assign_region(RegionID region, ServerID owner) {
@@ -80,7 +82,7 @@ public:
     }
 
 private:
-    RegionAuthority& authority_;
+    IRegionAuthorityStore& authority_;
     WorldRegionDirectory& directory_;
 };
 
