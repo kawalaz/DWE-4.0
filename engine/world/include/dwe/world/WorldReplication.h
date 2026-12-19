@@ -174,6 +174,19 @@ public:
   for(const auto&entry:c.revisions)if(!now.contains(entry.first)){b.despawns.push_back({entry.first});b.estimated_bytes+=sizeof(std::uint64_t);}
   return b;
  }
+ // Region-scoped build. Use a dedicated ReplicationManager instance per region so
+ // each client's revision baseline and despawn set cannot leak across region boundaries.
+ ReplicationBatch build_region(ClientID id,RegionID region,const EntityRegistry&entities,const SpatialHashGrid&spatial){
+  ReplicationBatch b;auto i=clients_.find(id.value);if(i==clients_.end()||!region)return b;auto&c=i->second;
+  if(c.sequence==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("replication sequence exhausted");
+  b.sequence=++c.sequence;b.kind=c.initialized?ReplicationKind::Delta:ReplicationKind::Snapshot;
+  auto visible=spatial.query(c.position,c.view_distance);std::unordered_set<std::uint64_t>now;now.reserve(visible.size());
+  for(auto entity_id:visible){auto*e=entities.find(entity_id);if(!e||e->region!=region)continue;now.insert(entity_id.value);auto old=c.revisions.find(entity_id.value);
+   if(old==c.revisions.end()||old->second!=e->state.revision){b.entities.push_back({entity_id,e->type,e->state});b.estimated_bytes+=sizeof(std::uint64_t)+sizeof(std::uint16_t)+sizeof(EntityState);}
+  }
+  for(const auto&entry:c.revisions)if(!now.contains(entry.first)){b.despawns.push_back({entry.first});b.estimated_bytes+=sizeof(std::uint64_t);}
+  return b;
+ }
  // Commits the exact state represented by a batch. Older/out-of-order completions cannot roll
  // client state backwards. A successful reliable-channel enqueue is the intended commit point.
  bool can_commit(ClientID id,const ReplicationBatch&batch)const{
