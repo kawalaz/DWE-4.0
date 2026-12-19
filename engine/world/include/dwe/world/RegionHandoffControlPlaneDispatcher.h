@@ -43,13 +43,14 @@ public:
     using QueueFn = RegionHandoffControlPlaneAdapter::QueueFn;
     using MessageFn = std::function<bool(dwe::core::SessionId, ServerID,
                                          const RegionHandoffWireMessage&)>;
+    using ControlMessageFn = MessageFn;
 
     RegionHandoffControlPlaneDispatcher(
         ServerID local_server, const IAuthenticatedServerTransport& identity_source,
         QueueFn queue, MessageFn dispatch,
-        RegionHandoffDispatcherLimits limits = {})
+        RegionHandoffDispatcherLimits limits = {}, ControlMessageFn control = {})
         : adapter_(local_server, identity_source, std::move(queue), limits.max_peers),
-          dispatch_(std::move(dispatch)), limits_(limits) {
+          dispatch_(std::move(dispatch)), control_(std::move(control)), limits_(limits) {
         if (!local_server || limits_.max_peers == 0 ||
             limits_.max_active_transfers == 0 || limits_.max_transfers_per_peer == 0 ||
             limits_.max_reserved_bytes == 0 || limits_.max_reserved_bytes_per_peer == 0 ||
@@ -91,6 +92,60 @@ public:
         return removed;
     }
 
+    // Send protocol control messages through the same authenticated, bounded mTLS queue.
+    // A true result means only that ControlPlaneService admitted the frame.
+    bool send_ack(dwe::core::SessionId session, std::uint64_t transfer_id,
+                  RegionID region, std::uint64_t source_epoch,
+                  std::uint64_t acknowledged_sequence, std::uint8_t status = 0) {
+        if (status > 7 || acknowledged_sequence == 0) return false;
+        RegionHandoffWireMessage message;
+        message.kind = RegionHandoffMessageKind::Ack;
+        message.transfer_id = transfer_id;
+        message.region = region;
+        message.source_epoch = source_epoch;
+        message.payload = sequence_reason_payload(acknowledged_sequence, status);
+        return send_control(session, std::move(message));
+    }
+
+    bool send_nack(dwe::core::SessionId session, std::uint64_t transfer_id,
+                   RegionID region, std::uint64_t source_epoch,
+                   std::uint64_t rejected_sequence, std::uint8_t reason) {
+        if (reason > 7 || rejected_sequence == 0) return false;
+        RegionHandoffWireMessage message;
+        message.kind = RegionHandoffMessageKind::Nack;
+        message.transfer_id = transfer_id;
+        message.region = region;
+        message.source_epoch = source_epoch;
+        message.payload = sequence_reason_payload(rejected_sequence, reason);
+        return send_control(session, std::move(message));
+    }
+
+    bool send_status(dwe::core::SessionId session, std::uint64_t transfer_id,
+                     RegionID region, std::uint64_t source_epoch,
+                     std::uint8_t phase, std::uint64_t last_sequence) {
+        if (phase > 10 || last_sequence == 0) return false;
+        RegionHandoffWireMessage message;
+        message.kind = RegionHandoffMessageKind::Status;
+        message.transfer_id = transfer_id;
+        message.region = region;
+        message.source_epoch = source_epoch;
+        message.payload.push_back(phase);
+        append_u64(message.payload, last_sequence);
+        return send_control(session, std::move(message));
+    }
+
+    bool send_abort(dwe::core::SessionId session, std::uint64_t transfer_id,
+                    RegionID region, std::uint64_t source_epoch, std::uint8_t reason) {
+        if (reason > 7) return false;
+        RegionHandoffWireMessage message;
+        message.kind = RegionHandoffMessageKind::Abort;
+        message.transfer_id = transfer_id;
+        message.region = region;
+        message.source_epoch = source_epoch;
+        message.payload.push_back(reason);
+        return send_control(session, std::move(message));
+    }
+
     std::size_t active_transfers() const noexcept { return transfers_.size(); }
     std::size_t reserved_bytes() const noexcept { return reserved_bytes_; }
     std::size_t reserved_bytes_for(dwe::core::SessionId session) const noexcept {
@@ -120,6 +175,10 @@ private:
             it = transfers_.erase(it);
         }
         peer_reserved_bytes_.erase(session);
+        for (auto it = inbound_control_sequences_.begin(); it != inbound_control_sequences_.end();)
+            it = it->first.first == session ? inbound_control_sequences_.erase(it) : std::next(it);
+        for (auto it = outbound_sequences_.begin(); it != outbound_sequences_.end();)
+            it = it->first.first == session ? outbound_sequences_.erase(it) : std::next(it);
         return was_bound ? RegionHandoffDispatchResult::PeerUnbound
                          : RegionHandoffDispatchResult::Ignored;
     }
@@ -131,6 +190,36 @@ private:
             it->second -= std::min(it->second, transfer.declared_payload_bytes);
             if (it->second == 0) peer_reserved_bytes_.erase(it);
         }
+    }
+
+    static void append_u64(std::vector<std::uint8_t>& out, std::uint64_t value) {
+        for (int shift = 56; shift >= 0; shift -= 8)
+            out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+
+    static std::vector<std::uint8_t> sequence_reason_payload(
+        std::uint64_t sequence, std::uint8_t reason) {
+        std::vector<std::uint8_t> payload;
+        payload.reserve(9);
+        append_u64(payload, sequence);
+        payload.push_back(reason);
+        return payload;
+    }
+
+    bool send_control(dwe::core::SessionId session, RegionHandoffWireMessage message) {
+        const auto peer = adapter_.peer_for(session);
+        if (!peer || !message.transfer_id || !message.region || !message.source_epoch)
+            return false;
+        const TransferKey key{session, message.transfer_id};
+        auto& next = outbound_sequences_[key];
+        if (next == std::numeric_limits<std::uint64_t>::max()) return false;
+        message.sender = adapter_.local_server();
+        message.target = *peer;
+        message.message_sequence = ++next;
+        if (adapter_.send(session, message)) return true;
+        --next;
+        if (next == 0) outbound_sequences_.erase(key);
+        return false;
     }
 
     RegionHandoffDispatchResult receive(
@@ -146,6 +235,22 @@ private:
 
         const TransferKey key{session, message.transfer_id};
         auto it = transfers_.find(key);
+
+        if (message.kind == RegionHandoffMessageKind::Ack ||
+            message.kind == RegionHandoffMessageKind::Nack ||
+            message.kind == RegionHandoffMessageKind::Status ||
+            (message.kind == RegionHandoffMessageKind::Abort && it == transfers_.end())) {
+            if (!control_) return RegionHandoffDispatchResult::Rejected;
+            const auto previous = inbound_control_sequences_.find(key);
+            if (previous != inbound_control_sequences_.end() &&
+                message.message_sequence <= previous->second)
+                return RegionHandoffDispatchResult::Rejected;
+            if (!control_(session, *peer, message))
+                return RegionHandoffDispatchResult::Rejected;
+            inbound_control_sequences_[key] = message.message_sequence;
+            return RegionHandoffDispatchResult::MessageDispatched;
+        }
+
         if (message.kind == RegionHandoffMessageKind::Manifest) {
             if (it != transfers_.end() || transfers_.size() >= limits_.max_active_transfers)
                 return RegionHandoffDispatchResult::Rejected;
@@ -217,6 +322,7 @@ private:
         if (message.kind == RegionHandoffMessageKind::Abort) {
             release(session, transfer);
             transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
         }
         return RegionHandoffDispatchResult::MessageDispatched;
     }
@@ -230,8 +336,11 @@ private:
 
     RegionHandoffControlPlaneAdapter adapter_;
     MessageFn dispatch_;
+    ControlMessageFn control_;
     RegionHandoffDispatcherLimits limits_;
     std::map<TransferKey, Transfer> transfers_;
+    std::map<TransferKey, std::uint64_t> inbound_control_sequences_;
+    std::map<TransferKey, std::uint64_t> outbound_sequences_;
     std::size_t reserved_bytes_{0};
     std::map<dwe::core::SessionId, std::size_t> peer_reserved_bytes_;
 };
