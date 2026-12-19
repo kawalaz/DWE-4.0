@@ -256,5 +256,4 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-0.5.3: add a DWRP-specific UDP load workload, receiver acknowledgements/resynchronization for unreliable snapshots, and replication throughput/latency metrics. Then 0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
-channel-priority limiting, an authenticated key exchange (or the verified GNS transport), and the first CI run on MSVC.
+Next: connect the region directory to a real cross-server control-plane service, implement durable state handoff and fencing, then add authenticated inter-server routing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
