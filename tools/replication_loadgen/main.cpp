@@ -5,6 +5,7 @@
 #include "dwe/network/UdpTransport.h"
 #include "dwe/world/ReplicationClientReceiver.h"
 #include "dwe/world/ReplicationServerBridge.h"
+#include "dwe/world/ReplicationLoadMetrics.h"
 
 #include <algorithm>
 #include <chrono>
@@ -28,6 +29,7 @@ struct Options {
     std::size_t clients{128};
     std::size_t entities{256};
     std::chrono::seconds timeout{30};
+    std::size_t ticks{10};
 };
 struct Client {
     std::unique_ptr<UdpTransport> transport;
@@ -63,7 +65,7 @@ double percentile(std::vector<double> values, double p) {
     std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(index), values.end());
     return values[index];
 }
-void pump(Server& server, std::vector<Client>& clients) {
+void pump(Server& server, std::vector<Client>& clients, ReplicationLoadMetrics* metrics = nullptr) {
     server.poll();
     for (auto& client : clients) {
         client.connection->update();
@@ -86,7 +88,7 @@ void pump(Server& server, std::vector<Client>& clients) {
 }
 PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& clients,
                       ReplicationManager& manager, const EntityRegistry& entities,
-                      const SpatialHashGrid& spatial, std::chrono::seconds timeout) {
+                      const SpatialHashGrid& spatial, std::chrono::seconds timeout,\n                      ReplicationLoadMetrics& metrics) {
     PhaseResult result;
     const auto phase_start = std::chrono::steady_clock::now();
     for (auto& client : clients) {
@@ -106,7 +108,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
             return result;
         }
         client.target_sequence = batch.sequence;
-        client.sent_at = std::chrono::steady_clock::now();
+        client.sent_at = std::chrono::steady_clock::now();\n        metrics.record_sent(client.id.value, client.sent_at);
     }
     const auto deadline = phase_start + timeout;
     for (;;) {
@@ -150,7 +152,7 @@ int main(int argc, char** argv) {
                          "Runs a real UDP loopback server/client workload and measures DWRP Snapshot + Delta delivery.\n";
             return EXIT_SUCCESS;
         }
-        if ((arg == "--clients" || arg == "--entities" || arg == "--timeout") && i + 1 < argc) {
+        if ((arg == "--clients" || arg == "--entities" || arg == "--ticks" || arg == "--timeout") && i + 1 < argc) {
             std::size_t value{};
             if (!parse_size(argv[++i], value)) {
                 std::cerr << "Invalid positive integer for " << arg << "\n";
@@ -274,5 +276,5 @@ int main(int argc, char** argv) {
             if (!client.connection->finished()) { closed = false; break; }
         if (closed) break;
     }
-    return delta.success ? EXIT_SUCCESS : EXIT_FAILURE;
+    return sustained_success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
