@@ -966,3 +966,20 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-head CI is pending; no local build was run. Branch remains
   `feature/mtls-control-plane-service`; no PR or merge was created and `master`
   remains untouched.
+
+
+### Client region authority update milestone
+
+- Added DWLU v1 `RegionAuthorityUpdateCodec` and integrated it into
+  `RegionReplicationClientDispatcher`.
+- Authority changes travel on reliable-ordered `WorldSync`, not the separate
+  `Control` channel, so epoch updates have a defined order relative to snapshots/deltas.
+- Dispatcher accepts only the configured region and strictly newer epochs; duplicate
+  updates are ignored, stale/malformed/wrong-region updates rejected. Epoch change
+  resets receiver assembly/sequence state and pending application ACK/resync.
+- Integration test covers update followed by stale old-epoch data and a new-owner
+  snapshot on the same ordered channel.
+- Host must publish the update only after authoritative lease commit and enqueue it
+  before new-owner replication. DWLU is protected by the authenticated client session,
+  not a substitute for trusted lease sourcing or durable authority verification.
+- CI pending for the DWLU milestone; latest implementation commits are recorded in Git.
