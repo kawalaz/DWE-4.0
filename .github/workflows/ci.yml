@@ -51,6 +51,18 @@ jobs:
         if: runner.os == 'Linux'
         run: ctest --test-dir build --output-on-failure --timeout 300
 
+  mtls:
+    name: mtls-openssl (linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure with OpenSSL mTLS
+        run: cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON
+      - name: Build mTLS adapter
+        run: cmake --build build-mtls --parallel
+      - name: Test mTLS adapter
+        run: ctest --test-dir build-mtls -R dwe_mtls_tests --output-on-failure --timeout 60
+
   # Optional and manual: compiles the experimental GameNetworkingSockets adapter and runs the transport contract test.
   # The adapter has never been built against the real library; a failure here is expected to need code changes.
   gns:
