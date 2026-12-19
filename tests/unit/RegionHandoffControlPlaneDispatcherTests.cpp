@@ -66,7 +66,10 @@ int main() {
     source_delta.entities.push_back(changed);
     source_delta.despawns.push_back({502});
     auto delta_bytes = RegionHandoffReplicationCodec::encode_delta(source_delta);
+    auto final_delta_payload =
+        RegionHandoffReplicationCodec::encode_final_delta_payload(source_delta);
     check(delta_bytes.has_value(), "encode bounded replication delta");
+    check(final_delta_payload.has_value(), "encode DWHT final-delta payload with sequence prefix");
     ReplicationBatch decoded_delta;
     check(delta_bytes && RegionHandoffReplicationCodec::decode_delta(
               *delta_bytes, source_delta.sequence, decoded_delta),
@@ -76,6 +79,12 @@ int main() {
           decoded_delta.entities[0].state.position.y == -2.0 &&
           decoded_delta.despawns.size() == 1 && decoded_delta.despawns[0] == EntityID{502},
           "replication delta round-trip preserves updates and despawns");
+    ReplicationBatch decoded_final_payload;
+    check(final_delta_payload && RegionHandoffReplicationCodec::decode_final_delta_payload(
+              *final_delta_payload, decoded_final_payload) &&
+          decoded_final_payload.sequence == source_delta.sequence &&
+          decoded_final_payload.entities.size() == 1,
+          "decode final-delta wire payload including outer sequence");
     auto duplicate_delta = source_delta;
     duplicate_delta.despawns.push_back({501});
     check(!RegionHandoffReplicationCodec::encode_delta(duplicate_delta),
