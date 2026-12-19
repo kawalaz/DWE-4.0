@@ -109,3 +109,10 @@ A clean inbound TLS `close_notify` is also handled symmetrically: the receiving 
 
 
 The reciprocal shutdown path also handles a close notification first observed by a pending TLS application write: the SSL object is preserved and the manager switches to shutdown rather than prematurely freeing the connection.
+
+
+## Region handoff over the authenticated control plane
+
+`RegionHandoffControlPlaneAdapter` bridges the existing versioned DWHT codec to the TLS service's reliable ordered `ServerControlFrameKind::Handoff` channel. The host supplies the service's `IAuthenticatedServerTransport` identity view and a queue callback (normally `ControlPlaneService::queue`). It binds a session only after the mTLS service publishes its authenticated `(SessionId, ServerID)` identity, wraps outbound DWHT bytes in a Handoff frame, and rechecks the live authenticated identity before accepting inbound DWHT. The payload's `sender` and `target` are checked against the certificate-derived peer identity and local server ID; they are never used to establish identity. The host must call `bind_session` on `PeerAuthenticated`, `receive` on `FrameReceived`, and `unbind_session` on disconnect/retirement. Calls are serialized on the host/control-plane consumer thread. A successful send means only that the bounded service command queue accepted the frame, not that the remote staged or committed the transfer.
+
+The adapter is a transport bridge, not yet the production handoff dispatcher: host lifecycle wiring, transfer-state quotas across peers, ACK/NACK/status policy, and calls into `RegionHandoffCoordinator` remain subsequent work. The current unit tests cover frame wrapping, authenticated sender/target validation, forged sender rejection, wrong frame-kind rejection, and session unbinding.
