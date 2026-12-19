@@ -49,3 +49,21 @@ On Windows, after building Release, run:
 ```
 
 The script starts `dwe_server` with capacity for 2200 sessions and runs the existing real-socket `dwe_loadgen --mode udp` against 128, 500 and 2000 clients. It validates real DWEP handshakes, authenticated UDP channel traffic and delivery guarantees. It is a transport/session capacity test, not yet a full replication workload: it does not transmit the new DWRP codec payloads. Server statistics are written to `udp-replication-server.log`; collect OS process CPU separately for server-side CPU measurements.
+
+
+## Client-side receive path
+
+`ReplicationClientReceiver.h` is the session-scoped application adapter for the client. The
+network layer remains responsible for authenticating packets, replay protection, reliable
+ordering and delivering channel messages. The client drains those messages from
+`ClientConnection::drain_delivered()` and forwards each message to its receiver instance.
+Only `WorldSync` messages are considered. The receiver decodes and assembles DWRP chunks,
+rejects zero or already-applied sequences, and requires the first complete batch to be a
+snapshot. Later snapshots may reset the replicated state; deltas advance the same monotonic
+sequence.
+
+The supplied application callback receives only a complete logical batch and must apply it
+atomically. If it returns false, the receiver does not advance its applied sequence; the
+caller may request a resync or replay the batch. The receiver is intentionally not coupled
+to a particular ECS or entity storage implementation. Construct one receiver per authenticated
+session, never share it across clients, and invoke its timeout cleanup regularly.
