@@ -1179,3 +1179,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - CI for this scoped-control series is pending; no local build was run. Branch
   remains `feature/mtls-control-plane-service`; no PR or merge was created and
   `master` remains untouched.
+- Follow-up hardening: `ReplicationSessionCoordinator::set_client_scope` now also
+  forces the region manager to build a fresh snapshot and clears pending old-scope
+  batches/send timers. Reapplying the identical scope is idempotent. This prevents
+  a queued old-epoch batch from being transmitted after the tracker has switched
+  epochs. Added `scope_matches` to support the idempotent transition.
+- Additional commits: `e49a657a` (scope match query), `0eb8be2d` (coordinator
+  transition clears old pending delivery), and `69615dfb` (document transition
+  behavior). Exact-HEAD CI is still pending.
