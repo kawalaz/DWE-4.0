@@ -1005,3 +1005,24 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Architecture documentation was updated with the loopback scenario and its limits. This proves the client-visible UDP handoff ordering/fencing path; it does not prove production host orchestration, durable cross-process lease commit, reconnect/bootstrap recovery, crash recovery, or exactly-once processing. The test authority and migration coordinator remain in-process fixtures.
 - Next engineering slice: add explicit fault-path coverage for bounded outbox overflow/atomic batch admission and transport rejection retention, then exercise client disconnect/reconnect with trusted authority bootstrap and fresh snapshot. Inspect existing APIs before extending them; do not assume a disconnected dispatcher can resume its old session. The host must create a new dispatcher for a new authenticated session and restore the expected region/epoch from trusted routing state.
 - No PR or merge was created; `master` remains untouched.
+
+
+### Handoff interruption and missed-DWLU recovery fault tests
+
+- CI run #965 (run ID `50546452113`) passed for commit
+  `dfbece85c5a6db280907ca0458e74e2a39e0aebc`, verifying transport rejection after
+  DWLU acceptance leaves the successor snapshot queued and retries the exact packet
+  after transport recovery.
+- Extended the same loopback integration test to cover rejection before the first
+  handoff packet: both DWLU and successor snapshot remain queued on the old session;
+  retiring that session removes its outbox; a replacement session receives only a
+  trusted current-epoch bootstrap snapshot, not the missed DWLU or stale old queue.
+- Existing reconnect coverage verifies a new authenticated session and dispatcher,
+  fresh snapshot at epoch 2, sequence baseline 1, and application ACK.
+- Follow-up test commit: `cb463329c3ea519153319ee52f5d1de7c4c39387`.
+  Architecture documentation update: `85fc76f16b8a7ef0765c39e288d0dd53f9981945`.
+  Exact-head CI for these latest changes is pending; no local build was run.
+- Scope limitation: these are outbox and loopback/in-process fault fixtures, not a
+  production host disconnect supervisor or durable world-state bootstrap. The host
+  must retire the old session queues and reconstruct the new dispatcher from trusted
+  durable lease state. No PR or merge was created; `master` remains untouched.
