@@ -1,3 +1,11 @@
+## 0.6.0 - World Region Directory
+
+- Added `WorldRegionDirectory` mapping regions to server owners and monotonic lease epochs.
+- Added explicit server availability states (Online, Draining, Offline) and rejection of new assignments to draining/offline servers.
+- Added staged migration routing with old-owner retention, exact-next-epoch commit, stale-owner fencing and abort handling.
+- Added unit tests for owner lookup, duplicate assignment, migration state, epoch validation, server availability and unassigned regions.
+- This is an in-process control-plane primitive; distributed consensus, durable handoff and network routing remain future work.
+
 ## 0.5.9 - Fair Multi-client Dispatch
 
 - Added a stable round-robin `ReplicationOutbox::dispatch_all` scheduler with per-client and total packet budgets.
