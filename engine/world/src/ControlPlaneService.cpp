@@ -262,7 +262,7 @@ void ControlPlaneService::run() noexcept {
                     std::string error;
                     bool retryable = false;
                     dwe::core::SessionId session = 0;
-                    if (outbound_sessions_.find(key) != outbound_sessions_.end()) {
+                    if (desired_sessions_.find(key) != desired_sessions_.end()) {
                         failed = true;
                         error = "an outbound session for this ServerID is already active";
                     } else if (desired_peers_.find(key) == desired_peers_.end() &&
@@ -298,7 +298,7 @@ void ControlPlaneService::run() noexcept {
                                 connect->host, connect->port, connect->expected_server,
                                 connect->server_name, &session, &error, &retryable);
                             if (!failed) {
-                                outbound_sessions_[key] = session;
+                                desired_sessions_[key] = session;
                                 reconnect_policy_.forget(connect->expected_server);
                             } else if (retryable) {
                                 reconnect_policy_.schedule_retry(connect->expected_server);
@@ -354,16 +354,23 @@ void ControlPlaneService::run() noexcept {
             const auto retry_now = OutboundPeerReconnectPolicy::Clock::now();
             for (const auto& event : batch) {
                 const auto key = event.server.value;
-                const auto active = outbound_sessions_.find(key);
-                if (active == outbound_sessions_.end() || active->second != event.session)
-                    continue;
+                auto active = desired_sessions_.find(key);
                 if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
-                    reconnect_policy_.mark_connected(event.server);
-                } else if (event.kind == ControlPlaneEventKind::PeerDisconnected) {
-                    outbound_sessions_.erase(active);
+                    if (active == desired_sessions_.end() &&
+                        desired_peers_.find(key) != desired_peers_.end()) {
+                        active = desired_sessions_.emplace(key, event.session).first;
+                    }
+                    if (active != desired_sessions_.end() && active->second == event.session)
+                        reconnect_policy_.mark_connected(event.server);
+                    continue;
+                }
+                if (active == desired_sessions_.end() || active->second != event.session)
+                    continue;
+                if (event.kind == ControlPlaneEventKind::PeerDisconnected) {
+                    desired_sessions_.erase(active);
                     reconnect_policy_.schedule_retry(event.server, retry_now);
                 } else if (event.kind == ControlPlaneEventKind::PeerConnectFailed) {
-                    outbound_sessions_.erase(active);
+                    desired_sessions_.erase(active);
                     if (event.retryable)
                         reconnect_policy_.schedule_retry(event.server, retry_now);
                     else
@@ -374,7 +381,7 @@ void ControlPlaneService::run() noexcept {
             // Consume due retries only on the I/O owner thread. A retry is dispatched
             // once; transient immediate dial failures schedule the next bounded delay.
             for (const auto& [key, desired] : desired_peers_) {
-                if (outbound_sessions_.find(key) != outbound_sessions_.end()) continue;
+                if (desired_sessions_.find(key) != desired_sessions_.end()) continue;
                 const ServerID server{key};
                 if (!reconnect_policy_.take_due_retry(server, retry_now)) continue;
                 dwe::core::SessionId session = 0;
@@ -382,7 +389,7 @@ void ControlPlaneService::run() noexcept {
                 bool retryable = false;
                 if (control_plane_->connect_peer(desired.host, desired.port, server,
                         desired.server_name, &session, &error, &retryable)) {
-                    outbound_sessions_[key] = session;
+                    desired_sessions_[key] = session;
                 } else if (retryable) {
                     reconnect_policy_.schedule_retry(server, retry_now);
                 } else {
@@ -445,7 +452,7 @@ void ControlPlaneService::run() noexcept {
     }
     desired_peers_.clear();
     desired_peer_bytes_ = 0;
-    outbound_sessions_.clear();
+    desired_sessions_.clear();
     reconnect_policy_.clear();
 
     {
