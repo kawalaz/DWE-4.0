@@ -103,11 +103,11 @@ public:
         return clients_.emplace(client_id.value, ClientState{}).second;
     }
 
-    bool remove_client(std::uint64_t client_id) {
+    bool remove_client(ClientID client_id) {
         return clients_.erase(client_id.value) != 0;
     }
 
-    bool note_sent(std::uint64_t client_id, std::uint64_t sequence, bool snapshot) {
+    bool note_sent(ClientID client_id, std::uint64_t sequence, bool snapshot) {
         auto it = clients_.find(client_id.value);
         if (it == clients_.end() || sequence == 0 ||
             sequence <= it->second.highest_sent) return false;
@@ -119,8 +119,8 @@ public:
         return true;
     }
 
-    bool acknowledge(std::uint64_t client_id, std::uint64_t sequence) {
-        auto it = clients_.find(client_id);
+    bool acknowledge(ClientID client_id, std::uint64_t sequence) {
+        auto it = clients_.find(client_id.value);
         if (it == clients_.end() || sequence == 0 ||
             sequence > it->second.highest_sent ||
             sequence < it->second.last_acknowledged) return false;
@@ -131,8 +131,8 @@ public:
         return true;
     }
 
-    bool request_resync(std::uint64_t client_id, std::uint64_t expected_sequence) {
-        auto it = clients_.find(client_id);
+    bool request_resync(ClientID client_id, std::uint64_t expected_sequence) {
+        auto it = clients_.find(client_id.value);
         if (it == clients_.end() || expected_sequence == 0 ||
             expected_sequence > it->second.highest_sent + (it->second.highest_sent != std::numeric_limits<std::uint64_t>::max()))
             return false;
@@ -140,13 +140,13 @@ public:
         return true;
     }
 
-    bool snapshot_required(std::uint64_t client_id) const noexcept {
-        auto it = clients_.find(client_id);
+    bool snapshot_required(ClientID client_id) const noexcept {
+        auto it = clients_.find(client_id.value);
         return it == clients_.end() || it->second.snapshot_required;
     }
 
-    std::uint64_t last_acknowledged(std::uint64_t client_id) const noexcept {
-        auto it = clients_.find(client_id);
+    std::uint64_t last_acknowledged(ClientID client_id) const noexcept {
+        auto it = clients_.find(client_id.value);
         return it == clients_.end() ? 0 : it->second.last_acknowledged;
     }
 };
