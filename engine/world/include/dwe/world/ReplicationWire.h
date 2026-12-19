@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -92,7 +93,6 @@ public:
    pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;
   }
   if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
-  if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
   p.bytes+=wire.size();pending_bytes_+=wire.size();p.wire_chunks[index]=std::vector<std::uint8_t>(wire.begin(),wire.end());p.chunks[index]=std::move(part);
   for(const auto& c:p.chunks)if(!c)return std::nullopt;
   ReplicationBatch result;result.kind=p.kind;result.sequence=p.sequence;
@@ -104,14 +104,49 @@ public:
 };
 
 class ReplicationOutbox {
- struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::chrono::steady_clock::time_point last{};};
+ struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::size_t schedule_cursor{0};std::chrono::steady_clock::time_point last{};};
  std::unordered_map<std::uint64_t,Client>clients_;
+ static constexpr std::array<std::size_t,15> schedule_{{0,0,0,0,0,0,0,0,1,1,1,1,2,2,3}};
+ static bool valid_packet(const std::vector<std::uint8_t>&d){return !d.empty()&&d.size()<=dwe::core::kMaxChannelDataSize;}
+ static void refill(Client&c,std::chrono::steady_clock::time_point now){auto dt=std::chrono::duration<double>(now-c.last).count();if(dt>0){c.tokens=std::min(c.burst,c.tokens+dt*c.rate);c.last=now;}}
+ template<class Send> std::size_t dispatch_impl(Client&c,Send&&send,std::chrono::steady_clock::time_point now,std::size_t max_packets){
+  refill(c,now);std::size_t sent=0;
+  while(sent<max_packets){
+   bool selected=false;
+   for(std::size_t scan=0;scan<schedule_.size();++scan){
+    const auto slot=(c.schedule_cursor+scan)%schedule_.size();const auto priority=schedule_[slot];auto&q=c.q[priority];
+    if(q.empty()||c.tokens<double(q.front().size()))continue;
+    if(!send(std::span<const std::uint8_t>(q.front().data(),q.front().size())))return sent;
+    const auto bytes=q.front().size();c.tokens-=double(bytes);c.queued_bytes-=bytes;q.pop_front();c.schedule_cursor=(slot+1)%schedule_.size();++sent;selected=true;break;
+   }
+   if(!selected)break;
+  }
+  return sent;
+ }
 public:
  bool configure(ClientID id,double bytes_per_second,double burst,std::size_t max_queued_bytes=4u<<20){if(!id||!std::isfinite(bytes_per_second)||!std::isfinite(burst)||bytes_per_second<0||burst<dwe::core::kMaxChannelDataSize||max_queued_bytes<dwe::core::kMaxChannelDataSize)return false;auto&c=clients_[id.value];c.rate=bytes_per_second;c.burst=burst;c.tokens=burst;c.max_queued_bytes=max_queued_bytes;c.last=std::chrono::steady_clock::now();return true;}
- bool enqueue(ClientID id,ReplicationPriority p,std::vector<std::uint8_t>d){auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4||d.empty()||d.size()>dwe::core::kMaxChannelDataSize||i->second.queued_bytes>i->second.max_queued_bytes||d.size()>i->second.max_queued_bytes-i->second.queued_bytes)return false;i->second.queued_bytes+=d.size();i->second.q[std::size_t(p)].push_back(std::move(d));return true;}
- std::vector<std::vector<std::uint8_t>> drain(ClientID id,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){std::vector<std::vector<std::uint8_t>>out;auto i=clients_.find(id.value);if(i==clients_.end())return out;auto&c=i->second;auto dt=std::chrono::duration<double>(now-c.last).count();if(dt>0){c.tokens=std::min(c.burst,c.tokens+dt*c.rate);c.last=now;}while(out.size()<max_packets){bool found=false;for(auto&q:c.q)if(!q.empty()){auto size=q.front().size();if(c.tokens<double(size))return out;c.tokens-=double(size);c.queued_bytes-=size;out.push_back(std::move(q.front()));q.pop_front();found=true;break;}if(!found)break;}return out;}
+ bool enqueue(ClientID id,ReplicationPriority p,std::vector<std::uint8_t>d){std::vector<std::vector<std::uint8_t>>batch;batch.push_back(std::move(d));return enqueue_batch(id,p,std::move(batch));}
+ // All chunks are admitted or none are. This prevents a bounded queue from retaining only
+ // the first part of a logical replication batch.
+ bool enqueue_batch(ClientID id,ReplicationPriority p,std::vector<std::vector<std::uint8_t>>batch){
+  auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4)return false;auto&c=i->second;
+  std::size_t bytes=0;for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();}
+  if(c.queued_bytes>c.max_queued_bytes||bytes>c.max_queued_bytes-c.queued_bytes)return false;
+  auto&q=c.q[std::size_t(p)];const auto old_size=q.size();
+  try{for(auto&d:batch)q.push_back(std::move(d));}catch(...){while(q.size()>old_size)q.pop_back();return false;}
+  c.queued_bytes+=bytes;return true;
+ }
+ std::vector<std::vector<std::uint8_t>> drain(ClientID id,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){
+  std::vector<std::vector<std::uint8_t>>out;auto i=clients_.find(id.value);if(i==clients_.end())return out;auto&c=i->second;
+  dispatch_impl(c,[&](std::span<const std::uint8_t>p){out.emplace_back(p.begin(),p.end());return true;},now,max_packets);return out;
+ }
+ // Dispatch leaves the front packet queued and does not spend tokens when the transport rejects it.
+ template<class Send> std::size_t dispatch(ClientID id,Send&&send,std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now(),std::size_t max_packets=64){
+  auto i=clients_.find(id.value);if(i==clients_.end())return 0;return dispatch_impl(i->second,std::forward<Send>(send),now,max_packets);
+ }
  bool remove_client(ClientID id){return clients_.erase(id.value)!=0;}
  std::size_t queued(ClientID id)const{auto i=clients_.find(id.value);if(i==clients_.end())return 0;std::size_t n=0;for(auto&q:i->second.q)n+=q.size();return n;}
+ std::size_t queued_bytes(ClientID id)const{auto i=clients_.find(id.value);return i==clients_.end()?0:i->second.queued_bytes;}
 };
 enum class MigrationPhase:std::uint8_t{Idle,Prepared,Frozen,Committed,Activated,Aborted};
 struct RegionMigration{RegionID region{};ServerID source{},target{};std::uint64_t old_epoch{0},new_epoch{0};MigrationPhase phase{MigrationPhase::Idle};};

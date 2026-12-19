@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.0 - World Replication Core
+# DWE Foundation 0.5.3 - Fair Replication Outbox + Client Receive Path
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -15,15 +15,18 @@ The first standalone world-replication foundation is available as `dwe_world`:
 - spatial-hash interest queries with exact radius filtering;
 - `dwe_replication_loadgen` synthetic benchmark for 128, 500 and 2000 clients.
 
-This is the deterministic replication core, not yet a production wire-protocol integration. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
+The replication core and DWEP application bridge are implemented, but real gameplay integration and DWRP-specific UDP capacity measurements are still pending. The benchmark runs in-process and reports estimated replication payload bytes; it does not claim real UDP throughput. See `docs/architecture/world-replication.md`.
 
 
-### Replication wire layer (0.5.1)
+### Replication wire and transport layer (0.5.3)
 
-- `ReplicationWire.h`: versioned binary Snapshot/Delta codec, millimetre/centimetre transform quantization, varint encoding and DWEP-safe chunking.
-- Per-client priority outbox with byte token-bucket budgeting.
+- `ReplicationWire.h`: DWRP v2 binary Snapshot/Delta codec, 64-bit batch sequences, millimetre/centimetre transform quantization, varint encoding and DWEP-safe chunking.
+- Bounded chunk assembly with out-of-order delivery, timeout/memory limits, idempotent duplicate handling and conflicting-duplicate rejection.
+- `ReplicationManager::build` is non-committing; `commit` advances client revisions only after the complete batch has been accepted by the reliable channel queue.
+- `ReplicationServerBridge.h` sends all DWRP chunks through authenticated DWEP `WorldSync` (reliable-ordered), then commits the batch. It intentionally avoids `Snapshot` for fragmented batches because that channel is newest-wins.
+- Per-client weighted 8:4:2:1 priority scheduler (Critical/High/Normal/Low) with byte token-bucket budgeting, atomic all-chunk admission, and retry-safe transport dispatch.
 - Region migration state machine with lease-epoch fencing (prepare/freeze/commit/activate).
-- `dwe_replication_wire_tests` covers round trips, chunk bounds, priority scheduling and stale-owner rejection.
+- `queue_replication_batch` and `flush_replication_outbox` connect the bounded outbox to the reliable `WorldSync` channel; rejected sends remain queued and do not spend tokens.\n- `dwe_replication_wire_tests` covers wire round trips, 64-bit sequences, chunk bounds/duplicates, retry-safe commits, weighted fairness, atomic queue admission and stale-owner rejection.
 - `scripts/udp_replication_load_test.ps1` runs real UDP session tests at 128/500/2000 clients. It uses the existing echo load generator, not DWRP replication payloads.
 
 ## What 0.4.1 fixes
@@ -171,7 +174,7 @@ silently. The limiter does not distinguish channels yet.
 
 ## Tests
 
-`ctest` runs 20 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
+`ctest` currently runs 24 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
 rate limiter, simulated network, UDP socket, authenticator, connection manager (cookies, login, tags, replays, limits, fuzz),
 end-to-end reliability, **security** and **resilience** scenarios on the simulator, a real-UDP flow with 25% loss per direction, the transport
 contract, and two load-generator smoke runs. Soak: `DWE_TEST_SEEDS=300 ./build/dwe_reliability_tests`.
@@ -203,5 +206,5 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-0.5.1: connect replication batches to DWEP channels, define a versioned wire codec, and add real transport/load measurements. Then 0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
+0.5.3: add a DWRP-specific UDP load workload, receiver acknowledgements/resynchronization for unreliable snapshots, and replication throughput/latency metrics. Then 0.6.0 Destruction System and 0.7.0 Distributed Simulation. Still open from earlier plans: fragmentation, congestion control,
 channel-priority limiting, an authenticated key exchange (or the verified GNS transport), and the first CI run on MSVC.

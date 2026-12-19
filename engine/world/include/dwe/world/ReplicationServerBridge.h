@@ -5,13 +5,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
+#include <utility>
 #include <span>
 
 namespace dwe::world {
 
-// Result of queueing a complete logical batch into DWEP's reliable WorldSync channel.
-// A partial result is safe to retry: chunks already accepted by DWEP may be resent, and
-// ReplicationChunkAssembler treats byte-identical duplicates as idempotent.
+// Result of admitting a complete logical batch to the bounded per-client outbox or directly
+// to DWEP. A queued batch is retained until transport acceptance; retries may resend identical chunks.
 struct ReplicationSendResult {
     dwe::network::SendStatus status{dwe::network::SendStatus::Ok};
     std::size_t accepted_chunks{0};
@@ -33,8 +34,12 @@ inline ReplicationSendResult send_replication_batch(
     ClientID client,
     dwe::core::SessionId session,
     const ReplicationBatch& batch) {
-    auto chunks = BinaryReplicationCodec::encode(batch);
     ReplicationSendResult result;
+    if (!replication.can_commit(client, batch)) {
+        result.status = dwe::network::SendStatus::Failed;
+        return result;
+    }
+    auto chunks = BinaryReplicationCodec::encode(batch);
     result.total_chunks = chunks.size();
 
     for (const auto& chunk : chunks) {
@@ -51,6 +56,46 @@ inline ReplicationSendResult send_replication_batch(
 
     result.committed = replication.commit(client, batch);
     return result;
+}
+
+
+ // Atomically queues every encoded chunk. ReplicationManager commits only after the outbox
+ // has accepted the whole batch; a later transport rejection leaves the packet at the queue head.
+inline ReplicationSendResult queue_replication_batch(
+    ReplicationOutbox& outbox,
+    ReplicationManager& replication,
+    ClientID client,
+    const ReplicationBatch& batch,
+    ReplicationPriority priority = ReplicationPriority::Normal) {
+    ReplicationSendResult result;
+    if (!replication.can_commit(client, batch)) {
+        result.status = dwe::network::SendStatus::Failed;
+        return result;
+    }
+    auto chunks = BinaryReplicationCodec::encode(batch);
+    result.total_chunks = chunks.size();
+    if (!outbox.enqueue_batch(client, priority, std::move(chunks))) {
+        result.status = dwe::network::SendStatus::QueueFull;
+        return result;
+    }
+    result.accepted_chunks = result.total_chunks;
+    result.committed = replication.commit(client, batch);
+    return result;
+}
+
+// Flushes queued packets through the authenticated reliable-ordered WorldSync channel.
+// Failed sends stay queued and do not consume the client's byte tokens.
+inline std::size_t flush_replication_outbox(
+    dwe::network::Server& server,
+    ReplicationOutbox& outbox,
+    ClientID client,
+    dwe::core::SessionId session,
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+    std::size_t max_packets = 64) {
+    return outbox.dispatch(client, [&](std::span<const std::uint8_t> packet) {
+        return server.send(session, dwe::core::ChannelId::WorldSync, packet) ==
+               dwe::network::SendStatus::Ok;
+    }, now, max_packets);
 }
 
 } // namespace dwe::world
