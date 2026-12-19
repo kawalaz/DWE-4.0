@@ -22,6 +22,7 @@ struct OpenSslMtlsControlPlaneLimits {
     std::size_t max_global_pending_bytes{64u * 1024u * 1024u};
     std::chrono::milliseconds handshake_timeout{std::chrono::seconds(10)};
     std::chrono::milliseconds connect_timeout{std::chrono::seconds(10)};
+    std::chrono::milliseconds shutdown_timeout{std::chrono::seconds(5)};
 };
 
 enum class ControlPlaneEventKind : std::uint8_t {
@@ -44,7 +45,8 @@ enum class ControlPlaneFailureReason : std::uint8_t {
     Protocol,
     TransportClosed,
     ResourceLimit,
-    Unknown
+    Unknown,
+    AdministrativeShutdown
 };
 
 struct ControlPlaneEvent {
@@ -99,8 +101,12 @@ public:
                       std::string server_name, dwe::core::SessionId* session = nullptr,
                       std::string* error = nullptr, bool* retryable = nullptr);
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
-    // Explicit administrative close: releases the session without reporting an unexpected disconnect.
+    // Immediate administrative close; does not perform TLS close_notify.
     bool close_peer(dwe::core::SessionId session);
+    // Begins bounded non-blocking TLS close_notify. Queued application frames are discarded;
+    // completion or timeout is reported as PeerDisconnected with AdministrativeShutdown.
+    // Call poll() until the resulting event is emitted. Only authenticated peers can retire.
+    bool retire_peer(dwe::core::SessionId session);
     // Atomically changes supplied contexts used by future TLS handshakes; nullptr keeps
     // that direction's current context. Existing SSL sessions retain their original context.
     // Call only on the control-plane owner thread. The manager retains its own refs.
@@ -126,6 +132,8 @@ private:
         std::string server_name;
         ServerID expected_server{};
         bool authenticated{false};
+        bool retiring{false};
+        std::chrono::steady_clock::time_point shutdown_deadline{};
         ServerID server{};
     };
 
