@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(DWEFoundation VERSION 0.6.0 LANGUAGES CXX)
+project(DWEFoundation VERSION 0.6.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -206,3 +206,8 @@ set_tests_properties(dwe_replication_loadgen_smoke PROPERTIES TIMEOUT 60)
 add_executable(dwe_world_region_directory_tests tests/unit/WorldRegionDirectoryTests.cpp)
 target_link_libraries(dwe_world_region_directory_tests PRIVATE dwe_world)
 add_test(NAME dwe_world_region_directory_tests COMMAND dwe_world_region_directory_tests)
+
+
+add_executable(dwe_region_migration_coordinator_tests tests/unit/RegionMigrationCoordinatorTests.cpp)
+target_link_libraries(dwe_region_migration_coordinator_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_migration_coordinator_tests COMMAND dwe_region_migration_coordinator_tests)
