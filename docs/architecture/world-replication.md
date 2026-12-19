@@ -504,3 +504,11 @@ This is a host integration seam, not automatic client discovery: the host must
 maintain the region-to-interested-client mapping and invoke `set_client_scope` for
 each relevant client. The callback runs synchronously on the serialized handoff
 thread; it must not block on network delivery or mutate world state from an I/O thread.
+
+## Region handoff callback integrated with a live replication session
+
+The `ReplicationTransportTests.cpp` loopback fixture now drives the epoch transition through `RegionHandoffCoordinator::commit_authority()`. It stages a region snapshot, freezes the source, seals the final catch-up sequence and commits the in-process authority lease. The coordinator callback then calls `ReplicationSessionCoordinator::set_client_scope()` for the authenticated client session.
+
+The first callback attempt deliberately returns failure after rebinding that session, simulating a later interested client failing. Target activation remains blocked. Retrying the callback succeeds because setting the same region/epoch scope is idempotent; only then can the target activate and send its successor snapshot. The existing loopback assertions then verify that a delayed epoch-1 ACK is rejected, the epoch-2 snapshot remains gated until its own ACK, and the next contiguous delta is applied.
+
+This test now covers the handoff coordinator-to-session-coordinator seam together with the real authenticated client transport. It remains an in-process fixture with one registered client. Production code must still enumerate all interested sessions, serialize callback execution with replication producers, commit authority in a durable linearizable store, and atomically publish the staged world state. It is not proof of a complete distributed handoff or production host wiring.
