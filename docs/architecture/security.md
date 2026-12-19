@@ -85,6 +85,14 @@ comes from `std::random_device` (operating-system entropy on MSVC, libstdc++ and
 library (libsodium, OpenSSL, the platform API) behind the same interface. Tag lengths: 64 bits per packet (forgery
 probability 2^-64 per attempt), 128 bits for cookies and tokens.
 
+## Inter-server identity boundary (0.9.0)
+
+The DWHT handoff peer directory accepts a session identity only from `IAuthenticatedServerTransport`. This interface is a contract for a future mutually authenticated transport adapter; it is not itself a cryptographic implementation. The current DWEP UDP `Server` does not implement it, so no peer can be bound through the current transport. The directory fails closed when evidence is absent or refers to another session.
+
+A production adapter must use a vetted TLS/mTLS or equivalent library, validate the certificate chain against configured trust roots, bind a certificate identity (for example a URI SAN) to the configured `ServerID`, enforce the correct client-auth usage, and apply certificate expiry, revocation and rotation policy. Do not treat an IP address, player token, DWHT `sender` field, or ordinary DWEP session as proof of server identity.
+
+The in-tree SHA-256/HMAC implementation remains explicitly unaudited; this milestone deliberately does not build a new authentication protocol on top of it. Until a vetted authenticated transport is integrated and tested, inter-server handoff must remain disabled in production deployments.
+
 ## Known limitations
 
 * **Credentials travel in the clear.** A sniffer can read a login token. Tokens are short-lived and single-use, which only
