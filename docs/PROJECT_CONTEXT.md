@@ -809,3 +809,13 @@ Design constraints:
 - Fix commit: `c92e6d3230dabad08d872393065b2317d54820b4` on `feature/mtls-control-plane-service`.
 - Earlier code commits `57dee406d2a9d534a895771d0b77a76a473793b3` and `2bfe34a46868711a8e7c0fdc9fc1c948d855c639` passed required CI. The recovery test commit `c4dd25c43f41a681d7c5dedb6abdbfce7e5aade1` and documentation HEAD `cd52ad5e6dfde32159ed056333680a2adf90b27c` failed only at `dwe_region_migration_coordinator_tests`; compilation succeeded across Linux GCC/Clang, ASAN, and Windows MSVC. OpenSSL mTLS job passed. Recheck CI for the fixture fix before further feature work.
 - `master` remains `99c5bc7713e5ef9aa064345d00d0015f0228f35c`; no PR or merge.
+
+
+### Offline-owner authority-route reconciliation (2026-12-19)
+
+- `WorldRegionDirectory::reconcile_authority` now accepts an authoritative lease whose owner is registered locally but currently `Offline`. It preserves the exact owner and epoch instead of rejecting recovery or selecting a replacement.
+- `lookup()` continues to expose the route as `Unavailable` while the owner is offline; when that same server returns `Online`, the preserved route becomes `Active` without changing its epoch. `RegionMigrationCoordinator::is_authority` remains false while unavailable.
+- Unknown/unregistered owners remain rejected. Migration commit eligibility still requires the target to be able to remain owner; this change does not weaken transfer preflight or fencing.
+- Added restart-style test with a fresh directory, an offline lease owner, route recovery, unavailable serving state, and reactivation after the owner returns.
+- Implementation commits: `0a751df1ff94da3a1ab6824ca2835dbde7eddb18` and `699986c323a0f90f5eb2a31dace0bba728d4f6fc`. CI must pass before this milestone is considered verified.
+- No PR or merge; `master` remains untouched.
