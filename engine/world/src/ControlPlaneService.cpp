@@ -300,6 +300,11 @@ bool ControlPlaneService::remove_peer(ServerID server) {
     return push_command(RemovePeerCommand{server});
 }
 
+bool ControlPlaneService::retire_peer(ServerID server) {
+    if (!server) return false;
+    return push_command(RetirePeerCommand{server});
+}
+
 bool ControlPlaneService::rotate_tls_contexts(
     SSL_CTX* server_context, SSL_CTX* client_context) {
     if (!server_context && !client_context) return false;
@@ -465,6 +470,26 @@ void ControlPlaneService::run() noexcept {
                     rejected.message = failed ? error :
                         "TLS contexts rotated; existing sessions remain active";
                     bound_message(rejected.message);
+                } else if (auto* retire = std::get_if<RetirePeerCommand>(&command)) {
+                    rejected.server = retire->server;
+                    const auto key = retire->server.value;
+                    const auto desired = desired_peers_.find(key);
+                    const auto active = desired_sessions_.find(key);
+                    const auto authenticated = authenticated_sessions_.find(key);
+                    if (desired == desired_peers_.end() ||
+                        active == desired_sessions_.end() ||
+                        authenticated == authenticated_sessions_.end() ||
+                        authenticated->second != active->second ||
+                        !control_plane_->retire_peer(active->second)) {
+                        failed = true;
+                        rejected.message = "desired peer has no authenticated session to retire";
+                    } else {
+                        heartbeat_monitor.disconnected(active->second);
+                        rejected.session = active->second;
+                        rejected.kind = ControlPlaneServiceEventKind::PeerRetirementStarted;
+                        rejected.message = "TLS session retirement started; desired peer will reconnect";
+                    }
+                    bound_message(rejected.message);
                 } else if (auto* remove = std::get_if<RemovePeerCommand>(&command)) {
                     rejected.server = remove->server;
                     const auto key = remove->server.value;
@@ -498,6 +523,7 @@ void ControlPlaneService::run() noexcept {
                         ? pending_command_bytes_ - retained_command_bytes : 0;
                     if (pending_command_count_ > 0) --pending_command_count_;
                     if (failed || rejected.kind == ControlPlaneServiceEventKind::PeerRemoved ||
+                        rejected.kind == ControlPlaneServiceEventKind::PeerRetirementStarted ||
                         rejected.kind == ControlPlaneServiceEventKind::TlsContextsRotated) {
                         if (failed) {
                             ++command_execution_rejections_;
@@ -844,7 +870,9 @@ void ControlPlaneService::run() noexcept {
                             converted.kind = ControlPlaneServiceEventKind::FrameReceived;
                             break;
                         case ControlPlaneEventKind::PeerDisconnected:
-                            converted.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+                            converted.kind = event.failure_reason == ControlPlaneFailureReason::AdministrativeShutdown
+                                ? ControlPlaneServiceEventKind::PeerRetired
+                                : ControlPlaneServiceEventKind::PeerDisconnected;
                             break;
                         case ControlPlaneEventKind::PeerConnectFailed:
                             converted.kind = ControlPlaneServiceEventKind::PeerConnectFailed;
