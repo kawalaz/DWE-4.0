@@ -79,6 +79,29 @@ int main() {
           "reserved draining target can complete migration");
     check(migration.is_authority({5}, {1}, 3), "draining target becomes authority");
 
+    // Simulate a process crash after the shared authority CAS succeeds but before
+    // this process publishes its local route. Recovery must trust the newer lease.
+    check(migration.assign_region({6}, {1}), "assign recovery test region");
+    check(migration.begin_migration({6}, {1}, {2}, 1),
+          "begin recovery test migration");
+    check(authority.transfer({6}, {1}, 1, {2}),
+          "simulate authority CAS before local route publication");
+    route = migration.lookup({6});
+    check(route && route->owner == ServerID{1} &&
+          route->status == RegionRouteStatus::Migrating,
+          "local route remains stale before reconciliation");
+    check(migration.reconcile_region({6}), "reconcile route from authority lease");
+    route = migration.lookup({6});
+    check(route && route->owner == ServerID{2} && route->epoch == 2 &&
+          route->status == RegionRouteStatus::Active,
+          "reconciliation publishes authoritative owner and epoch");
+    check(!directory.reconcile_authority({6}, {1}, 1),
+          "stale route update cannot roll back authority epoch");
+    check(!directory.reconcile_authority({6}, {1}, 2),
+          "same-epoch conflicting owner is rejected");
+    check(migration.is_authority({6}, {2}, 2),
+          "reconciled target is authoritative");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
     return failures ? 1 : 0;
