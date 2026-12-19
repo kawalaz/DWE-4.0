@@ -14,6 +14,18 @@ int main() {
     check(!registry.authenticated_peer(1), "unknown session has no authenticated identity");
     check(!registry.bind_after_handshake(1, nullptr, {}), "null TLS session fails closed");
     check(!registry.bind_after_handshake(0, nullptr, {}), "zero session fails closed");
+    SSL_CTX* probe_context = SSL_CTX_new(TLS_method());
+    check(probe_context != nullptr, "create probe TLS context");
+    if (probe_context) {
+        SSL* unfinished = SSL_new(probe_context);
+        check(unfinished != nullptr, "create unhandshaken TLS session");
+        if (unfinished) {
+            check(!registry.bind_after_handshake(7, unfinished, {}),
+                  "unhandshaken TLS session cannot establish server identity");
+            SSL_free(unfinished);
+        }
+        SSL_CTX_free(probe_context);
+    }
     check(!registry.unbind(1), "unknown session cannot be unbound");
 
     SSL_CTX* raw = SSL_CTX_new(TLS_server_method());
