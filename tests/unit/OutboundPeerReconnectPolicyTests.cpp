@@ -1,0 +1,79 @@
+#include "dwe/world/OutboundPeerReconnectPolicy.h"
+
+#include <chrono>
+#include <iostream>
+
+using namespace dwe::world;
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+
+    using namespace std::chrono_literals;
+    const auto now = OutboundPeerReconnectPolicy::TimePoint{1000ms};
+
+    OutboundPeerReconnectLimits limits;
+    limits.initial_delay = 100ms;
+    limits.max_delay = 400ms;
+    limits.max_attempts = 3;
+    limits.jitter_percent = 0;
+    OutboundPeerReconnectPolicy policy(limits);
+    check(policy.valid(), "accept valid reconnect limits");
+
+    const ServerID first{10};
+    const ServerID second{20};
+    auto due = policy.schedule_retry(first, now);
+    check(due && *due == now + 100ms, "first retry uses initial delay");
+    check(policy.retry_count(first) == 1, "first failure increments retry count");
+    check(!policy.retry_due(first, now + 99ms), "retry is not due before deadline");
+    check(policy.retry_due(first, now + 100ms), "retry becomes due at deadline");
+    check(!policy.take_due_retry(first, now + 99ms), "early retry cannot be consumed");
+    check(policy.take_due_retry(first, now + 100ms), "due retry is consumed once");
+    check(!policy.take_due_retry(first, now + 100ms), "consumed retry cannot be dispatched twice");
+
+    due = policy.schedule_retry(first, now);
+    check(due && *due == now + 200ms, "second retry doubles delay");
+    due = policy.schedule_retry(first, now);
+    check(due && *due == now + 400ms, "backoff is capped at maximum delay");
+    check(!policy.schedule_retry(first, now), "retry budget exhaustion stops scheduling");
+    check(policy.exhausted(first), "exhausted target is reported");
+    check(policy.retry_count(first) == 3, "retry count remains bounded");
+
+    auto second_due = policy.schedule_retry(second, now);
+    check(second_due && *second_due == now + 100ms,
+          "retry state is isolated per server");
+
+    policy.mark_connected(second);
+    check(policy.retry_count(second) == 0 && !policy.next_attempt(second),
+          "successful authentication resets retry history");
+    policy.forget(first);
+    check(policy.retry_count(first) == 0 && !policy.exhausted(first),
+          "forget removes scheduled and exhausted state");
+
+    OutboundPeerReconnectLimits jitter_limits;
+    jitter_limits.initial_delay = 1000ms;
+    jitter_limits.max_delay = 1000ms;
+    jitter_limits.jitter_percent = 20;
+    OutboundPeerReconnectPolicy jittered(jitter_limits);
+    const auto jitter_a = jittered.schedule_retry(ServerID{101}, now);
+    const auto jitter_b = jittered.schedule_retry(ServerID{102}, now);
+    check(jitter_a && *jitter_a >= now + 800ms && *jitter_a <= now + 1000ms,
+          "jitter stays inside configured lower and upper bounds");
+    check(jitter_b && *jitter_b >= now + 800ms && *jitter_b <= now + 1000ms,
+          "each peer receives bounded jitter");
+    check(jitter_a && jitter_b && *jitter_a != *jitter_b,
+          "peer-specific jitter reduces synchronized reconnects");
+
+    OutboundPeerReconnectLimits invalid_limits;
+    invalid_limits.initial_delay = 0ms;
+    OutboundPeerReconnectPolicy invalid(invalid_limits);
+    check(!invalid.valid() && !invalid.schedule_retry(first, now),
+          "reject invalid retry configuration");
+    check(!policy.schedule_retry(ServerID{}, now), "reject zero ServerID");
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Outbound peer reconnect policy tests: PASS\n";
+    return failures ? 1 : 0;
+}
