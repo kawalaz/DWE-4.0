@@ -81,6 +81,9 @@ int main() {
     check(applied_entities == snapshot.entities.size(), "callback receives complete snapshot");
     check(receiver.initialized() && receiver.last_applied_sequence() == 1,
           "snapshot initializes receiver");
+    const auto snapshot_ack = receiver.acknowledgement();
+    check(snapshot_ack && snapshot_ack->kind == ReplicationControlKind::Acknowledgement &&
+          snapshot_ack->sequence == 1, "receiver exposes application ACK after snapshot apply");
 
     message.data = chunks.front();
     check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
@@ -108,6 +111,10 @@ int main() {
               ReplicationReceiveStatus::PendingOrRejected,
           "delta sequence gap requires resynchronization");
     check(receiver.last_applied_sequence() == 2, "sequence gap does not advance state");
+    const auto resync = receiver.take_resync_request();
+    check(resync && resync->kind == ReplicationControlKind::ResyncRequest &&
+          resync->sequence == 3, "sequence gap requests next expected snapshot sequence");
+    check(!receiver.take_resync_request(), "resync request is emitted only once");
 
     ReplicationBatch premature_delta;
     premature_delta.kind = ReplicationKind::Delta;
