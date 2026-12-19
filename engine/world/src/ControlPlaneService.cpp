@@ -5,6 +5,28 @@
 #include <utility>
 
 namespace dwe::world {
+namespace {
+constexpr std::size_t kMaxEventMessageBytes = 512;
+
+bool checked_add(std::size_t left, std::size_t right, std::size_t& result) noexcept {
+    if (right > std::numeric_limits<std::size_t>::max() - left) return false;
+    result = left + right;
+    return true;
+}
+
+bool checked_multiply(std::size_t left, std::size_t right,
+                      std::size_t& result) noexcept {
+    if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left)
+        return false;
+    result = left * right;
+    return true;
+}
+
+void bound_message(std::string& message) {
+    if (message.size() > kMaxEventMessageBytes)
+        message.resize(kMaxEventMessageBytes);
+}
+} // namespace
 
 ControlPlaneService::ControlPlaneService(
     std::unique_ptr<OpenSslMtlsControlPlane> control_plane,
@@ -15,6 +37,35 @@ ControlPlaneService::ControlPlaneService(
 
 ControlPlaneService::~ControlPlaneService() { stop(); }
 
+std::size_t ControlPlaneService::manager_event_reserve_bytes() const noexcept {
+    const auto manager_events = plane_limits_.max_events_per_poll +
+                                2 * plane_limits_.max_peers;
+    if (manager_events > std::numeric_limits<std::size_t>::max() /
+                             sizeof(ControlPlaneServiceEvent))
+        return std::numeric_limits<std::size_t>::max();
+    const auto overhead = manager_events * sizeof(ControlPlaneServiceEvent);
+    if (plane_limits_.max_event_bytes_per_poll >
+        std::numeric_limits<std::size_t>::max() - overhead)
+        return std::numeric_limits<std::size_t>::max();
+    return plane_limits_.max_event_bytes_per_poll + overhead;
+}
+
+std::size_t ControlPlaneService::command_event_reserve_bytes() const noexcept {
+    std::size_t per_event = 0;
+    if (!checked_add(sizeof(ControlPlaneServiceEvent), kMaxEventMessageBytes,
+                     per_event))
+        return std::numeric_limits<std::size_t>::max();
+    std::size_t reserve = 0;
+    if (!checked_multiply(service_limits_.command_capacity, per_event, reserve))
+        return std::numeric_limits<std::size_t>::max();
+    std::size_t worker_failure = 0;
+    if (!checked_add(sizeof(ControlPlaneServiceEvent), kMaxEventMessageBytes,
+                     worker_failure) ||
+        !checked_add(reserve, worker_failure, reserve))
+        return std::numeric_limits<std::size_t>::max();
+    return reserve;
+}
+
 bool ControlPlaneService::start() {
     std::lock_guard lock(mutex_);
     const auto poll_events = plane_limits_.max_events_per_poll;
@@ -22,17 +73,30 @@ bool ControlPlaneService::start() {
     if (started_ || stopping_ || stopped_ || worker_exited_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
         service_limits_.max_command_bytes == 0 ||
+        service_limits_.max_event_bytes == 0 ||
         service_limits_.poll_interval.count() <= 0 ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
         return false;
     }
     const auto manager_events = poll_events + 2 * peers;
     if (manager_events > std::numeric_limits<std::size_t>::max() -
-                             service_limits_.command_capacity ||
-        service_limits_.event_capacity <
-            service_limits_.command_capacity + manager_events) {
+                             service_limits_.command_capacity - 1) {
         return false;
     }
+    const auto required_event_count = service_limits_.command_capacity +
+                                      manager_events + 1;
+    if (required_event_count > service_limits_.event_capacity) return false;
+
+    const auto manager_bytes = manager_event_reserve_bytes();
+    const auto command_bytes = command_event_reserve_bytes();
+    std::size_t required_event_bytes = 0;
+    if (manager_bytes == std::numeric_limits<std::size_t>::max() ||
+        command_bytes == std::numeric_limits<std::size_t>::max() ||
+        !checked_add(manager_bytes, command_bytes, required_event_bytes) ||
+        required_event_bytes > service_limits_.max_event_bytes) {
+        return false;
+    }
+
     started_ = true;
     try {
         worker_ = std::thread(&ControlPlaneService::run, this);
@@ -47,11 +111,7 @@ void ControlPlaneService::stop() noexcept {
     std::lock_guard stop_lock(stop_mutex_);
     {
         std::lock_guard lock(mutex_);
-        if (stopped_) {
-            // Still join below if the worker exited independently.
-        } else {
-            stopping_ = true;
-        }
+        if (!stopped_) stopping_ = true;
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
@@ -87,10 +147,18 @@ std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept 
     return overhead + send->frame.payload.size();
 }
 
+std::size_t ControlPlaneService::event_bytes(
+    const ControlPlaneServiceEvent& event) noexcept {
+    std::size_t total = sizeof(ControlPlaneServiceEvent);
+    if (!checked_add(total, event.frame.payload.size(), total) ||
+        !checked_add(total, event.message.size(), total))
+        return std::numeric_limits<std::size_t>::max();
+    return total;
+}
+
 bool ControlPlaneService::push_command(Command command) {
     const auto bytes = command_bytes(command);
     {
-
         std::lock_guard lock(mutex_);
         if (!started_ || stopping_ || stopped_ || worker_exited_ ||
             pending_command_count_ >= service_limits_.command_capacity ||
@@ -129,6 +197,7 @@ std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
     const auto count = std::min(max_events, events_.size());
     result.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
+        pending_event_bytes_ -= event_bytes(events_.front());
         result.push_back(std::move(events_.front()));
         events_.pop_front();
     }
@@ -143,15 +212,26 @@ void ControlPlaneService::run() noexcept {
             std::deque<Command> commands;
             {
                 std::unique_lock lock(mutex_);
-                wake_.wait_for(lock, service_limits_.poll_interval, [this] {
-                    return stopping_ ||
-                        (!commands_.empty() &&
-                         events_.size() <= service_limits_.event_capacity -
-                                               service_limits_.command_capacity);
+                const auto manager_reserve = manager_event_reserve_bytes();
+                const auto command_reserve = command_event_reserve_bytes();
+                std::size_t combined_reserve = 0;
+                const bool valid_reserve =
+                    checked_add(manager_reserve, command_reserve, combined_reserve) &&
+                    combined_reserve <= service_limits_.max_event_bytes;
+                wake_.wait_for(lock, service_limits_.poll_interval, [this, valid_reserve,
+                    combined_reserve] {
+                    return stopping_ || (valid_reserve && !commands_.empty() &&
+                        pending_event_bytes_ <=
+                            service_limits_.max_event_bytes - combined_reserve);
                 });
                 if (stopping_) break;
-                if (events_.size() <= service_limits_.event_capacity -
-                                          service_limits_.command_capacity) {
+                const auto manager_events = plane_limits_.max_events_per_poll +
+                                            2 * plane_limits_.max_peers;
+                if (valid_reserve && !commands_.empty() &&
+                    events_.size() <= service_limits_.event_capacity -
+                        service_limits_.command_capacity - manager_events - 1 &&
+                    pending_event_bytes_ <=
+                        service_limits_.max_event_bytes - combined_reserve) {
                     commands.swap(commands_);
                 }
             }
@@ -168,6 +248,7 @@ void ControlPlaneService::run() noexcept {
                         std::move(connect->server_name), nullptr, &error);
                     rejected.server = connect->expected_server;
                     rejected.message = std::move(error);
+                    bound_message(rejected.message);
                 } else if (auto* send = std::get_if<QueueCommand>(&command)) {
                     failed = !control_plane_->queue(send->session, send->frame);
                     rejected.session = send->session;
@@ -178,11 +259,16 @@ void ControlPlaneService::run() noexcept {
                     pending_command_bytes_ = retained_command_bytes <= pending_command_bytes_
                         ? pending_command_bytes_ - retained_command_bytes : 0;
                     if (pending_command_count_ > 0) --pending_command_count_;
-                }
-                if (failed) {
-                    std::lock_guard lock(mutex_);
-                    if (events_.size() < service_limits_.event_capacity)
-                        events_.push_back(std::move(rejected));
+                    if (failed) {
+                        const auto bytes = event_bytes(rejected);
+                        if (events_.size() < service_limits_.event_capacity &&
+                            bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
+                            pending_event_bytes_ += bytes;
+                            events_.push_back(std::move(rejected));
+                        } else {
+                            worker_failed = true;
+                        }
+                    }
                 }
             }
 
@@ -191,7 +277,13 @@ void ControlPlaneService::run() noexcept {
                 std::lock_guard lock(mutex_);
                 const auto required = plane_limits_.max_events_per_poll +
                                       2 * plane_limits_.max_peers;
-                may_poll = events_.size() <= service_limits_.event_capacity - required;
+                const auto reserve_bytes = manager_event_reserve_bytes();
+                may_poll = events_.size() <= service_limits_.event_capacity -
+                                                   required - 1 &&
+                    reserve_bytes <= service_limits_.max_event_bytes &&
+                    pending_event_bytes_ <=
+                        service_limits_.max_event_bytes - reserve_bytes -
+                            (sizeof(ControlPlaneServiceEvent) + kMaxEventMessageBytes);
             }
             if (!may_poll) continue;
 
@@ -215,6 +307,12 @@ void ControlPlaneService::run() noexcept {
                             converted.kind = ControlPlaneServiceEventKind::PeerDisconnected;
                             break;
                     }
+                    const auto bytes = event_bytes(converted);
+                    if (bytes > service_limits_.max_event_bytes - pending_event_bytes_) {
+                        worker_failed = true;
+                        break;
+                    }
+                    pending_event_bytes_ += bytes;
                     events_.push_back(std::move(converted));
                 }
             }
@@ -235,7 +333,11 @@ void ControlPlaneService::run() noexcept {
             ControlPlaneServiceEvent failure;
             failure.kind = ControlPlaneServiceEventKind::WorkerFailed;
             failure.message = "control-plane I/O worker stopped after an internal exception";
-            events_.push_back(std::move(failure));
+            const auto bytes = event_bytes(failure);
+            if (bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
+                pending_event_bytes_ += bytes;
+                events_.push_back(std::move(failure));
+            }
         }
         worker_exited_ = true;
     }
