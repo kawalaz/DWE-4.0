@@ -153,6 +153,7 @@ private:
     std::size_t published_desired_peers_{0};
     std::size_t published_active_desired_peers_{0};
     std::chrono::steady_clock::time_point started_at_{};
+    std::chrono::steady_clock::time_point stopped_at_{};
     std::string worker_failure_message_;
     std::thread worker_;
     bool started_{false};
