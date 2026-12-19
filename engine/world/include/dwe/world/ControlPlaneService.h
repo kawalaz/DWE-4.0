@@ -53,6 +53,22 @@ struct ControlPlaneServiceEvent {
 
 // Point-in-time, thread-safe operational snapshot. Queue counts/bytes are retained
 // resource measurements; desired/active peer counts describe the last worker publish.
+enum class ControlPlanePeerState : std::uint8_t {
+    Connecting,
+    Connected,
+    RetryScheduled,
+    RetryExhausted,
+    Failed
+};
+
+struct ControlPlanePeerHealth {
+    ServerID server{};
+    ControlPlanePeerState state{ControlPlanePeerState::Failed};
+    dwe::core::SessionId session{0};
+    std::uint32_t retry_attempts{0};
+    std::chrono::milliseconds retry_in{0};
+};
+
 struct ControlPlaneServiceHealth {
     bool started{false};
     bool stopping{false};
@@ -95,6 +111,8 @@ public:
     bool running() const noexcept;
     // Returns a consistent snapshot without touching manager/worker-owned state.
     ControlPlaneServiceHealth health() const;
+    // Returns a stable, sorted snapshot of desired outbound peers; never reads worker-owned maps.
+    std::vector<ControlPlanePeerHealth> peer_health() const;
 
     // true means the command was accepted into the bounded queue, not that the
     // network operation succeeded. Immediate dial rejection is CommandRejected;
@@ -146,6 +164,7 @@ private:
     std::unordered_map<std::uint64_t, DesiredPeer> desired_peers_;
     std::size_t desired_peer_bytes_{0};
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
+    std::unordered_map<std::uint64_t, dwe::core::SessionId> authenticated_sessions_;
     OutboundPeerReconnectPolicy reconnect_policy_;
 
     mutable std::mutex mutex_;
@@ -162,6 +181,7 @@ private:
     std::uint64_t published_successful_reauthentications_{0};
     std::size_t published_scheduled_retries_{0};
     std::size_t published_exhausted_retry_peers_{0};
+    std::vector<ControlPlanePeerHealth> published_peer_health_;
     std::chrono::steady_clock::time_point started_at_{};
     std::chrono::steady_clock::time_point stopped_at_{};
     std::string worker_failure_message_;
