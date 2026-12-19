@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/core/Packet.h"
+#include "dwe/world/ReplicationControl.h"
 #include "dwe/world/ReplicationWire.h"
 
 #include <chrono>
@@ -54,11 +55,13 @@ public:
             return ReplicationReceiveStatus::PendingOrRejected;
         }
         if (!initialized_ && decoded.kind != ReplicationKind::Snapshot) {
+            resync_requested_ = true;
             return ReplicationReceiveStatus::PendingOrRejected;
         }
         if (initialized_ && decoded.kind == ReplicationKind::Delta &&
             (last_applied_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
              decoded.sequence != last_applied_sequence_ + 1)) {
+            resync_requested_ = true;
             return ReplicationReceiveStatus::PendingOrRejected;
         }
 
@@ -69,14 +72,17 @@ public:
             (initialized_ && complete->kind == ReplicationKind::Delta &&
              (last_applied_sequence_ == UINT64_MAX ||
               complete->sequence != last_applied_sequence_ + 1))) {
+            resync_requested_ = true;
             return ReplicationReceiveStatus::PendingOrRejected;
         }
         if (!apply || !apply(*complete)) {
+            resync_requested_ = true;
             return ReplicationReceiveStatus::ApplyFailed;
         }
 
         last_applied_sequence_ = complete->sequence;
         initialized_ = true;
+        resync_requested_ = false;
         return ReplicationReceiveStatus::Applied;
     }
 
@@ -89,11 +95,29 @@ public:
     std::size_t pending_batches() const noexcept { return assembler_.pending_batches(); }
     std::size_t pending_bytes() const noexcept { return assembler_.pending_bytes(); }
 
+    // Call after accepting a complete batch and send the returned payload on Control.
+    std::optional<ReplicationControlMessage> acknowledgement() const {
+        if (!initialized_) return std::nullopt;
+        return ReplicationControlMessage{ReplicationControlKind::Acknowledgement,
+                                         last_applied_sequence_};
+    }
+
+    // A gap or atomic-apply failure asks the server for a fresh snapshot.
+    std::optional<ReplicationControlMessage> take_resync_request() {
+        if (!resync_requested_) return std::nullopt;
+        if (initialized_ && last_applied_sequence_ == std::numeric_limits<std::uint64_t>::max())
+            return std::nullopt;
+        resync_requested_ = false;
+        return ReplicationControlMessage{ReplicationControlKind::ResyncRequest,
+                                         initialized_ ? last_applied_sequence_ + 1 : 1};
+    }
+
 private:
     dwe::core::SessionId session_id_{0};
     ReplicationChunkAssembler assembler_;
     std::uint64_t last_applied_sequence_{0};
     bool initialized_{false};
+    bool resync_requested_{false};
 };
 
 } // namespace dwe::world
