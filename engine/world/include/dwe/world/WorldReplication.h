@@ -51,10 +51,27 @@ private:
  double size_;
 };
 struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
-class RegionAuthority{
+
+// Backing-store contract for region ownership. A production multi-process implementation
+// must make transfer() a linearizable compare-and-swap on (region, owner, epoch), and lease()
+// an authoritative read. can_transfer() is advisory preflight only; transfer() is decisive.
+class IRegionAuthorityStore {
 public:
- bool assign(RegionID r,ServerID s){if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
- bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const{
+ virtual ~IRegionAuthorityStore() = default;
+ virtual bool assign(RegionID region, ServerID owner) = 0;
+ virtual bool can_transfer(RegionID region, ServerID expected_owner,
+                           std::uint64_t expected_epoch, ServerID next_owner) const = 0;
+ virtual bool transfer(RegionID region, ServerID expected_owner,
+                       std::uint64_t expected_epoch, ServerID next_owner) = 0;
+ virtual std::optional<RegionLease> lease(RegionID region) const = 0;
+};
+
+// In-memory single-process implementation for local hosting and deterministic tests.
+// It is not a shared or durable authority store across server processes.
+class RegionAuthority final : public IRegionAuthorityStore{
+public:
+ bool assign(RegionID r,ServerID s) override{if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
+ bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const override{
   auto i=leases_.find(r.value);
   return i!=leases_.end()&&i->second.owner==expected&&i->second.epoch==expected_epoch&&
          next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max();
@@ -63,12 +80,12 @@ public:
   auto i=leases_.find(r.value);
   return i!=leases_.end()&&transfer(r,expected,i->second.epoch,next);
  }
- bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next){
+ bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next) override{
   if(!can_transfer(r,expected,expected_epoch,next))return false;
   auto&i=leases_.at(r.value);i.owner=next;++i.epoch;return true;
  }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
- std::optional<RegionLease> lease(RegionID r)const{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
+ std::optional<RegionLease> lease(RegionID r)const override{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
 private:std::unordered_map<std::uint64_t,RegionLease>leases_;
 };
 class SpatialHashGrid{
