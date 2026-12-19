@@ -27,3 +27,25 @@ Run `dwe_replication_loadgen` (optionally `--entities N`). It creates a syntheti
 3. Add per-client byte budgets, priority scheduling, congestion feedback and packet-level metrics.
 4. Add distributed lease fencing and region migration protocol before multi-server ownership is enabled.
 5. Benchmark real UDP sessions at 128/500/2000 connected clients and report server CPU, packet rate, bytes/s and p50/p95 latency.
+
+## Binary wire format and scheduling (0.5.1)
+
+`ReplicationWire.h` defines a versioned DWRP application payload carried inside existing DWEP v3 `ChannelData`; DWEP's outer authentication and replay protection remain unchanged. Integers use big-endian fixed headers and unsigned varints for entity identifiers, type, revision and zig-zag encoded transform components. Position is quantized to millimetres in signed 32-bit range; velocity to centimetres/second in signed 16-bit range. Out-of-range or non-finite transforms fail encoding instead of silently wrapping.
+
+The encoder splits a logical batch into independently decodable chunks. Every chunk is bounded by `dwe::core::kMaxChannelDataSize` (the DWEP channel application limit), leaving the existing DWEP header, session/channel envelope and authentication trailer to the transport. Chunks carry batch sequence and chunk index/count. The receiver must assemble all chunks for a batch and discard incomplete/expired batches; this helper does not yet implement that receiver-side assembler.
+
+Quantization plus varints is the compression currently implemented; this is not a general-purpose entropy compressor. Snapshot and delta records are encoded with the same schema. The outbox schedules Critical, High, Normal and Low queues in priority order and applies a per-client byte token bucket. It is a standalone scheduler primitive and is not yet wired into `Server::send` or `ReplicationManager` delivery acknowledgements.
+
+## Region migration
+
+`RegionMigrationCoordinator` models prepare -> freeze -> commit -> activate. Freeze requires the source owner and current lease epoch. Commit changes the owner through `RegionAuthority::transfer`, incrementing the lease epoch; activation requires the target and new epoch. Stale source epochs cannot freeze or activate. This is an in-process state machine, not a distributed handoff protocol: serializing region state, transferring it, durable coordinator recovery, timeout/rollback policy and cross-server consensus remain required before production migration.
+
+## Real UDP session load test
+
+On Windows, after building Release, run:
+
+```powershell
+.\scripts\udp_replication_load_test.ps1
+```
+
+The script starts `dwe_server` with capacity for 2200 sessions and runs the existing real-socket `dwe_loadgen --mode udp` against 128, 500 and 2000 clients. It validates real DWEP handshakes, authenticated UDP channel traffic and delivery guarantees. It is a transport/session capacity test, not yet a full replication workload: it does not transmit the new DWRP codec payloads. Server statistics are written to `udp-replication-server.log`; collect OS process CPU separately for server-side CPU measurements.

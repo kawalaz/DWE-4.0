@@ -175,3 +175,7 @@ set_tests_properties(dwe_reliability_tests dwe_security_tests dwe_resilience_tes
 add_executable(dwe_world_replication_tests tests/unit/WorldReplicationTests.cpp)
 target_link_libraries(dwe_world_replication_tests PRIVATE dwe_world)
 add_test(NAME dwe_world_replication_tests COMMAND dwe_world_replication_tests)
+
+add_executable(dwe_replication_wire_tests tests/unit/ReplicationWireTests.cpp)
+target_link_libraries(dwe_replication_wire_tests PRIVATE dwe_world)
+add_test(NAME dwe_replication_wire_tests COMMAND dwe_replication_wire_tests)
