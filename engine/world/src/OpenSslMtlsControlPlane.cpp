@@ -250,7 +250,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (write.status == ControlChannelStatus::Error ||
             write.status == ControlChannelStatus::Closed ||
             write.status == ControlChannelStatus::ProtocolError) {
-            remove.push_back(session);
+            remove.emplace_back(session, false);
             continue;
         }
 
@@ -267,7 +267,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (read.status == ControlChannelStatus::Error ||
             read.status == ControlChannelStatus::Closed ||
             read.status == ControlChannelStatus::ProtocolError) {
-            remove.push_back(session);
+            remove.emplace_back(session, false);
             continue;
         }
         for (auto& frame : frames) {
