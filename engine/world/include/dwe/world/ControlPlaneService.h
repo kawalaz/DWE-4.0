@@ -18,7 +18,7 @@ namespace dwe::world {
 
 struct ControlPlaneServiceLimits {
     std::size_t command_capacity{1024};
-    // Aggregate retained payload/string bytes across queued and in-flight commands.
+    // Aggregate retained string/vector buffer capacities across queued and in-flight commands.
     std::size_t max_command_bytes{8u * 1024u * 1024u};
     // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
     std::size_t event_capacity{2048};
