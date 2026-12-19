@@ -68,7 +68,9 @@ public:
 
     std::size_t queued_frames() const noexcept { return writes_.size(); }
     std::size_t queued_bytes() const noexcept { return queued_bytes_; }
-    bool has_partial_inbound_frame() const noexcept { return decoder_.has_partial_frame(); }
+    bool has_partial_inbound_frame() const noexcept {
+        return decoder_.has_partial_frame() || !pending_read_bytes_.empty();
+    }
     void close() noexcept;
 
 private:
