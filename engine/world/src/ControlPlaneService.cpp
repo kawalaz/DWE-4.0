@@ -305,7 +305,7 @@ void ControlPlaneService::run() noexcept {
                 });
                 if (stopping_) break;
                 const auto manager_events = plane_limits_.max_events_per_poll +
-                                            2 * plane_limits_.max_peers;
+                                            3 * plane_limits_.max_peers;
                 if (valid_reserve && !commands_.empty() &&
                     events_.size() <= service_limits_.event_capacity -
                         service_limits_.command_capacity - manager_events - 1 &&
