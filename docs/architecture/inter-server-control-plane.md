@@ -34,7 +34,7 @@ TLS provides an ordered byte stream, not application message boundaries. `Server
 - handle partial header and payload reads (implemented by the incremental decoder);
 - reject unsupported versions, unknown message kinds and lengths above the configured maximum before allocation (implemented);
 - cap per-peer and global buffered bytes, pending frames and concurrent peers (the decoder caps frame size and frames emitted per feed; the TLS control channel caps each connection's outbound frame count and queued bytes; the manager adds global outbound-byte, concurrent-peer, accept-rate, handshake-time and per-poll inbound-event limits);
-- enforce a TLS handshake deadline and bounded read-side event backpressure with per-poll frame budgets and read sizing (implemented by the manager); idle/read/write deadlines and a fully supervised backpressure policy remain pending;
+- enforce a TLS handshake deadline and bounded read-side event backpressure with per-poll frame budgets and resumable per-peer input buffering (implemented by the manager); idle/read/write deadlines and a fully supervised backpressure policy remain pending;
 - close peers on protocol violations without allowing unbounded error responses.
 
 DWHT can remain the logical handoff message schema where appropriate, but its current DWEP channel-size assumptions must be reviewed before reusing it over a stream. TLS record boundaries must never be treated as DWHT frame boundaries.
