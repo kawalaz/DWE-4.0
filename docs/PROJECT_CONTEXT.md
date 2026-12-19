@@ -1193,3 +1193,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended `tests/integration/ReplicationTransportTests.cpp` to cover the actual `ReplicationSessionCoordinator::set_client_scope()` transition on one authenticated loopback UDP session: epoch-1 snapshot left unacknowledged, scope advanced to epoch 2, successor snapshot applied, delayed epoch-1 ACK rejected, delta remains gated, epoch-2 ACK accepted, and next contiguous delta applied.
 - Added matching architecture documentation. This remains an in-process integration test; production host orchestration still must call `set_client_scope` before successor publication.
 - Changes are on `feature/mtls-control-plane-service`; no PR, merge, or master update.
+## Retryable host hook for replication handoff
+
+- Added `RegionHandoffCoordinator::AuthorityCommittedFn(region, new_owner, new_epoch)` to rebind interested clients after authority lease commit and before target activation.
+- If client scope rebinding fails, the handoff remains authority-committed and the callback can be retried; successful callback is not repeated. The host must enumerate clients and call `ReplicationSessionCoordinator::set_client_scope` idempotently.
+- Added unit coverage for failed binding, retry with committed owner/epoch, and no duplicate callback after success.
+- This remains a host integration seam; no production host executable/client-region registry is present in this repository.
