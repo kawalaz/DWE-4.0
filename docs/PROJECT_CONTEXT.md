@@ -310,3 +310,44 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Branch head before this note: `00d6ed420e5db063f0567422992ddecf61228bff`; exact-head CI run #50481016188 was queued.
 - Since that run, the decoder gained resumable prefix consumption and the TLS channel gained a bounded 16 KiB pending-wire suffix buffer. The mTLS loopback burst test now flushes 40 frames before polling with a 16-frame event cap.
 - Re-check the exact HEAD after this documentation commit; the queued run above does not validate the later code.
+
+
+---
+
+## Repository update — outbound mTLS peer dialing
+
+### Branch and baseline
+- New work branch: `feature/tcp-mtls-outbound-peer-dialing`.
+- Based on master commit `3fc4cf998f8967b4cfc88f7e314e7d3b16ecb78c`, which is merge commit for PR #39 (the resumable bounded-input work).
+- Previous synchronization branch `feature/tcp-mtls-control-plane-manager-sync` is now fully contained in master and remains untouched.
+
+### Implementation in progress
+- `OpenSslMtlsControlPlane` now has a constructor accepting separate server and client SSL contexts. The original constructor remains source-compatible and creates an inbound-only manager.
+- Added `connect_peer(host, port, expected_server, server_name, session, error)`:
+  - starts non-blocking TCP connect through `TcpSocket`;
+  - tracks pending dials within the existing peer capacity;
+  - completes connect during `poll()` before constructing a client-role TLS channel;
+  - applies separate TCP connect and TLS handshake deadlines;
+  - binds the remote certificate identity only after successful mTLS;
+  - rejects and unbinds a certificate whose allow-listed `ServerID` differs from the requested target;
+  - rejects duplicate outbound/authenticated target ServerIDs.
+- Inbound listener and outbound sessions share the same bounded peer lifecycle, frame queues, event budgets, registry and poll thread ownership.
+- DNS resolution in `TcpSocket::connect` is synchronous; callers must invoke `connect_peer` only from the dedicated control-plane I/O owner thread, never the world simulation thread.
+
+### Tests added
+- Manager initiated outbound loopback mTLS dial against a second manager.
+- Both ends must authenticate and exchange DWSC frames in both directions.
+- Closing managers must clear both registry bindings.
+- Wrong expected ServerID must be rejected even when the certificate chain and URI SAN are otherwise valid.
+- Inbound-only legacy constructor must reject outbound dialing without a client SSL context.
+
+### Verification status
+- This branch is still in progress. Re-check the exact HEAD and GitHub Actions before claiming build/test success.
+- No local build has been run through this workflow.
+- No PR has been created and no merge has been performed.
+
+### Next steps
+1. Review constructor/API compatibility, connect completion, failure cleanup and expected identity mismatch.
+2. Run exact-head CI and fix compiler/test failures.
+3. Add reconnect/backoff and outbound dial scheduling only after the single-dial lifecycle is stable.
+4. Then move to service supervision and bounded event handoff; do not route Heartbeat/Status/Handoff semantics until transport lifecycle is stable.

@@ -9,8 +9,14 @@ namespace dwe::world {
 OpenSslMtlsControlPlane::OpenSslMtlsControlPlane(
     SSL_CTX* server_context, OpenSslMtlsPeerRegistry& registry,
     const MtlsServerIdentityMap& identities, OpenSslMtlsControlPlaneLimits limits)
-    : context_(server_context), registry_(registry), identities_(identities),
-      limits_(limits) {
+    : OpenSslMtlsControlPlane(server_context, nullptr, registry, identities, limits) {}
+
+OpenSslMtlsControlPlane::OpenSslMtlsControlPlane(
+    SSL_CTX* server_context, SSL_CTX* client_context,
+    OpenSslMtlsPeerRegistry& registry, const MtlsServerIdentityMap& identities,
+    OpenSslMtlsControlPlaneLimits limits)
+    : server_context_(server_context), client_context_(client_context),
+      registry_(registry), identities_(identities), limits_(limits) {
     limits_.channel.frames.max_frames_per_feed = std::min(
         limits_.channel.frames.max_frames_per_feed, limits_.max_events_per_poll);
 }
@@ -20,14 +26,14 @@ OpenSslMtlsControlPlane::~OpenSslMtlsControlPlane() { close(); }
 bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t port,
                                      int backlog, std::string* error) {
     if (error) error->clear();
-    const int verify_mode = context_ ? SSL_CTX_get_verify_mode(context_) : 0;
-    if (!context_ || (verify_mode & SSL_VERIFY_PEER) == 0 ||
+    const int verify_mode = server_context_ ? SSL_CTX_get_verify_mode(server_context_) : 0;
+    if (!server_context_ || (verify_mode & SSL_VERIFY_PEER) == 0 ||
         (verify_mode & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) == 0 ||
         limits_.max_peers == 0 || limits_.max_accepts_per_poll == 0 ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll == 0 ||
         limits_.max_global_pending_bytes == 0 ||
         limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
-        limits_.handshake_timeout.count() <= 0 ||
+        limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
         limits_.channel.frames.max_frame_bytes < 12 ||
         limits_.channel.frames.max_frames_per_feed == 0 ||
         limits_.channel.max_pending_frames == 0 ||
@@ -43,13 +49,86 @@ bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t p
     return listener_.listen(address, port, backlog, error);
 }
 
+bool OpenSslMtlsControlPlane::connect_peer(
+    const std::string& host, std::uint16_t port, ServerID expected_server,
+    std::string server_name, dwe::core::SessionId* session, std::string* error) {
+    if (error) error->clear();
+    if (session) *session = 0;
+    const int verify_mode = client_context_ ? SSL_CTX_get_verify_mode(client_context_) : 0;
+    const bool client_identity_ready = client_context_ &&
+        SSL_CTX_get0_certificate(client_context_) != nullptr &&
+        SSL_CTX_get0_privatekey(client_context_) != nullptr &&
+        SSL_CTX_check_private_key(client_context_) == 1;
+    if (!client_context_ || !client_identity_ready ||
+        (verify_mode & SSL_VERIFY_PEER) == 0 ||
+        host.empty() || port == 0 || !expected_server ||
+        limits_.max_peers == 0 || peers_.size() >= limits_.max_peers ||
+        limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
+        limits_.max_global_pending_bytes == 0 ||
+        limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
+        limits_.channel.frames.max_frame_bytes < 12 ||
+        limits_.channel.frames.max_frames_per_feed == 0 ||
+        limits_.channel.max_pending_frames == 0 ||
+        limits_.channel.max_pending_bytes == 0 ||
+        limits_.channel.max_write_chunk_bytes == 0) {
+        if (error) *error = "invalid outbound mTLS context, target, or resource limits";
+        return false;
+    }
+    for (const auto& [existing_session, existing] : peers_) {
+        (void)existing_session;
+        if ((existing.outbound && existing.expected_server == expected_server) ||
+            (existing.authenticated && existing.server == expected_server)) {
+            if (error) *error = "an outbound or authenticated session already targets this ServerID";
+            return false;
+        }
+    }
+
+    dwe::network::TcpSocket socket;
+    int native_error = 0;
+    const auto status = socket.connect(host, port, &native_error);
+    if (status != dwe::network::TcpSocketStatus::Ok &&
+        status != dwe::network::TcpSocketStatus::InProgress) {
+        if (error) *error = "outbound TCP connection could not be started (native error " +
+                            std::to_string(native_error) + ")";
+        return false;
+    }
+
+    const auto id = allocate_session();
+    if (id == 0) {
+        socket.close();
+        if (error) *error = "control-plane session capacity exhausted";
+        return false;
+    }
+
+    Peer peer;
+    peer.pending_socket = std::move(socket);
+    peer.accepted_at = std::chrono::steady_clock::now();
+    peer.outbound = true;
+    peer.connecting = status == dwe::network::TcpSocketStatus::InProgress;
+    peer.server_name = server_name.empty() ? host : std::move(server_name);
+    peer.expected_server = expected_server;
+    if (!peer.connecting) {
+        peer.channel = std::make_unique<OpenSslMtlsControlChannel>(
+            std::move(peer.pending_socket), client_context_, MtlsConnectionRole::Client,
+            limits_.channel, peer.server_name);
+        if (!peer.channel->valid()) {
+            if (error) *error = "could not initialize outbound mTLS channel";
+            return false;
+        }
+    }
+    peers_.emplace(id, std::move(peer));
+    if (session) *session = id;
+    return true;
+}
+
 ControlPlanePollResult OpenSslMtlsControlPlane::poll(
     std::vector<ControlPlaneEvent>& events) {
     ControlPlanePollResult result{};
-    if (!listener_.is_open() || !context_) return result;
+    if (!server_context_ && !client_context_) return result;
 
     for (std::size_t accepted = 0;
-         accepted < limits_.max_accepts_per_poll && peers_.size() < limits_.max_peers;
+         listener_.is_open() && accepted < limits_.max_accepts_per_poll &&
+             peers_.size() < limits_.max_peers;
          ++accepted) {
         dwe::network::TcpSocket socket;
         const auto status = listener_.accept(socket);
@@ -66,7 +145,7 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             break;
         }
         auto channel = std::make_unique<OpenSslMtlsControlChannel>(
-            std::move(socket), context_, MtlsConnectionRole::Server, limits_.channel);
+            std::move(socket), server_context_, MtlsConnectionRole::Server, limits_.channel);
         if (!channel->valid()) {
             channel->close();
             ++result.rejected;
@@ -96,6 +175,35 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         auto found = peers_.find(session);
         if (found == peers_.end()) continue;
         auto& peer = found->second;
+        if (peer.outbound && peer.connecting) {
+            if (now - peer.accepted_at >= limits_.connect_timeout) {
+                remove.push_back(session);
+                ++result.rejected;
+                continue;
+            }
+            const auto connected = peer.pending_socket.finish_connect();
+            if (connected == dwe::network::TcpSocketStatus::InProgress) continue;
+            if (connected != dwe::network::TcpSocketStatus::Ok) {
+                remove.push_back(session);
+                ++result.rejected;
+                continue;
+            }
+            peer.connecting = false;
+            peer.accepted_at = now;
+            peer.channel = std::make_unique<OpenSslMtlsControlChannel>(
+                std::move(peer.pending_socket), client_context_, MtlsConnectionRole::Client,
+                limits_.channel, peer.server_name);
+            if (!peer.channel->valid()) {
+                remove.push_back(session);
+                ++result.rejected;
+                continue;
+            }
+        }
+        if (!peer.channel) {
+            remove.push_back(session);
+            ++result.rejected;
+            continue;
+        }
         auto& channel = *peer.channel;
         if (!peer.authenticated) {
             if (now - peer.accepted_at >= limits_.handshake_timeout) {
@@ -119,6 +227,12 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
             }
             const auto identity = registry_.authenticated_peer(session);
             if (!identity) {
+                remove.push_back(session);
+                ++result.rejected;
+                continue;
+            }
+            if (peer.outbound && identity->server != peer.expected_server) {
+                channel.close();
                 remove.push_back(session);
                 ++result.rejected;
                 continue;
@@ -187,6 +301,7 @@ void OpenSslMtlsControlPlane::close() noexcept {
     for (auto& [session, peer] : peers_) {
         (void)session;
         if (peer.channel) peer.channel->close();
+        peer.pending_socket.close();
     }
     peers_.clear();
 }
@@ -230,6 +345,7 @@ void OpenSslMtlsControlPlane::disconnect_peer(
         ++result.disconnected;
     }
     if (found->second.channel) found->second.channel->close();
+    found->second.pending_socket.close();
     peers_.erase(found);
 }
 

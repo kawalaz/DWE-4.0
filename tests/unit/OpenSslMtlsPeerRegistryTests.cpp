@@ -539,6 +539,168 @@ int main() {
                 manager.close();
             }
 
+            // Exercise a manager-initiated non-blocking TCP dial followed by client-side mTLS.
+            {
+                OpenSslMtlsPeerRegistry dialing_registry(4);
+                OpenSslMtlsPeerRegistry accepting_registry(4);
+                const MtlsServerIdentityMap outbound_identities{
+                    {"spiffe://dwe/server/10", ServerID{10}}};
+                OpenSslMtlsControlPlaneLimits outbound_limits;
+                outbound_limits.max_peers = 4;
+                outbound_limits.max_accepts_per_poll = 4;
+                outbound_limits.max_events_per_poll = 16;
+                outbound_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+                outbound_limits.max_global_pending_bytes = 128u * 1024u;
+
+                OpenSslMtlsControlPlane dialer(
+                    nullptr, client_context, dialing_registry,
+                    outbound_identities, outbound_limits);
+                OpenSslMtlsControlPlane acceptor(
+                    server_context, client_context, accepting_registry,
+                    outbound_identities, outbound_limits);
+                std::string outbound_error;
+                check(acceptor.listen("127.0.0.1", 0, 16, &outbound_error),
+                      "start listener for manager-initiated outbound peer test");
+
+                dwe::core::SessionId dial_session = 0;
+                check(acceptor.listening() &&
+                      dialer.connect_peer("127.0.0.1", acceptor.listening_port(),
+                                          ServerID{10}, "localhost",
+                                          &dial_session, &outbound_error) &&
+                      dial_session != 0,
+                      "start non-blocking outbound TCP dial with an expected server identity");
+                dwe::core::SessionId duplicate_session = 0;
+                check(!dialer.connect_peer("127.0.0.1", acceptor.listening_port(),
+                                           ServerID{10}, "localhost",
+                                           &duplicate_session, &outbound_error) &&
+                      duplicate_session == 0,
+                      "reject a duplicate outbound dial to the same expected ServerID");
+
+                std::vector<ControlPlaneEvent> dial_events;
+                std::vector<ControlPlaneEvent> accept_events;
+                dwe::core::SessionId accept_session = 0;
+                bool dial_authenticated = false;
+                bool accept_authenticated = false;
+                for (int attempt = 0; attempt < 10000 &&
+                     (!dial_authenticated || !accept_authenticated); ++attempt) {
+                    dial_events.clear();
+                    accept_events.clear();
+                    dialer.poll(dial_events);
+                    acceptor.poll(accept_events);
+                    for (const auto& event : dial_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
+                            event.session == dial_session &&
+                            event.server == ServerID{10})
+                            dial_authenticated = true;
+                    }
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
+                            event.server == ServerID{10}) {
+                            accept_authenticated = true;
+                            accept_session = event.session;
+                        }
+                    }
+                    if (!dial_authenticated || !accept_authenticated)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(dial_authenticated && accept_authenticated &&
+                      dialer.authenticated_peer_count() == 1 &&
+                      acceptor.authenticated_peer_count() == 1,
+                      "both managers authenticate the outbound and inbound mTLS sessions");
+
+                const ServerControlFrame dial_frame{
+                    ServerControlFrameKind::Status, {0xD1, 0xA1}};
+                check(dialer.queue(dial_session, dial_frame),
+                      "queue a frame on the authenticated outbound session");
+                bool dial_frame_received = false;
+                for (int attempt = 0; attempt < 2000 && !dial_frame_received; ++attempt) {
+                    dial_events.clear();
+                    accept_events.clear();
+                    dialer.poll(dial_events);
+                    acceptor.poll(accept_events);
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::FrameReceived &&
+                            event.session == accept_session &&
+                            event.server == ServerID{10} &&
+                            event.frame.kind == dial_frame.kind &&
+                            event.frame.payload == dial_frame.payload)
+                            dial_frame_received = true;
+                    }
+                    if (!dial_frame_received)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(dial_frame_received,
+                      "deliver a control frame from the dialing manager to the acceptor");
+
+                const ServerControlFrame accept_frame{
+                    ServerControlFrameKind::Heartbeat, {0xAC, 0xCE}};
+                check(acceptor.queue(accept_session, accept_frame),
+                      "queue a response on the accepted outbound peer");
+                bool accept_frame_received = false;
+                for (int attempt = 0; attempt < 2000 && !accept_frame_received; ++attempt) {
+                    dial_events.clear();
+                    accept_events.clear();
+                    dialer.poll(dial_events);
+                    acceptor.poll(accept_events);
+                    for (const auto& event : dial_events) {
+                        if (event.kind == ControlPlaneEventKind::FrameReceived &&
+                            event.session == dial_session &&
+                            event.server == ServerID{10} &&
+                            event.frame.kind == accept_frame.kind &&
+                            event.frame.payload == accept_frame.payload)
+                            accept_frame_received = true;
+                    }
+                    if (!accept_frame_received)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(accept_frame_received,
+                      "deliver a control frame from the acceptor back to the dialing manager");
+
+                dialer.close();
+                acceptor.close();
+                check(dialing_registry.size() == 0 && accepting_registry.size() == 0,
+                      "closing both managers unbinds outbound and inbound peer identities");
+
+                // A valid certificate is not sufficient if it belongs to a different
+                // configured ServerID than the one the dial request targeted.
+                OpenSslMtlsPeerRegistry mismatch_dial_registry(2);
+                OpenSslMtlsPeerRegistry mismatch_accept_registry(2);
+                OpenSslMtlsControlPlane mismatch_dialer(
+                    nullptr, client_context, mismatch_dial_registry,
+                    outbound_identities, outbound_limits);
+                OpenSslMtlsControlPlane mismatch_acceptor(
+                    server_context, client_context, mismatch_accept_registry,
+                    outbound_identities, outbound_limits);
+                check(mismatch_acceptor.listen("127.0.0.1", 0, 16, &outbound_error),
+                      "start listener for outbound identity mismatch test");
+                dwe::core::SessionId mismatch_session = 0;
+                check(mismatch_acceptor.listening() &&
+                      mismatch_dialer.connect_peer(
+                          "127.0.0.1", mismatch_acceptor.listening_port(),
+                          ServerID{99}, "localhost", &mismatch_session, &outbound_error),
+                      "start outbound dial with an intentionally incorrect expected identity");
+                bool mismatch_accept_authenticated = false;
+                for (int attempt = 0; attempt < 4000 &&
+                     mismatch_dialer.peer_count() != 0; ++attempt) {
+                    dial_events.clear();
+                    accept_events.clear();
+                    mismatch_dialer.poll(dial_events);
+                    mismatch_acceptor.poll(accept_events);
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated)
+                            mismatch_accept_authenticated = true;
+                    }
+                    if (mismatch_dialer.peer_count() != 0)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(mismatch_accept_authenticated &&
+                      mismatch_dialer.authenticated_peer_count() == 0 &&
+                      mismatch_dial_registry.size() == 0,
+                      "reject and unbind a peer whose verified identity differs from the dial target");
+                mismatch_dialer.close();
+                mismatch_acceptor.close();
+            }
+
             SSL* server_tls = SSL_new(server_context);
             SSL* client_tls = SSL_new(client_context);
             BIO* client_bio = nullptr;
