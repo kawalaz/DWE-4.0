@@ -84,7 +84,7 @@ bool ControlPlaneService::start() {
         service_limits_.max_command_bytes == 0 ||
         service_limits_.max_desired_peer_bytes == 0 ||
         service_limits_.max_event_bytes == 0 ||
-        service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() || !service_limits_.heartbeat.valid() ||
+        service_limits_.poll_interval.count() <= 0 || !reconnect_policy_.valid() || !(ControlPlaneHeartbeatMonitor(service_limits_.heartbeat).valid()) ||
         service_limits_.heartbeat.max_peers < peers ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 3) {
         return false;
