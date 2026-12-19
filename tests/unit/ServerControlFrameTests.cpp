@@ -43,6 +43,20 @@ int main() {
         check(!per_call_budget.feed(coalesced, limited_feed, 1) &&
               per_call_budget.failed(),
               "allow the caller to lower the frame budget for an individual feed");
+
+        ServerControlFrameDecoder incremental;
+        std::vector<ServerControlFrame> first_batch;
+        std::size_t consumed = 0;
+        check(incremental.feed_some(coalesced, first_batch, 1, consumed) &&
+              consumed == first_wire->size() && first_batch.size() == 1,
+              "stop at the frame budget and report the consumed input prefix");
+        std::vector<ServerControlFrame> second_batch;
+        std::size_t second_consumed = 0;
+        check(incremental.feed_some(
+                  std::span<const std::uint8_t>(coalesced).subspan(consumed),
+                  second_batch, 1, second_consumed) &&
+              second_consumed == second_wire->size() && second_batch.size() == 1,
+              "resume decoding the retained input suffix on a later poll");
     }
 
     if (failures) std::cerr << failures << " failure(s)\n";
