@@ -310,3 +310,21 @@ durable lease itself. A missed update requires reconnect/bootstrap or another tr
 resynchronization path; a client must not infer ownership from an arbitrary epoch value.
 The loopback dispatcher integration test covers update -> stale old-epoch snapshot ->
 new-epoch snapshot ordering.
+
+
+## Server-side DWLU publication
+
+`RegionReplicationServerBridge.h` exposes `send_region_authority_update()` and the
+testable `publish_region_authority_update()` admission helper. Publication is fenced
+through `RegionRoutingAdmissionGate`: the local server must still be the active owner
+at the exact committed epoch. A former owner therefore cannot announce a lease it no
+longer holds. The production adapter sends DWLU on the session's reliable-ordered
+`WorldSync` channel.
+
+The host must invoke publication only after the durable authority transfer succeeds,
+for each affected client session, and serialize it with that session's replication
+producer so the DWLU enqueue precedes all new-owner snapshots/deltas. A successful
+send result means queue admission only, not remote delivery or client application.
+The helper does not enumerate interested sessions, persist leases, or coordinate
+migration itself. The publication unit test verifies that the old owner is fenced and
+the new owner can publish the committed epoch.
