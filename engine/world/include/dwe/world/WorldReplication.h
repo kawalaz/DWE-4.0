@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -51,10 +52,21 @@ private:
  double size_;
 };
 struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
+struct RegionLeaseRecord { RegionID region{}; RegionLease lease{}; };
+struct RegionAuthorityPage {
+ std::vector<RegionLeaseRecord> leases;
+ RegionID next_after{};
+ bool has_more{false};
+};
+inline constexpr std::size_t kMaxRegionAuthorityPageSize = 1024;
 
 // Backing-store contract for region ownership. A production multi-process implementation
 // must make transfer() a linearizable compare-and-swap on (region, owner, epoch), and lease()
 // an authoritative read. can_transfer() is advisory preflight only; transfer() is decisive.
+// list_leases_after() uses ascending RegionID keyset pagination. Each page is bounded and
+// reflects reads at that page's execution time; pages do not imply a cross-page snapshot.
+// Production stores should implement this as an indexed keyset query and document how callers
+// obtain convergence when leases change while a scan is in progress.
 class IRegionAuthorityStore {
 public:
  virtual ~IRegionAuthorityStore() = default;
@@ -64,6 +76,8 @@ public:
  virtual bool transfer(RegionID region, ServerID expected_owner,
                        std::uint64_t expected_epoch, ServerID next_owner) = 0;
  virtual std::optional<RegionLease> lease(RegionID region) const = 0;
+ virtual std::optional<RegionAuthorityPage> list_leases_after(
+     RegionID after_region, std::size_t limit) const = 0;
 };
 
 // In-memory single-process implementation for local hosting and deterministic tests.
@@ -86,7 +100,21 @@ public:
  }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
  std::optional<RegionLease> lease(RegionID r)const override{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
-private:std::unordered_map<std::uint64_t,RegionLease>leases_;
+ std::optional<RegionAuthorityPage> list_leases_after(
+     RegionID after_region, std::size_t limit) const override {
+  if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
+  RegionAuthorityPage page;
+  auto it = after_region ? leases_.upper_bound(after_region.value) : leases_.begin();
+  page.leases.reserve(limit);
+  while (it != leases_.end() && page.leases.size() < limit) {
+   page.leases.push_back({RegionID{it->first}, it->second});
+   page.next_after = RegionID{it->first};
+   ++it;
+  }
+  page.has_more = it != leases_.end();
+  return page;
+ }
+private:std::map<std::uint64_t,RegionLease>leases_;
 };
 class SpatialHashGrid{
 public:explicit SpatialHashGrid(double s=100):grid_(s){}
