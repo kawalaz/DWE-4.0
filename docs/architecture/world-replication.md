@@ -138,7 +138,7 @@ session, never share it across clients, and invoke its timeout cleanup regularly
 1. Prepare routing while the source remains authoritative.
 2. Receive and validate a snapshot bound to the exact source, target, region and source epoch; the host stages it in an isolated target area.
 3. Freeze source mutations through a host callback.
-4. Apply final catch-up deltas to the isolated target stage. Sequence numbers must be contiguous after the snapshot; the host explicitly seals the final sequence.
+4. Apply concrete DWRP `ReplicationBatch` Delta batches to the isolated target stage. Batch kind is checked and sequence numbers must be contiguous after the snapshot; the host explicitly seals the final sequence.
 5. Commit the ownership lease at the next epoch. After this fence, rollback to the old owner is forbidden.
 6. Activate the staged target state. Activation can be retried after authority commit; until it succeeds the handoff remains in `AuthorityCommitted`.
 
