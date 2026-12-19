@@ -91,6 +91,7 @@ private:
     dwe::network::TcpSocket listener_;
     std::unordered_map<dwe::core::SessionId, Peer> peers_;
     dwe::core::SessionId next_session_{1};
+    dwe::core::SessionId last_read_session_{0};
 };
 
 } // namespace dwe::world
