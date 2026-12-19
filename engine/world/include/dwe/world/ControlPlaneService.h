@@ -78,7 +78,9 @@ public:
     bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
                       std::string server_name = {});
     bool queue(dwe::core::SessionId session, ServerControlFrame frame);
-    // Removes a desired peer and cancels reconnects; true means command queued.
+    // Removes a desired peer, closes its current session, and cancels future retries.
+    // true means the command was accepted; completion is reported as PeerRemoved,
+    // while an unknown peer is reported as CommandRejected.
     bool remove_peer(ServerID server);
 
     // Drains up to max_events in FIFO order. Returns immediately.
