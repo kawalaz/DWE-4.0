@@ -750,3 +750,15 @@ Design constraints:
 - Define a versioned control-plane message envelope for handoff begin/manifest, snapshot chunks, final deltas, acknowledgements/rejections, status, and abort. Bind every message to the authenticated TLS peer identity; do not trust a sender ID inside payloads.
 - Add bounded decoding, explicit transfer IDs, region/source/target/epoch/sequence validation, idempotent duplicate handling, replay rejection, and per-peer/global transfer quotas. Keep transport delivery ACK distinct from staged/applied/committed state.
 - First deliver a codec and deterministic unit tests; then add a host-side dispatcher that drains immutable service events on the serialized world/control-plane thread. Keep socket I/O off that thread and do not claim durable recovery or distributed consensus.
+
+
+### DWHT over mTLS control-plane adapter (in progress)
+
+- Added `RegionHandoffControlPlaneAdapter` as a header-only bridge from the existing DWHT `RegionHandoffWireCodec` to `ServerControlFrameKind::Handoff`.
+- Adapter obtains peer identity only from `IAuthenticatedServerTransport`, normally `ControlPlaneService::authenticated_peer`; it never trusts DWHT's claimed sender to establish identity.
+- Outbound send validates local sender and authenticated target, encodes DWHT, wraps it in a Handoff frame, and submits through a host-provided bounded queue callback (normally `ControlPlaneService::queue`). A true result means command admission only, not remote delivery/application.
+- Inbound receive accepts only Handoff frames, refreshes the session identity from the live mTLS snapshot, decodes DWHT, and verifies sender/target against authenticated peer/local server.
+- Host lifecycle contract: bind on `PeerAuthenticated`, call receive on `FrameReceived`, unbind on `PeerDisconnected` / `PeerRetired`. Calls must be serialized on the host consumer thread.
+- Added unit coverage for outbound wrapping, inbound identity validation, forged sender, wrong frame kind, and unbind. CI is pending for the adapter commit.
+- Not yet implemented: production host event dispatcher, integration into `RegionHandoffCoordinator`, per-transfer quotas/state machine across peers, ACK/NACK/status/abort workflow, and end-to-end loopback handoff test.
+- Next: wait for CI; then add a serialized host-side event dispatcher and bounded per-peer transfer state without moving simulation/world mutation onto the TLS I/O thread.
