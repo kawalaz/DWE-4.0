@@ -142,14 +142,14 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
 
         // Leave unread TLS records in the kernel when the caller's bounded event
         // batch is full. This applies backpressure instead of growing an internal queue.
-        if (limits_.max_events_per_poll - frame_events <
-                limits_.channel.frames.max_frames_per_feed ||
+        if (frame_events >= limits_.max_events_per_poll ||
             kMaxReadBytesPerPump > limits_.max_event_bytes_per_poll -
                 std::min(event_bytes, limits_.max_event_bytes_per_poll)) continue;
 
         std::vector<ServerControlFrame> frames;
         last_read_session_ = session;
-        const auto read = channel.pump_read(frames);
+        const auto read = channel.pump_read(
+            frames, limits_.max_events_per_poll - frame_events);
         if (read.status == ControlChannelStatus::Error ||
             read.status == ControlChannelStatus::Closed ||
             read.status == ControlChannelStatus::ProtocolError) {
