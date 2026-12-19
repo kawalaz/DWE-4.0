@@ -79,6 +79,11 @@ int main() {
           "reserved draining target can complete migration");
     check(migration.is_authority({5}, {1}, 3), "draining target becomes authority");
 
+    // The previous scenario intentionally left server 1 draining. Restore it before
+    // using it as a new region owner and migration source in this independent recovery test.
+    check(directory.set_server_availability({1}, ServerAvailability::Online),
+          "restore source availability for recovery test");
+
     // Simulate a process crash after the shared authority CAS succeeds but before
     // this process publishes its local route. Recovery must trust the newer lease.
     check(migration.assign_region({6}, {1}), "assign recovery test region");
