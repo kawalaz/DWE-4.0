@@ -74,7 +74,7 @@ public:
     // from the dedicated control-plane I/O owner thread, never the world simulation thread.
     bool connect_peer(const std::string& host, std::uint16_t port, ServerID expected_server,
                       std::string server_name, dwe::core::SessionId* session = nullptr,
-                      std::string* error = nullptr);
+                      std::string* error = nullptr, bool* retryable = nullptr);
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
     void close() noexcept;
 
