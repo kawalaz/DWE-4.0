@@ -154,17 +154,23 @@ int main() {
           queued[0].second.kind == ServerControlFrameKind::Handoff,
           "adapter uses Handoff frame kind and preserves target session");
     RegionHandoffWireMessage received;
-    check(adapter.receive(100, queued[0].second, received) &&
+    auto inbound_message = manifest;
+    inbound_message.sender = {10};
+    inbound_message.target = {20};
+    const auto inbound_encoded = RegionHandoffWireCodec::encode(inbound_message);
+    ServerControlFrame inbound_frame{ServerControlFrameKind::Handoff,
+                                     inbound_encoded.value_or(std::vector<std::uint8_t>{})};
+    check(inbound_encoded && adapter.receive(100, inbound_frame, received) &&
           received.sender == ServerID{10} && received.target == ServerID{20},
           "adapter validates inbound DWHT identity against mTLS peer");
-    auto forged_wire = queued[0].second;
-    RegionHandoffWireMessage forged_message = outbound;
+    auto forged_wire = inbound_frame;
+    auto forged_message = inbound_message;
     forged_message.sender = {11};
     const auto forged_encoded = RegionHandoffWireCodec::encode(forged_message);
     if (forged_encoded) forged_wire.payload = *forged_encoded;
     check(!adapter.receive(100, forged_wire, received),
           "adapter rejects forged sender despite valid authenticated session");
-    auto wrong_frame = queued[0].second;
+    auto wrong_frame = inbound_frame;
     wrong_frame.kind = ServerControlFrameKind::Status;
     check(!adapter.receive(100, wrong_frame, received),
           "adapter rejects non-handoff control frame");
