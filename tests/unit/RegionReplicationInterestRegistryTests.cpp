@@ -11,7 +11,7 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
-    RegionReplicationInterestRegistry registry({4, 3});
+    RegionReplicationInterestRegistry registry({4, 2});
     check(registry.bind({1}, {10}), "bind first client");
     check(registry.bind({2}, {10}), "bind second client");
     check(registry.bind({3}, {20}), "bind client in another region");
