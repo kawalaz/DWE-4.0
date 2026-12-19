@@ -59,9 +59,9 @@ int main() {
     OutboundPeerReconnectPolicy jittered(jitter_limits);
     const auto jitter_a = jittered.schedule_retry(ServerID{101}, now);
     const auto jitter_b = jittered.schedule_retry(ServerID{102}, now);
-    check(jitter_a && *jitter_a >= now + 800ms && *jitter_a <= now + 1200ms,
+    check(jitter_a && *jitter_a >= now + 800ms && *jitter_a <= now + 1000ms,
           "jitter stays inside configured lower and upper bounds");
-    check(jitter_b && *jitter_b >= now + 800ms && *jitter_b <= now + 1200ms,
+    check(jitter_b && *jitter_b >= now + 800ms && *jitter_b <= now + 1000ms,
           "each peer receives bounded jitter");
     check(jitter_a && jitter_b && *jitter_a != *jitter_b,
           "peer-specific jitter reduces synchronized reconnects");
