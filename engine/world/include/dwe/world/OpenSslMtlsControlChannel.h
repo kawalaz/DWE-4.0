@@ -63,7 +63,8 @@ public:
 
     bool queue(const ServerControlFrame& frame);
     ControlChannelResult pump_write();
-    ControlChannelResult pump_read(std::vector<ServerControlFrame>& completed);
+    ControlChannelResult pump_read(std::vector<ServerControlFrame>& completed,
+                                   std::size_t max_frames_this_feed = 0);
 
     std::size_t queued_frames() const noexcept { return writes_.size(); }
     std::size_t queued_bytes() const noexcept { return queued_bytes_; }
