@@ -67,7 +67,9 @@ public:
     bool running() const noexcept;
 
     // true means the command was accepted into the bounded queue, not that the
-    // network operation succeeded. A later failure is reported as CommandRejected.
+    // network operation succeeded. Immediate dial rejection is CommandRejected;
+    // later pre-authentication failure is PeerConnectFailed and an established
+    // session loss is PeerDisconnected. Retryable failures are retried by the worker.
     // Commands still queued when the worker observes stop are cancelled; a batch
     // already claimed by the worker may finish before shutdown completes.
     bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
