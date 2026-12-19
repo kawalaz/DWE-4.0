@@ -365,7 +365,7 @@ int main() {
                 OpenSslMtlsControlPlaneLimits manager_limits;
                 manager_limits.max_peers = 4;
                 manager_limits.max_accepts_per_poll = 4;
-                manager_limits.max_events_per_poll = 64;
+                manager_limits.max_events_per_poll = 16;
                 manager_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
                 manager_limits.max_global_pending_bytes = 4u * 1024u * 1024u;
                 OpenSslMtlsControlPlane manager(
@@ -455,6 +455,42 @@ int main() {
                             }
                             check(!manager_transfer_failed && inbound_received,
                                   "manager emits decoded frames with the authenticated peer identity");
+
+                            constexpr std::size_t burst_frame_count = 40;
+                            for (std::size_t i = 0; i < burst_frame_count; ++i) {
+                                const ServerControlFrame burst_frame{
+                                    ServerControlFrameKind::Status,
+                                    {static_cast<std::uint8_t>(i), 0x5A, 0xA5}};
+                                check(client_channel.queue(burst_frame),
+                                      "queue bounded inbound burst frame");
+                            }
+                            std::size_t burst_received = 0;
+                            for (int attempt = 0; attempt < 4000 &&
+                                 burst_received < burst_frame_count; ++attempt) {
+                                const auto write_result = client_channel.pump_write();
+                                if (write_result.status == ControlChannelStatus::Error ||
+                                    write_result.status == ControlChannelStatus::Closed ||
+                                    write_result.status == ControlChannelStatus::ProtocolError)
+                                    manager_transfer_failed = true;
+                                manager_events.clear();
+                                manager.poll(manager_events);
+                                for (const auto& event : manager_events) {
+                                    if (event.kind == ControlPlaneEventKind::FrameReceived &&
+                                        event.session == manager_session &&
+                                        event.server == ServerID{10} &&
+                                        event.frame.kind == ServerControlFrameKind::Status &&
+                                        event.frame.payload.size() == 3 &&
+                                        event.frame.payload[1] == 0x5A &&
+                                        event.frame.payload[2] == 0xA5)
+                                        ++burst_received;
+                                }
+                                if (burst_received < burst_frame_count)
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            check(!manager_transfer_failed &&
+                                  burst_received == burst_frame_count &&
+                                  manager.peer_count() == 1,
+                                  "bounded event batches drain a legitimate frame burst without disconnecting the peer");
 
                             const ServerControlFrame outbound_frame{
                                 ServerControlFrameKind::Heartbeat, {0xAA, 0xBB}};
