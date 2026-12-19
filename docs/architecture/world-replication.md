@@ -512,3 +512,12 @@ The `ReplicationTransportTests.cpp` loopback fixture now drives the epoch transi
 The first callback attempt deliberately returns failure after rebinding that session, simulating a later interested client failing. Target activation remains blocked. Retrying the callback succeeds because setting the same region/epoch scope is idempotent; only then can the target activate and send its successor snapshot. The existing loopback assertions then verify that a delayed epoch-1 ACK is rejected, the epoch-2 snapshot remains gated until its own ACK, and the next contiguous delta is applied.
 
 This test now covers the handoff coordinator-to-session-coordinator seam together with the real authenticated client transport. It remains an in-process fixture with one registered client. Production code must still enumerate all interested sessions, serialize callback execution with replication producers, commit authority in a durable linearizable store, and atomically publish the staged world state. It is not proof of a complete distributed handoff or production host wiring.
+
+
+## Bounded region-to-client replication interest registry
+
+`RegionReplicationInterestRegistry` provides the host with a bounded, deterministic index for the active replication scope. Each authenticated client identity is assigned to one region at a time, matching the current `ReplicationSessionCoordinator::set_client_scope()` model. A client cannot silently move regions: the host must explicitly unbind it before binding a replacement scope, typically as part of its serialized routing/session transition.
+
+The registry enforces global client and per-region capacity limits, returns clients in stable numeric order, and removes empty region entries. `rebind_region()` copies a stable client list before invoking host callbacks, attempts every client even after one failure, and returns false if any binding failed. Retrying is safe when the callback uses the idempotent same-region/epoch operation. The callback remains synchronous and must execute on the host's serialized handoff/replication thread; session authentication and disconnect cleanup remain host responsibilities.
+
+The unit test covers capacity, duplicate and conflicting binds, explicit unbind/reassignment, stable enumeration, partial callback failure and retry. The loopback handoff integration fixture now uses this registry to enumerate the interested session before activating the target. This is a bounded in-memory host helper, not a distributed registry or durable subscription store.
