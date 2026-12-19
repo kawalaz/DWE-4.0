@@ -24,6 +24,8 @@ struct RegionHandoffDispatcherLimits {
     // Reserves the declared snapshot payload before accepting a manifest.
     std::size_t max_reserved_bytes{64u * 1024u * 1024u};
     std::size_t max_reserved_bytes_per_peer{8u * 1024u * 1024u};
+    // Bounds sequence tracking for control messages whose transfer state is owned by the host.
+    std::size_t max_control_sequence_entries{4096};
     std::chrono::milliseconds transfer_timeout{10000};
 };
 
@@ -55,6 +57,7 @@ public:
         if (!local_server || limits_.max_peers == 0 ||
             limits_.max_active_transfers == 0 || limits_.max_transfers_per_peer == 0 ||
             limits_.max_reserved_bytes == 0 || limits_.max_reserved_bytes_per_peer == 0 ||
+            limits_.max_control_sequence_entries == 0 ||
             limits_.transfer_timeout.count() <= 0 || !dispatch_)
             throw std::invalid_argument("invalid region handoff dispatcher configuration");
     }
@@ -86,8 +89,11 @@ public:
         std::size_t removed = 0;
         for (auto it = transfers_.begin(); it != transfers_.end();) {
             if (now < it->second.deadline) { ++it; continue; }
-            release(it->first.first, it->second);
+            const auto key = it->first;
+            release(key.first, it->second);
             it = transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
             ++removed;
         }
         return removed;
@@ -212,6 +218,9 @@ private:
         if (!peer || !message.transfer_id || !message.region || !message.source_epoch)
             return false;
         const TransferKey key{session, message.transfer_id};
+        if (!outbound_sequences_.contains(key) &&
+            outbound_sequences_.size() >= limits_.max_control_sequence_entries)
+            return false;
         auto& next = outbound_sequences_[key];
         if (next == std::numeric_limits<std::uint64_t>::max()) return false;
         message.sender = adapter_.local_server();
@@ -243,6 +252,9 @@ private:
             (message.kind == RegionHandoffMessageKind::Abort && it == transfers_.end())) {
             if (!control_) return RegionHandoffDispatchResult::Rejected;
             const auto previous = inbound_control_sequences_.find(key);
+            if (previous == inbound_control_sequences_.end() &&
+                inbound_control_sequences_.size() >= limits_.max_control_sequence_entries)
+                return RegionHandoffDispatchResult::Rejected;
             if (previous != inbound_control_sequences_.end() &&
                 message.message_sequence <= previous->second)
                 return RegionHandoffDispatchResult::Rejected;
@@ -324,6 +336,7 @@ private:
             release(session, transfer);
             transfers_.erase(it);
             inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
         }
         return RegionHandoffDispatchResult::MessageDispatched;
     }
