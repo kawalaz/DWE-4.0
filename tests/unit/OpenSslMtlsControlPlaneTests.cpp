@@ -67,6 +67,22 @@ int main() {
               outbound_session == 0 && !error.empty(),
               "reject outbound dials when no verified TLS client context is configured");
 
+        SSL_CTX* client_without_identity = SSL_CTX_new(TLS_client_method());
+        check(client_without_identity != nullptr,
+              "create client TLS context without a local certificate");
+        if (client_without_identity) {
+            SSL_CTX_set_verify(client_without_identity, SSL_VERIFY_PEER, nullptr);
+            dwe::world::OpenSslMtlsControlPlane no_client_identity(
+                context, client_without_identity, registry, identities, limits);
+            error.clear();
+            check(!no_client_identity.connect_peer(
+                      "127.0.0.1", 1, dwe::world::ServerID{1},
+                      "localhost", &outbound_session, &error) &&
+                  outbound_session == 0 && !error.empty(),
+                  "reject outbound dials without a configured client certificate and key");
+            SSL_CTX_free(client_without_identity);
+        }
+
 
         manager.close();
         check(!manager.listening() && manager.peer_count() == 0,
