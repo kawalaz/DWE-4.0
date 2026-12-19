@@ -41,11 +41,13 @@ public:
         : limits_(limits) {}
 
     bool valid() const noexcept {
-        const auto max_clock_timeout =
-            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max());
+        const auto timeout_seconds =
+            std::chrono::duration<long double>(limits_.timeout).count();
+        const auto max_clock_seconds =
+            std::chrono::duration<long double>(Clock::duration::max()).count();
         return limits_.interval.count() > 0 &&
                limits_.timeout > limits_.interval &&
-               limits_.timeout <= max_clock_timeout &&
+               timeout_seconds <= max_clock_seconds &&
                limits_.max_peers > 0;
     }
 
@@ -78,7 +80,9 @@ public:
         if (sequence == 0) return ControlPlaneHeartbeatFrameResult::Invalid;
         auto& peer = found->second;
         if (frame.payload[0] == 0) {
-            if (!response) return ControlPlaneHeartbeatFrameResult::Invalid;
+            if (!response || sequence <= peer.last_remote_sequence)
+                return ControlPlaneHeartbeatFrameResult::Invalid;
+            peer.last_remote_sequence = sequence;
             *response = make_frame(1, sequence);
             peer.last_activity = now;
             return ControlPlaneHeartbeatFrameResult::PongRequired;
@@ -124,6 +128,7 @@ private:
         Clock::time_point ping_sent;
         std::uint64_t outstanding{0};
         std::uint64_t next_sequence{1};
+        std::uint64_t last_remote_sequence{0};
     };
 
     static std::uint64_t read_sequence(const std::vector<std::uint8_t>& payload) {
