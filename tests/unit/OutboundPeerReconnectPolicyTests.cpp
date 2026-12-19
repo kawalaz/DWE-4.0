@@ -26,11 +26,15 @@ int main() {
     const ServerID second{20};
     auto due = policy.schedule_retry(first, now);
     check(due && *due == now + 100ms, "first retry uses initial delay");
+    check(policy.scheduled_retry_count() == 1 && policy.exhausted_peer_count() == 0,
+          "policy exposes one scheduled retry and no exhausted peers");
     check(policy.retry_count(first) == 1, "first failure increments retry count");
     check(!policy.retry_due(first, now + 99ms), "retry is not due before deadline");
     check(policy.retry_due(first, now + 100ms), "retry becomes due at deadline");
     check(!policy.take_due_retry(first, now + 99ms), "early retry cannot be consumed");
     check(policy.take_due_retry(first, now + 100ms), "due retry is consumed once");
+    check(policy.scheduled_retry_count() == 0,
+          "consuming a due retry removes it from the scheduled gauge");
     check(!policy.take_due_retry(first, now + 100ms), "consumed retry cannot be dispatched twice");
 
     due = policy.schedule_retry(first, now);
@@ -39,15 +43,21 @@ int main() {
     check(due && *due == now + 400ms, "backoff is capped at maximum delay");
     check(!policy.schedule_retry(first, now), "retry budget exhaustion stops scheduling");
     check(policy.exhausted(first), "exhausted target is reported");
+    check(policy.exhausted_peer_count() == 1 && policy.scheduled_retry_count() == 0,
+          "policy exposes exhausted peers as a current gauge");
     check(policy.retry_count(first) == 3, "retry count remains bounded");
 
     auto second_due = policy.schedule_retry(second, now);
     check(second_due && *second_due == now + 100ms,
           "retry state is isolated per server");
+    check(policy.scheduled_retry_count() == 1 && policy.exhausted_peer_count() == 1,
+          "gauges aggregate independent peer retry states");
 
     policy.mark_connected(second);
     check(policy.retry_count(second) == 0 && !policy.next_attempt(second),
           "successful authentication resets retry history");
+    check(policy.scheduled_retry_count() == 0 && policy.exhausted_peer_count() == 1,
+          "authentication clears only the connected peer retry gauge");
     policy.forget(first);
     check(policy.retry_count(first) == 0 && !policy.exhausted(first),
           "forget removes scheduled and exhausted state");
