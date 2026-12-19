@@ -174,7 +174,7 @@ silently. The limiter does not distinguish channels yet.
 
 ## Tests
 
-`ctest` currently runs 22 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
+`ctest` currently runs 24 tests: crypto, packet codecs, sequence tracking, replay window, CLI parsing, reliable channel, channel manager,
 rate limiter, simulated network, UDP socket, authenticator, connection manager (cookies, login, tags, replays, limits, fuzz),
 end-to-end reliability, **security** and **resilience** scenarios on the simulator, a real-UDP flow with 25% loss per direction, the transport
 contract, and two load-generator smoke runs. Soak: `DWE_TEST_SEEDS=300 ./build/dwe_reliability_tests`.
