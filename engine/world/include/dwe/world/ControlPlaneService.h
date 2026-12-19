@@ -183,7 +183,9 @@ public:
     // Queues a TLS context swap on the I/O owner thread. The service retains
     // references immediately, so callers may release their refs after this returns.
     // true means accepted; completion is TlsContextsRotated or CommandRejected.
-    // Existing sessions remain active on their original TLS contexts.
+    // Client-context rotation schedules exact authenticated desired outbound sessions
+    // for graceful retirement after tls_rotation_grace_period; server-only rotation
+    // does not retire outbound sessions. Existing inbound sessions are not forced closed.
     bool rotate_tls_contexts(SSL_CTX* server_context, SSL_CTX* client_context);
 
     // Drains up to max_events in FIFO order. Returns immediately.
