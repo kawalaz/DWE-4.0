@@ -716,3 +716,18 @@ Design constraints:
 - The registry's one-active-session-per-`ServerID` rule means reauthentication is break-before-make per peer, not make-before-break. Inbound sessions are not retired by local service rotation; the remote desired-peer service must reconnect.
 - Exact current branch HEAD `eaa6d0d4423e84583d9ac4809dd32ca15392285f`: GitHub Actions run `50521574463` passed Linux GCC, Linux Clang, Windows MSVC, OpenSSL mTLS and GCC ASAN. Experimental GNS was skipped. No local build was run.
 - No PR or merge was created; `master` remains untouched.
+
+
+### Exact certificate replacement verification — 2026-12-19
+
+- Extended `tests/unit/OpenSslMtlsPeerRegistryTests.cpp` to generate a second peer certificate/key with the same URI SAN / ServerID identity and a distinct serial.
+- The integration fixture rotates the accepting server context to enforce a CRL revoking the old client certificate, then rotates the service client context to the replacement certificate. The loopback flow requires the replacement session to authenticate, so a reconnect using the old certificate is rejected.
+- Exact tested commit: `3346277cad2231b60f10834e43ad607e00cdd175`; GitHub Actions run `50522282552` completed successfully: Linux GCC, Linux Clang, Windows MSVC, OpenSSL mTLS and GCC ASAN all passed; experimental GNS skipped.
+- No local build was run. No PR or merge was created; master remains untouched.
+
+### Next milestone: inbound session retirement after server-context rotation
+
+- Current rotation scheduling covers authenticated desired outbound sessions only. Server-context replacement does not currently snapshot/retire established inbound sessions.
+- Next investigate and implement bounded tracking of authenticated inbound `(ServerID, SessionId)` pairs on the I/O worker. On successful server-context replacement, snapshot exact inbound session IDs and schedule graceful retirement after the configured bounded grace period. Revalidate exact sessions before retirement; never retire a replacement session accidentally.
+- Inbound peers do not have a local desired outbound retry record. The remote peer's desired-peer reconnect policy must reconnect after receiving `close_notify`; document this as coordinated peer behavior, not locally guaranteed reauthentication.
+- Add integration coverage where the accepting side rotates its server context and gracefully retires the captured inbound session, and the remote desired outbound side reconnects with its current client context. Test disconnects, overlapping rotations and bounded tracking against the manager peer limit.
