@@ -50,6 +50,51 @@ public:
   if(p!=d.size())return false;tmp.estimated_bytes=d.size();out=std::move(tmp);if(index)*index=ix;if(total)*total=all;return true;
  }
 };
+
+class ReplicationChunkAssembler {
+ struct Pending {
+  ReplicationKind kind{ReplicationKind::Snapshot};
+  std::uint32_t sequence{0};
+  std::vector<std::optional<ReplicationBatch>> chunks;
+  std::size_t bytes{0};
+  std::chrono::steady_clock::time_point created{};
+ };
+ std::unordered_map<std::uint32_t,Pending> pending_;
+ std::size_t max_pending_{8},max_bytes_{2u<<20},pending_bytes_{0};
+ std::chrono::milliseconds timeout_{1000};
+public:
+ explicit ReplicationChunkAssembler(std::size_t max_pending=8,std::size_t max_bytes=2u<<20,
+   std::chrono::milliseconds timeout=std::chrono::milliseconds(1000))
+  :max_pending_(std::max<std::size_t>(1,max_pending)),max_bytes_(std::max<std::size_t>(dwe::core::kMaxChannelDataSize,max_bytes)),timeout_(timeout){}
+ void expire(std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now()){
+  for(auto i=pending_.begin();i!=pending_.end();){if(now-i->second.created>=timeout_){pending_bytes_-=i->second.bytes;i=pending_.erase(i);}else ++i;}
+ }
+ // Returns a complete batch only after every chunk has arrived. Invalid, inconsistent,
+ // duplicate-conflicting, oversized, or timed-out input is rejected without partial delivery.
+ std::optional<ReplicationBatch> accept(std::span<const std::uint8_t> wire,
+   std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now()){
+  expire(now);ReplicationBatch part;std::uint16_t index=0,total=0;
+  if(!BinaryReplicationCodec::decode(wire,part,&index,&total))return std::nullopt;
+  auto it=pending_.find(part.sequence);
+  if(it==pending_.end()){
+   if(pending_.size()>=max_pending_||wire.size()>max_bytes_-pending_bytes_)return std::nullopt;
+   Pending p;p.kind=part.kind;p.sequence=part.sequence;p.chunks.resize(total);p.created=now;
+   it=pending_.emplace(part.sequence,std::move(p)).first;
+  }
+  auto& p=it->second;
+  if(p.kind!=part.kind||p.chunks.size()!=total||p.bytes>max_bytes_-pending_bytes_+p.bytes||wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
+  if(p.chunks[index])return std::nullopt;
+  if(wire.size()>max_bytes_-pending_bytes_){pending_bytes_-=p.bytes;pending_.erase(it);return std::nullopt;}
+  p.bytes+=wire.size();pending_bytes_+=wire.size();p.chunks[index]=std::move(part);
+  for(const auto& c:p.chunks)if(!c)return std::nullopt;
+  ReplicationBatch result;result.kind=p.kind;result.sequence=p.sequence;
+  for(auto& c:p.chunks){result.entities.insert(result.entities.end(),c->entities.begin(),c->entities.end());result.despawns.insert(result.despawns.end(),c->despawns.begin(),c->despawns.end());result.estimated_bytes+=c->estimated_bytes;}
+  pending_bytes_-=p.bytes;pending_.erase(it);return result;
+ }
+ std::size_t pending_batches()const noexcept{return pending_.size();}
+ std::size_t pending_bytes()const noexcept{return pending_bytes_;}
+};
+
 class ReplicationOutbox {
  struct Client{std::array<std::deque<std::vector<std::uint8_t>>,4>q;double rate{0},burst{0},tokens{0};std::size_t queued_bytes{0},max_queued_bytes{4u<<20};std::chrono::steady_clock::time_point last{};};
  std::unordered_map<std::uint64_t,Client>clients_;
