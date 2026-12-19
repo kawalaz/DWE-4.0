@@ -178,13 +178,20 @@ int main() {
     for (const auto& chunk : delayed_chunks)
         check(server.send(client.session_id(), ChannelId::WorldSync, chunk) == SendStatus::Ok,
               "server queues delayed pre-resync delta after replacement snapshot");
+    bool delayed_delta_delivered = false;
+    RegionReplicationReceiveStatus delayed_delta_status =
+        RegionReplicationReceiveStatus::PendingOrRejected;
     check(pump_until(server, client, [&] {
         std::vector<ChannelMessage> delivered;
         client.drain_delivered(delivered);
-        for (const auto& message : delivered) receiver.accept(message, apply);
-        return receiver.last_applied_sequence() == replacement_sequence;
-    }), "client drains delayed delta without changing replacement baseline");
-    check(receiver.last_applied_sequence() == replacement_sequence &&
+        for (const auto& message : delivered) {
+            delayed_delta_delivered = true;
+            delayed_delta_status = receiver.accept(message, apply);
+        }
+        return delayed_delta_delivered;
+    }), "client receives delayed pre-resync delta");
+    check(delayed_delta_status == RegionReplicationReceiveStatus::PendingOrRejected &&
+          receiver.last_applied_sequence() == replacement_sequence &&
           applied_batches == 3 &&
           client_world.at(entity_id.value).state.position.x == 25.0,
           "delayed stale delta is rejected without applying stale world state");
@@ -233,7 +240,7 @@ int main() {
     check(unacknowledged_delta.complete(), "next delta is sent after replacement snapshot ACK");
     check(pump_until(server, client, [&] {
         consume();
-        return applied_batches == 4;
+        return applied_batches == 5;
     }), "client applies delta whose application ACK will be withheld");
     const auto timed_out_sequence = receiver.last_applied_sequence();
     const auto recovered = coordinator.poll_timeouts(
@@ -241,7 +248,7 @@ int main() {
     check(recovered == 1, "application ACK timeout triggers automatic snapshot recovery");
     check(pump_until(server, client, [&] {
         consume();
-        return applied_batches == 5;
+        return applied_batches == 6;
     }), "client applies timeout-triggered replacement snapshot");
     check(receiver.last_applied_sequence() > timed_out_sequence,
           "timeout recovery advances the application sequence");
