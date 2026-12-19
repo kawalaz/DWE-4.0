@@ -477,3 +477,15 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Latest implementation commits: `9229c6a79d1dbbde1e2190d51361ad1b24d21ab4`, `f4c341985cabd5faaeb1fac9243fdaa1438e5a89`, `7928aa780ee3e1f8694e70c2f3bfd3ece082a547`, `995a9f6fae84e9546eec50dc1b7e371e318c17e4`, `d50a03750016c00aca61e6967da429982c4831ea`, `162c2921421b3a0fbb1ba02d9175dfc4e2f59d71`, `8769104e0379db81d207214413553d742a6a3dc6`.
 - Exact-head CI for the new event changes is not yet verified. No local build was run. No PR or merge was created.
 - Next: integrate the existing `OutboundPeerReconnectPolicy` into `ControlPlaneService`, retaining desired outbound endpoint configuration and session-to-ServerID ownership only on the I/O thread; retry only events marked retryable and reset state on outbound `PeerAuthenticated`.
+
+
+### ControlPlaneService reconnect integration (2026-12-19)
+- `ControlPlaneServiceLimits` now carries `OutboundPeerReconnectLimits`; invalid retry settings reject service startup.
+- A successful `connect_peer()` command registers a bounded desired outbound endpoint keyed by `ServerID`. Desired endpoints and active outbound session IDs are owned exclusively by the service I/O thread.
+- Authenticated outbound `PeerDisconnected` events schedule capped exponential retry with deterministic bounded jitter. Successful outbound `PeerAuthenticated` resets retry history. Pre-authentication `PeerConnectFailed` schedules a retry only when the manager marks the failure retryable.
+- Immediate TCP connect errors and temporary peer-capacity exhaustion are classified retryable; invalid TLS context, TLS handshake/protocol errors, and identity mismatch are permanent. TLS handshake timeout and in-progress TCP connect timeout are retryable.
+- Automatic retries are consumed once on the I/O thread; immediate retry failures schedule the next backoff. Desired peer count is bounded by `max_peers`, and the set is cleared on shutdown. There is not yet a per-peer remove/disable API; service stop clears all desired peers.
+- Added a loopback mTLS service test that authenticates an outbound desired peer, closes the acceptor, observes disconnect/registry cleanup, restores the listener, and verifies automatic redial plus reauthentication.
+- Latest implementation commits include `37a2b995b7097f6c858878c4aae2325d6ed5f1ab`, `d7322cab5dff57b824abaec7fbb42a026bc912e4`, `24597c7346209d58e241e2b050492956afcda172`, `a53f98258b5a17a92acab9a0492e8ebd1cce37ba`, `13e2df97f1a448be522e55e059de4e5000ea7b79`, `5a684d2c80025f62663f55356384c08b01a1e895`.
+- Exact-head CI is pending; no local build was run. No PR or merge was created.
+- Next review: validate reconnect integration under exact-head CI, add retry exhaustion/permanent-failure coverage if needed, and review how the host configures/removes desired peers before moving to service health/supervision.
