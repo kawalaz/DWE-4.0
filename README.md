@@ -285,7 +285,7 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Next
 
-Next: implement state serialization and transfer for region handoff, then add authenticated inter-server control-plane messages and durable ownership fencing. The current directory is only an in-process routing primitive. Still open: fragmentation, congestion control, channel-priority limiting, an authenticated key exchange (or a verified GNS transport), and validated CI runs on MSVC/Linux.
+Next: implement the TCP accept/connect runtime around the OpenSSL mTLS contexts and bounded stream codec, then add real two-process certificate/handshake tests, deadlines and backpressure. Certificate revocation/rotation policy and durable ownership fencing remain open; the current region directory is still only an in-process routing primitive. The DWEP gameplay data plane still needs its own vetted encryption/authenticated key exchange.
 
 ### Optional OpenSSL mTLS adapter
 
