@@ -107,11 +107,17 @@ bool ControlPlaneService::start() {
         return false;
     }
 
+    started_at_ = std::chrono::steady_clock::now();
+    stopped_at_ = {};
+    worker_failure_message_.clear();
+    published_desired_peers_ = 0;
+    published_active_desired_peers_ = 0;
     started_ = true;
     try {
         worker_ = std::thread(&ControlPlaneService::run, this);
     } catch (...) {
         started_ = false;
+        stopped_at_ = started_at_;
         return false;
     }
     return true;
@@ -139,6 +145,30 @@ void ControlPlaneService::stop() noexcept {
 bool ControlPlaneService::running() const noexcept {
     std::lock_guard lock(mutex_);
     return started_ && !stopping_ && !worker_exited_;
+}
+
+ControlPlaneServiceHealth ControlPlaneService::health() const {
+    std::lock_guard lock(mutex_);
+    ControlPlaneServiceHealth snapshot;
+    snapshot.started = started_;
+    snapshot.stopping = stopping_;
+    snapshot.stopped = stopped_;
+    snapshot.worker_exited = worker_exited_;
+    snapshot.worker_failed = !worker_failure_message_.empty();
+    snapshot.queued_commands = commands_.size();
+    snapshot.pending_commands = pending_command_count_;
+    snapshot.pending_command_bytes = pending_command_bytes_;
+    snapshot.queued_events = events_.size();
+    snapshot.pending_event_bytes = pending_event_bytes_;
+    snapshot.desired_peers = published_desired_peers_;
+    snapshot.active_desired_peers = published_active_desired_peers_;
+    snapshot.failure_message = worker_failure_message_;
+    const auto end = stopped_at_ != std::chrono::steady_clock::time_point{}
+        ? stopped_at_ : std::chrono::steady_clock::now();
+    if (started_at_ != std::chrono::steady_clock::time_point{} && end >= started_at_)
+        snapshot.uptime = std::chrono::duration_cast<std::chrono::milliseconds>(
+            end - started_at_);
+    return snapshot;
 }
 
 std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept {
@@ -366,6 +396,12 @@ void ControlPlaneService::run() noexcept {
                 }
             }
 
+            {
+                std::lock_guard lock(mutex_);
+                published_desired_peers_ = desired_peers_.size();
+                published_active_desired_peers_ = desired_sessions_.size();
+            }
+
             bool may_poll = false;
             {
                 std::lock_guard lock(mutex_);
@@ -489,10 +525,16 @@ void ControlPlaneService::run() noexcept {
 
     {
         std::lock_guard lock(mutex_);
+        published_desired_peers_ = 0;
+        published_active_desired_peers_ = 0;
+        stopped_at_ = std::chrono::steady_clock::now();
+        if (worker_failed)
+            worker_failure_message_ =
+                "control-plane I/O worker stopped after an internal exception";
         if (worker_failed && events_.size() < service_limits_.event_capacity) {
             ControlPlaneServiceEvent failure;
             failure.kind = ControlPlaneServiceEventKind::WorkerFailed;
-            failure.message = "control-plane I/O worker stopped after an internal exception";
+            failure.message = worker_failure_message_;
             const auto bytes = event_bytes(failure);
             if (bytes <= service_limits_.max_event_bytes - pending_event_bytes_) {
                 pending_event_bytes_ += bytes;
