@@ -865,3 +865,11 @@ Design constraints:
   online or that the paginated scan was a global snapshot.
 - Commit sequence: `584c49313cc9ebfd269e45f0bfef2d81ab7f4ed0`,
   `c84b6df28c0ef395c5ace2c13a409ad70d862265`. CI pending; no local build run.
+
+## 2026-12-19 update — region-serving admission gate
+
+The startup routing readiness milestone now has a host-facing helper in `engine/world/include/dwe/world/RegionRoutingAdmissionGate.h`. `RegionRoutingAdmissionGate::can_serve_region(region, local_server, expected_epoch)` fails closed until `RegionRoutingBootstrap::status().ready()`, then requires a known route with `Active` status, matching local owner, and exact ownership epoch. It rejects unknown routes, offline owners, migration-in-progress routes, non-owners, and stale/future epochs.
+
+This is an explicit host integration point, not automatic wiring into the UDP listener, player sessions, or simulation scheduler. The host must call it at every region-serving/admission boundary and independently enforce epoch fencing for every authoritative mutation, including in-flight work. It does not by itself provide global consistency, durable authority, or distributed consensus.
+
+Tests were added to `tests/unit/RegionMigrationCoordinatorTests.cpp` for pre-start/reconciling/ready/failed bootstrap states, owner and epoch mismatch, migration state, and offline owner behavior. CI has not yet run for this new admission-gate change. Branch remains `feature/mtls-control-plane-service`; no PR or merge was created and `master` was not changed.
