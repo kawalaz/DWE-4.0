@@ -226,6 +226,7 @@ private:
     struct PendingTlsRetirement {
         dwe::core::SessionId session{0};
         std::chrono::steady_clock::time_point deadline{};
+        ServerID server{};
     };
     struct RotateContextsCommand {
         SSL_CTX* server_context{nullptr};
