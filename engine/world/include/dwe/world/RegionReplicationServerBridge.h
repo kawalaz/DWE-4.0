@@ -45,10 +45,16 @@ inline RegionReplicationPublishResult queue_region_replication_batch(
                 return false;
             }
 
-            auto chunks = BinaryReplicationCodec::encode(
-                result.batch,
-                dwe::core::kMaxChannelDataSize -
-                    kRegionReplicationEnvelopeHeaderSize);
+            std::vector<std::vector<std::uint8_t>> chunks;
+            try {
+                chunks = BinaryReplicationCodec::encode(
+                    result.batch,
+                    dwe::core::kMaxChannelDataSize -
+                        kRegionReplicationEnvelopeHeaderSize);
+            } catch (...) {
+                region_replication.discard_uncommitted(client, result.batch);
+                throw;
+            }
             result.send.total_chunks = chunks.size();
 
             std::vector<std::vector<std::uint8_t>> envelopes;
@@ -57,6 +63,7 @@ inline RegionReplicationPublishResult queue_region_replication_batch(
                 std::vector<std::uint8_t> envelope;
                 if (!RegionReplicationEnvelopeCodec::encode(
                         authorized_region, authorized_epoch, chunk, envelope)) {
+                    region_replication.discard_uncommitted(client, result.batch);
                     result.send.status = dwe::network::SendStatus::Failed;
                     return false;
                 }
