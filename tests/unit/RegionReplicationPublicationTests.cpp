@@ -107,6 +107,32 @@ int main() {
     check(migration.abort_migration({800}, {81}, 1),
           "abort migration restores source authority");
 
+
+    check(migration.begin_migration({800}, {81}, {82}, 1),
+          "begin migration before authority publication");
+    check(migration.commit_migration({800}, {81}, {82}, 1),
+          "commit authority lease before client update");
+    std::vector<std::uint8_t> authority_wire;
+    const auto stale_owner_update = publish_region_authority_update(
+        gate, {800}, {81}, 2, [&](std::span<const std::uint8_t> wire) {
+            authority_wire.assign(wire.begin(), wire.end());
+            return dwe::network::SendStatus::Ok;
+        });
+    check(stale_owner_update == dwe::network::SendStatus::Failed && authority_wire.empty(),
+          "former owner cannot publish authority update after lease transfer");
+
+    std::vector<std::uint8_t> published_updates;
+    const auto update_status = publish_region_authority_update(
+        gate, {800}, {82}, 2, [&](std::span<const std::uint8_t> wire) {
+            published_updates.assign(wire.begin(), wire.end());
+            return dwe::network::SendStatus::Ok;
+        });
+    RegionAuthorityUpdate published;
+    check(update_status == dwe::network::SendStatus::Ok &&
+          RegionAuthorityUpdateCodec::decode(published_updates, published) &&
+          published.region == RegionID{800} && published.ownership_epoch == 2,
+          "new owner publishes DWLU only after committed lease transfer");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region replication publication tests: PASS\n";
     return failures ? 1 : 0;
