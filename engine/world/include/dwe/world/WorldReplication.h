@@ -97,6 +97,12 @@ public:
  bool add_client(ClientID id,Vec3 p,double d){if(!id||!valid_position(p)||!std::isfinite(d)||d<0)return false;clients_[id.value]={p,d,false,0,0,{}};return true;}
  bool update_client(ClientID id,Vec3 p,double d){auto i=clients_.find(id.value);if(i==clients_.end()||!valid_position(p)||!std::isfinite(d)||d<0)return false;i->second.position=p;i->second.view_distance=d;return true;}
  bool remove_client(ClientID id){return clients_.erase(id.value)!=0;}
+ // Invalidates the client's replication baseline without resetting its monotonic sequence.
+ // The next build() is a full snapshot, suitable for application-level resynchronization.
+ bool force_snapshot(ClientID id){
+  auto i=clients_.find(id.value);if(i==clients_.end())return false;
+  i->second.initialized=false;i->second.revisions.clear();return true;
+ }
  // build() is non-committing: call commit() only after every encoded chunk has been accepted
  // by the transport's channel queue. If sending is rejected, build() can be retried safely.
  ReplicationBatch build(ClientID id,const EntityRegistry&entities,const SpatialHashGrid&spatial){
