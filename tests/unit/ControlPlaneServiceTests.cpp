@@ -40,9 +40,26 @@ int main() {
     dwe::world::ControlPlaneService service(make_manager());
     check(service.start(), "service starts with a valid manager and resource budget");
     check(service.running(), "service reports running after start");
+    const auto running_health = service.health();
+    check(running_health.started && !running_health.stopping &&
+          !running_health.worker_exited && !running_health.worker_failed,
+          "health snapshot reports healthy running worker");
+    check(running_health.queued_commands == 0 &&
+          running_health.pending_commands == 0 &&
+          running_health.queued_events == 0,
+          "health snapshot starts with empty bounded queues");
     check(!service.start(), "service rejects a duplicate start");
     service.stop();
     check(!service.running(), "service reports stopped after join");
+    const auto stopped_health = service.health();
+    check(stopped_health.started && stopped_health.stopped &&
+          stopped_health.worker_exited && !stopped_health.worker_failed,
+          "health snapshot reports clean terminal shutdown");
+    check(stopped_health.pending_commands == 0 &&
+          stopped_health.queued_commands == 0,
+          "health snapshot reports empty command queue after stop");
+    check(stopped_health.uptime.count() >= 0,
+          "health snapshot exposes non-negative service uptime");
     check(!service.start(), "stopped service is terminal and cannot restart");
 
     dwe::world::ControlPlaneService removal_validation(make_manager());
