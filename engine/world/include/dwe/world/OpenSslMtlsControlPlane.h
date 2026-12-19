@@ -1,0 +1,96 @@
+#pragma once
+
+#include "dwe/world/OpenSslMtlsControlChannel.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace dwe::world {
+
+struct OpenSslMtlsControlPlaneLimits {
+    OpenSslMtlsControlChannelLimits channel{};
+    std::size_t max_peers{256};
+    std::size_t max_accepts_per_poll{16};
+    std::size_t max_events_per_poll{256};
+    std::size_t max_event_bytes_per_poll{4u * 1024u * 1024u};
+    std::size_t max_global_pending_bytes{64u * 1024u * 1024u};
+    std::chrono::milliseconds handshake_timeout{std::chrono::seconds(10)};
+};
+
+enum class ControlPlaneEventKind : std::uint8_t {
+    PeerAuthenticated,
+    FrameReceived,
+    PeerDisconnected
+};
+
+struct ControlPlaneEvent {
+    ControlPlaneEventKind kind{ControlPlaneEventKind::FrameReceived};
+    dwe::core::SessionId session{0};
+    ServerID server{};
+    ServerControlFrame frame{};
+};
+
+struct ControlPlanePollResult {
+    std::size_t accepted{0};
+    std::size_t authenticated{0};
+    std::size_t received_frames{0};
+    std::size_t disconnected{0};
+    std::size_t rejected{0};
+};
+
+// Server-side TCP listener and bounded multi-peer mTLS control-plane owner.
+// All methods are serialized on one dedicated control-plane I/O thread; never call
+// poll/queue/close from the world simulation thread. The SSL_CTX, registry and
+// identity map are caller-owned and must outlive this object.
+class OpenSslMtlsControlPlane {
+public:
+    OpenSslMtlsControlPlane(SSL_CTX* server_context,
+                            OpenSslMtlsPeerRegistry& registry,
+                            const MtlsServerIdentityMap& identities,
+                            OpenSslMtlsControlPlaneLimits limits = {});
+    ~OpenSslMtlsControlPlane();
+
+    OpenSslMtlsControlPlane(const OpenSslMtlsControlPlane&) = delete;
+    OpenSslMtlsControlPlane& operator=(const OpenSslMtlsControlPlane&) = delete;
+
+    bool listen(const std::string& address, std::uint16_t port, int backlog = 128,
+                std::string* error = nullptr);
+    ControlPlanePollResult poll(std::vector<ControlPlaneEvent>& events);
+    bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
+    void close() noexcept;
+
+    bool listening() const noexcept { return listener_.is_open(); }
+    std::size_t peer_count() const noexcept { return peers_.size(); }
+    std::size_t authenticated_peer_count() const noexcept;
+    std::size_t queued_bytes() const noexcept;
+
+private:
+    struct Peer {
+        std::unique_ptr<OpenSslMtlsControlChannel> channel;
+        std::chrono::steady_clock::time_point accepted_at;
+        bool authenticated{false};
+        ServerID server{};
+    };
+
+    dwe::core::SessionId allocate_session() noexcept;
+    bool has_event_capacity(const std::vector<ControlPlaneEvent>& events,
+                            std::size_t bytes_used) const noexcept;
+    void disconnect_peer(dwe::core::SessionId session,
+                         std::vector<ControlPlaneEvent>& events,
+                         ControlPlanePollResult& result);
+
+    SSL_CTX* context_{nullptr};
+    OpenSslMtlsPeerRegistry& registry_;
+    const MtlsServerIdentityMap& identities_;
+    OpenSslMtlsControlPlaneLimits limits_;
+    dwe::network::TcpSocket listener_;
+    std::unordered_map<dwe::core::SessionId, Peer> peers_;
+    dwe::core::SessionId next_session_{1};
+};
+
+} // namespace dwe::world
