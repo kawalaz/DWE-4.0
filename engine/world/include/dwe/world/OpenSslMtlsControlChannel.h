@@ -53,6 +53,7 @@ public:
 
     bool valid() const noexcept { return connection_.valid(); }
     bool handshake_complete() const noexcept { return connection_.handshake_complete(); }
+    SSL* native_ssl() noexcept { return connection_.native_ssl(); }
     MtlsIoResult advance_handshake() { return connection_.advance_handshake(); }
     bool bind_authenticated_peer(OpenSslMtlsPeerRegistry& registry,
                                  dwe::core::SessionId session,
