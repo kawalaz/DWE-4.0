@@ -605,7 +605,7 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 
 - Added `ControlPlaneFailureReason` to outbound pre-authentication failure events: TCP connect/timeout, TLS handshake/timeout, certificate verification, peer certificate policy, peer identity, protocol, transport closure, resource limit, and unknown.
 - `MtlsIoResult` captures the OpenSSL SSL error class, OpenSSL error-queue code, native socket error, and X.509 verification result before the TLS connection is closed.
-- The manager propagates bounded failure details through `PeerConnectFailed`; identity mismatch reports `PeerIdentity` with diagnostic text. Authenticated `PeerDisconnected` events also preserve protocol/transport removal reasons where known, so peer health distinguishes those causes from a generic remote disconnect.
+- The manager propagates bounded failure details through `PeerConnectFailed`; identity mismatch reports `PeerIdentity` with diagnostic text. Authenticated `PeerDisconnected` events also preserve protocol/transport removal reasons where known, so peer health distinguishes those causes from a generic remote disconnect. Heartbeat timeout is a distinct reason; authenticated protocol violations are not automatically retried, while transient transport loss remains retryable.
 - `ControlPlaneService` carries these details into its event stream and per-peer health snapshot, retaining immediate dial rejection messages as well.
 - Added an integration assertion for structured outbound identity-mismatch diagnostics.
 - Diagnostic fields contain codes and bounded text only; no certificate/private-key material is exposed. Exact-head CI is pending; no local build was run.
