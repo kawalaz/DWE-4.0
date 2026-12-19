@@ -412,3 +412,15 @@ commit() rejects any sequence at or below the last committed sequence. Thus a ne
 The replication unit tests cover a complete client baseline lifecycle: the first batch is a snapshot, a changed entity is emitted in a delta, and a rejected outbox admission leaves the committed revision baseline unchanged. Retrying rebuilds the same sequence and includes the still-uncommitted entity revision. Once the retry is admitted, an unchanged entity produces no redundant update. Removing an entity produces a despawn delta; after that delta is committed, the despawn is not repeated. Forcing a snapshot invalidates the baseline and causes the next build to emit a fresh snapshot with the next sequence, without restoring entities that no longer exist.
 
 These are ReplicationManager and bounded outbox unit-level guarantees. They do not prove remote client application, packet delivery, or atomic world snapshotting against concurrent mutations. The host must continue to serialize world mutations, build, enqueue, and commit on its replication owner thread.
+
+
+## Client sequence baseline after same-epoch resynchronization
+
+The client receiver accepts a newer complete snapshot even when it is already
+initialized. That snapshot replaces the prior application baseline and advances the
+last-applied sequence. Any delayed delta at or below that sequence is rejected, and
+normal delta processing resumes only with the next contiguous sequence. The unit
+regression covers a gap after an established baseline, a replacement snapshot, a
+stale pre-resync delta, and the next valid delta. This protects the receiver's sequence
+state; atomic replacement of the host's actual world state remains the responsibility
+of the application callback.
