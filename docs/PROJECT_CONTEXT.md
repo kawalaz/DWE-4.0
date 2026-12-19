@@ -615,6 +615,6 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 
 - Added optional `OpenSslMtlsConfig::revocation_list_file`. When set, the PEM CRL bundle is loaded into the SSL context's certificate store and OpenSSL CRL checking is enabled for the verified chain (`X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL`).
 - CRL loading or verification-policy setup failure rejects context configuration; a certificate listed in the applicable signed CRL is rejected during TLS handshake. Empty CRL path preserves the prior trust-chain-only behavior, so deployments requiring revocation must configure the CRL on both client and server contexts.
-- Added test-side CA-signed CRL generation and a mutual-TLS handshake test that verifies a revoked peer certificate is rejected.
+- Added test-side CA-signed CRL generation, a mutual-TLS handshake test that verifies a revoked peer certificate is rejected, and a missing-CRL test proving required revocation data cannot silently fall back to trust-only validation.
 - OCSP, live CRL/context reload, and automatic termination of already-authenticated sessions are not implemented. CRL freshness/distribution and coordinated context replacement remain host/deployment responsibilities.
 - Exact-head CI for this milestone is pending. No local build was run. No PR or merge was created; `master` remains untouched.
