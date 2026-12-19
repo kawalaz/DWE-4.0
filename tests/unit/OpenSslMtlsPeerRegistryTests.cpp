@@ -1245,6 +1245,111 @@ int main() {
             if (server_tls) SSL_free(server_tls);
             if (client_tls) SSL_free(client_tls);
         }
+        // Verify server-context rotation captures and gracefully retires authenticated
+        // inbound sessions, while the remote desired outbound peer reconnects with a
+        // replacement client certificate.
+        {
+            OpenSslMtlsPeerRegistry inbound_registry(4);
+            OpenSslMtlsPeerRegistry remote_registry(4);
+            const MtlsServerIdentityMap inbound_identities{
+                {"spiffe://dwe/server/10", ServerID{10}}};
+            OpenSslMtlsControlPlaneLimits rotation_limits;
+            rotation_limits.max_peers = 4;
+            rotation_limits.max_accepts_per_poll = 4;
+            rotation_limits.max_events_per_poll = 16;
+            rotation_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+            rotation_limits.max_global_pending_bytes = 4u * 1024u * 1024u;
+
+            auto inbound_manager = std::make_unique<OpenSslMtlsControlPlane>(
+                server_context, client_context, inbound_registry,
+                inbound_identities, rotation_limits);
+            std::string inbound_listen_error;
+            check(inbound_manager->listen("127.0.0.1", 0, 16, &inbound_listen_error),
+                  "listen before starting inbound TLS rotation service");
+            const auto inbound_port = inbound_manager->listening_port();
+
+            ControlPlaneServiceLimits inbound_limits;
+            inbound_limits.tls_rotation_grace_period = std::chrono::milliseconds(20);
+            ControlPlaneService inbound_service(
+                std::move(inbound_manager), inbound_limits, rotation_limits);
+            check(inbound_service.start(), "start inbound TLS rotation service");
+
+            auto remote_manager = std::make_unique<OpenSslMtlsControlPlane>(
+                nullptr, client_context, remote_registry,
+                inbound_identities, rotation_limits);
+            ControlPlaneService remote_service(
+                std::move(remote_manager), inbound_limits, rotation_limits);
+            check(remote_service.start(), "start remote desired outbound TLS service");
+            check(inbound_port != 0 &&
+                  remote_service.connect_peer("127.0.0.1", inbound_port,
+                                               ServerID{10}, "localhost"),
+                  "connect remote desired peer to inbound rotation service");
+
+            int inbound_authentications = 0;
+            int remote_authentications = 0;
+            for (int attempt = 0; attempt < 10000 &&
+                 (inbound_authentications == 0 || remote_authentications == 0); ++attempt) {
+                for (const auto& event : inbound_service.drain_events(128))
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                        ++inbound_authentications;
+                for (const auto& event : remote_service.drain_events(128))
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                        ++remote_authentications;
+                if (inbound_authentications == 0 || remote_authentications == 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            check(inbound_authentications == 1 && remote_authentications == 1 &&
+                  inbound_registry.size() == 1 && remote_registry.size() == 1,
+                  "both services authenticate the initial inbound/outbound session");
+
+            check(inbound_service.rotate_tls_contexts(rotated_server_context, nullptr),
+                  "rotate inbound service server context and schedule inbound retirement");
+            check(remote_service.rotate_tls_contexts(nullptr, rotated_client_context),
+                  "rotate remote client context to replacement certificate");
+
+            bool inbound_rotation_reported = false;
+            bool remote_rotation_reported = false;
+            bool inbound_retired = false;
+            bool remote_retired = false;
+            for (int attempt = 0; attempt < 10000 &&
+                 (inbound_authentications < 2 || remote_authentications < 2 ||
+                  !inbound_retired || !remote_retired); ++attempt) {
+                for (const auto& event : inbound_service.drain_events(128)) {
+                    if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                        event.message.find("1 inbound authenticated session") != std::string::npos)
+                        inbound_rotation_reported = true;
+                    if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
+                        inbound_retired = true;
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                        ++inbound_authentications;
+                }
+                for (const auto& event : remote_service.drain_events(128)) {
+                    if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                        event.message.find("1 outbound") != std::string::npos)
+                        remote_rotation_reported = true;
+                    if (event.kind == ControlPlaneServiceEventKind::PeerRetired)
+                        remote_retired = true;
+                    if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated)
+                        ++remote_authentications;
+                }
+                if (inbound_authentications < 2 || remote_authentications < 2 ||
+                    !inbound_retired || !remote_retired)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            check(inbound_rotation_reported && inbound_retired,
+                  "server-context rotation schedules and completes graceful inbound retirement");
+            check(remote_rotation_reported && remote_retired,
+                  "remote client-context rotation gracefully retires its exact outbound session");
+            check(inbound_authentications >= 2 && remote_authentications >= 2 &&
+                  inbound_registry.size() == 1 && remote_registry.size() == 1,
+                  "remote desired peer reconnects with replacement certificate after inbound retirement");
+
+            remote_service.stop();
+            inbound_service.stop();
+            check(inbound_registry.size() == 0 && remote_registry.size() == 0,
+                  "inbound and outbound rotation services release sessions on shutdown");
+        }
+
         if (server_context) SSL_CTX_free(server_context);
         if (client_context) SSL_CTX_free(client_context);
         if (rotated_server_context) SSL_CTX_free(rotated_server_context);
