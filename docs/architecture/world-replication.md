@@ -1,3 +1,19 @@
+### Server-coordinated resync over loopback UDP
+
+The replication transport integration test now exercises the complete application
+resync exchange over the authenticated loopback UDP session: after an established
+snapshot and delta baseline, the client sends a Control-channel `ResyncRequest`,
+the server-side `ReplicationSessionCoordinator` replaces the pending delivery with
+a fresh snapshot, and the client applies that snapshot. The test then injects a delayed
+pre-resync delta and verifies that it cannot roll back the receiver's sequence baseline
+or mutate the client world. After the replacement snapshot is application-ACKed, the
+server sends the next contiguous delta and the client applies it successfully.
+
+This verifies the coordinator, Control-channel request handling, reliable-ordered
+WorldSync delivery, and receiver baseline behavior together in a loopback integration
+fixture. It remains an in-process server/client test: it does not establish production
+host wiring, cross-process authority persistence, or durable exactly-once delivery.
+
 ## Inter-server handoff transport (0.9.0)
 
 `RegionHandoffWire.h` defines the DWHT v1 application envelope for region handoff control traffic. It carries a transfer ID, authenticated sender/target server identities, region ID, source ownership epoch, message sequence and a strictly bounded kind-specific payload. Supported messages are Manifest, SnapshotChunk, FinalDelta, Ack, Nack, Abort and Status. The codec rejects unknown versions/kinds, non-zero reserved flags, zero identities/epochs/sequences, inconsistent lengths, malformed fixed-width control payloads, out-of-range chunk indexes and frames exceeding the DWEP application-message limit.
