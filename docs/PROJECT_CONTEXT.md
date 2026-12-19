@@ -618,3 +618,35 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added test-side CA-signed CRL generation, a mutual-TLS handshake test that verifies a revoked peer certificate is rejected, and a missing-CRL test proving required revocation data cannot silently fall back to trust-only validation.
 - OCSP, live CRL/context reload, and automatic termination of already-authenticated sessions are not implemented. CRL freshness/distribution and coordinated context replacement remain host/deployment responsibilities.
 - Exact-head CI for this milestone is pending. No local build was run. No PR or merge was created; `master` remains untouched.
+
+
+---
+
+## Repository update — 2026-12-19 (TLS context rotation verified)
+
+This update supersedes the earlier CRL and TLS-context-rotation CI status notes above.
+
+- Current working branch: `feature/mtls-control-plane-service`.
+- Branch head before this documentation update: `2cec38b21cb9c5fa5be8edce6f03b46d7435dad6`.
+- `master` was rechecked at `99c5bc7713e5ef9aa064345d00d0015f0228f35c`; no master changes were made.
+- CRL revocation implementation exact-head CI passed all five required jobs on commit `3b54a42f0938e28a9928a8ad598c98b2b1144968` (run #50516238299); experimental GNS was skipped.
+- TLS context rotation is implemented in `OpenSslMtlsControlPlane::rotate_contexts` and exposed asynchronously through `ControlPlaneService::rotate_tls_contexts`.
+- Context replacement validates the supplied server/client contexts, retains OpenSSL references safely, supports partial rotation (null preserves that direction), and runs on the control-plane I/O owner thread. Existing TLS sessions remain on their original contexts; future handshakes use the replacements.
+- The service emits `TlsContextsRotated` on success and `CommandRejected` on failure. Contexts must be fully configured before publication and should be treated as immutable after publication.
+- Relevant implementation/tests: `OpenSslMtlsControlPlane.h/.cpp`, `ControlPlaneService.h/.cpp`, `OpenSslMtlsControlPlaneTests.cpp`, `ControlPlaneServiceTests.cpp`, and `docs/architecture/inter-server-control-plane.md`.
+- Manager rotation CI run #50516715174 passed all five required jobs. Service/partial-rotation exact-head run #50516991968 passed all five required jobs. Documentation-head run #50516996026 also passed all five required jobs. Experimental GNS was skipped in these runs.
+- No local build was run. No PR was created and no merge was performed.
+
+### Next milestone: controlled session retirement after TLS context rotation
+
+The next task is to design and implement bounded, coordinated reauthentication/retirement of existing peer sessions after a context rotation. It is not implemented yet.
+
+Design constraints:
+1. Keep all manager/session mutation on the control-plane I/O owner thread.
+2. Avoid duplicate authenticated sessions for one ServerID while a replacement session is being established.
+3. For outbound desired peers, coordinate redial with the existing reconnect policy and distinguish planned rotation from transient failure.
+4. For inbound peers, provide a bounded graceful-close path and rely on the remote peer's desired-peer reconnect policy; do not assume the inbound side can force the remote to reconnect.
+5. Define whether rotation applies immediately or after a grace period, how deadlines are measured, and what happens when replacement authentication fails.
+6. Keep existing sessions available during the grace period; after deadline, retire old sessions without exceeding peer/event/command memory limits.
+7. Test successful reauthentication, failed replacement, timeout, repeated rotation, peer removal during rotation, and shutdown races.
+8. Do not claim atomic fleet-wide certificate rollover, zero-downtime rotation, or forced inbound reauthentication. Those require coordination/protocol support beyond local context swapping.
