@@ -1067,3 +1067,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The contract assumes serialized replication production. It does not solve concurrent
   batch reservation or partial direct-transport chunk delivery. Architecture documentation commit: `e7e3e68061369cdb7061f65172a2c0efe1cd155c`. Exact-head CI is pending;
   no local build was run. No PR or merge; `master` remains untouched.
+
+### Replication sequence rollback — encoding failure regression
+
+- Extended `tests/unit/ReplicationWireTests.cpp` to exercise a queued batch whose entity transform is outside the DWEP quantization range. The codec throws before any packet reaches the outbox; the test verifies the outbox remains empty and the tail sequence reservation is released.
+- After correcting the entity transform, the next snapshot reuses the same sequence and is admitted/committed successfully.
+- This supplements the existing queue-capacity rollback scenario. It does not change the direct-send partial acceptance contract: packets accepted before a later chunk failure may already be visible, so receiver timeout/resync remains necessary.
+- Implementation/test commit: `d071ea518e2c6c45abfdc4274f497bcc2f029868`. Architecture documentation commit: `fb954d2cf9b1404032f352f741f04d4453d3ed59`. Exact-head CI is pending; no local build was run.
+- Branch remains `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
