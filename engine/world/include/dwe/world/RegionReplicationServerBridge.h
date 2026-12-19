@@ -77,4 +77,34 @@ inline RegionReplicationPublishResult queue_region_replication_batch(
     return result;
 }
 
+
+template <class SendFn>
+inline dwe::network::SendStatus publish_region_authority_update(
+    const RegionRoutingAdmissionGate& gate, RegionID region, ServerID local_server,
+    std::uint64_t committed_epoch, SendFn&& send) {
+    auto status = dwe::network::SendStatus::Failed;
+    gate.commit_if_authoritative(region, local_server, committed_epoch,
+        [&](RegionID authorized_region, ServerID, std::uint64_t epoch) {
+            std::vector<std::uint8_t> wire;
+            if (!RegionAuthorityUpdateCodec::encode(
+                    RegionAuthorityUpdate{authorized_region, epoch}, wire)) return false;
+            status = send(std::span<const std::uint8_t>(wire.data(), wire.size()));
+            return status == dwe::network::SendStatus::Ok;
+        });
+    return status;
+}
+
+// Success means admission to the session's reliable-ordered WorldSync queue,
+// not delivery. Call after durable lease transfer and serialize before new-owner
+// replication publication for the same client session.
+inline dwe::network::SendStatus send_region_authority_update(
+    const RegionRoutingAdmissionGate& gate, RegionID region, ServerID local_server,
+    std::uint64_t committed_epoch, dwe::network::Server& server,
+    dwe::core::SessionId session) {
+    return publish_region_authority_update(gate, region, local_server, committed_epoch,
+        [&](std::span<const std::uint8_t> wire) {
+            return server.send(session, dwe::core::ChannelId::WorldSync, wire);
+        });
+}
+
 } // namespace dwe::world
