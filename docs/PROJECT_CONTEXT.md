@@ -1199,3 +1199,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - If client scope rebinding fails, the handoff remains authority-committed and the callback can be retried; successful callback is not repeated. Target activation is blocked until the callback succeeds. The host must enumerate clients and call `ReplicationSessionCoordinator::set_client_scope` idempotently.
 - Added unit coverage for failed binding, retry with committed owner/epoch, and no duplicate callback after success.
 - This remains a host integration seam; no production host executable/client-region registry is present in this repository.
+
+## 2026-12-20 update — handoff callback wired to live replication session fixture
+
+- Extended `tests/integration/ReplicationTransportTests.cpp` so the existing authenticated loopback UDP replication session is rebound through the real `RegionHandoffCoordinator::commit_authority()` callback, rather than calling `ReplicationSessionCoordinator::set_client_scope()` directly for the epoch-2 transition.
+- The fixture now performs a staged region snapshot, source freeze, final-delta seal and authority commit. Its callback binds the live client session to epoch 2, deliberately reports a partial failure once, and succeeds on retry through the idempotent same-scope binding path.
+- The test verifies target activation is blocked while the callback is incomplete, then activates only after the replication session scope is rebound. It continues with successor snapshot delivery, stale epoch-1 ACK rejection, epoch-2 ACK acceptance and contiguous successor delta application over loopback UDP.
+- This joins the coordinator and replication-session APIs in one in-process integration scenario. It still does not provide production client enumeration, a production host executable, durable cross-process authority, or a full world-state activation transaction. No local build was run; exact-HEAD CI is required before treating the test as verified.
+- Changes are on `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
