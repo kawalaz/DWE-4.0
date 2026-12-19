@@ -1,0 +1,123 @@
+#include "dwe/world/RegionHandoffWire.h"
+
+#include <iostream>
+#include <limits>
+
+using namespace dwe::world;
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+
+    RegionHandoffWireMessage manifest;
+    manifest.kind = RegionHandoffMessageKind::Manifest;
+    manifest.transfer_id = 9001;
+    manifest.sender = {10};
+    manifest.target = {20};
+    manifest.region = {7};
+    manifest.source_epoch = 4;
+    manifest.message_sequence = 1;
+    // snapshot sequence, checksum, entity count, payload bytes, chunk count
+    manifest.payload = {0,0,0,0,0,0,0,12, 1,2,3,4,5,6,7,8,
+                        0,0,0,2, 0,0,16,0, 0,0,0,4};
+
+    auto encoded = RegionHandoffWireCodec::encode(manifest);
+    check(encoded.has_value(), "encode valid manifest");
+    if (!encoded) return 1;
+    RegionHandoffWireMessage decoded;
+    check(RegionHandoffWireCodec::decode(*encoded, decoded), "decode valid manifest");
+    check(decoded.kind == manifest.kind && decoded.transfer_id == 9001 &&
+          decoded.sender == ServerID{10} && decoded.target == ServerID{20} &&
+          decoded.region == RegionID{7} && decoded.source_epoch == 4 &&
+          decoded.message_sequence == 1 && decoded.payload == manifest.payload,
+          "manifest round-trip preserves all identity and payload fields");
+
+    auto bad = *encoded;
+    bad[4] = 99;
+    check(!RegionHandoffWireCodec::decode(bad, decoded), "reject unsupported protocol version");
+    bad = *encoded;
+    bad[6] = 1;
+    check(!RegionHandoffWireCodec::decode(bad, decoded), "reject nonzero reserved flags");
+    bad = *encoded;
+    bad.pop_back();
+    check(!RegionHandoffWireCodec::decode(bad, decoded), "reject truncated frame");
+    bad = *encoded;
+    bad.push_back(0);
+    check(!RegionHandoffWireCodec::decode(bad, decoded), "reject trailing bytes");
+
+    auto chunk = manifest;
+    chunk.kind = RegionHandoffMessageKind::SnapshotChunk;
+    chunk.message_sequence = 2;
+    chunk.payload = {0,0,0,1, 0xaa,0xbb,0xcc};
+    auto chunk_wire = RegionHandoffWireCodec::encode(chunk);
+    check(chunk_wire && RegionHandoffWireCodec::decode(*chunk_wire, decoded) &&
+          decoded.payload == chunk.payload, "round-trip snapshot chunk");
+    chunk.payload = {0,0,0,0};
+    check(!RegionHandoffWireCodec::encode(chunk), "reject empty snapshot chunk");
+    chunk.payload = {0,0,16,0,1};
+    check(!RegionHandoffWireCodec::encode(chunk), "reject chunk index outside configured cap");
+
+    auto delta = manifest;
+    delta.kind = RegionHandoffMessageKind::FinalDelta;
+    delta.message_sequence = 3;
+    delta.payload = {0,0,0,0,0,0,0,13, 0x44};
+    auto delta_wire = RegionHandoffWireCodec::encode(delta);
+    check(delta_wire && RegionHandoffWireCodec::decode(*delta_wire, decoded),
+          "round-trip final delta envelope");
+
+    auto ack = manifest;
+    ack.kind = RegionHandoffMessageKind::Ack;
+    ack.message_sequence = 4;
+    ack.payload = {0,0,0,0,0,0,0,3,0};
+    check(RegionHandoffWireCodec::encode(ack).has_value(), "accept fixed-width ACK");
+    ack.payload.pop_back();
+    check(!RegionHandoffWireCodec::encode(ack), "reject malformed ACK");
+
+    auto abort = manifest;
+    abort.kind = RegionHandoffMessageKind::Abort;
+    abort.message_sequence = 5;
+    abort.payload = {1};
+    check(RegionHandoffWireCodec::encode(abort).has_value(), "accept fixed-width abort reason");
+
+    auto invalid_identity = manifest;
+    invalid_identity.target = invalid_identity.sender;
+    check(!RegionHandoffWireCodec::encode(invalid_identity), "reject self-directed peer frame");
+    invalid_identity = manifest;
+    invalid_identity.source_epoch = 0;
+    check(!RegionHandoffWireCodec::encode(invalid_identity), "reject zero source epoch");
+
+    RegionHandoffWireLimits small;
+    small.max_frame_bytes = 80;
+    small.max_chunk_bytes = 8;
+    small.max_payload_bytes = 64;
+    small.max_chunks = 4;
+    chunk.payload = {0,0,0,0,1,2,3,4,5,6,7,8,9};
+    check(!RegionHandoffWireCodec::encode(chunk, small), "enforce per-chunk byte limit");
+    auto too_large = *encoded;
+    check(!RegionHandoffWireCodec::decode(too_large, decoded, small),
+          "enforce per-frame byte limit");
+
+    RegionHandoffPeerDirectory peers({20}, 2);
+    check(peers.bind_authenticated(100, {10}), "bind authenticated peer session");
+    check(!peers.bind_authenticated(100, {11}), "reject duplicate session binding");
+    check(!peers.bind_authenticated(101, {10}), "reject duplicate peer binding");
+    check(!peers.bind_authenticated(102, {20}), "reject local server as peer");
+    check(peers.peer_for(100) == ServerID{10}, "resolve peer by authenticated session");
+    check(peers.validate_inbound(100, manifest), "accept matching authenticated sender and target");
+
+    auto forged = manifest;
+    forged.sender = {11};
+    check(!peers.validate_inbound(100, forged), "reject claimed sender that differs from session identity");
+    forged = manifest;
+    forged.target = {99};
+    check(!peers.validate_inbound(100, forged), "reject frame addressed to another server");
+    check(!peers.bind_authenticated(103, {12}), "enforce peer table capacity");
+    check(peers.unbind(100) && !peers.peer_for(100), "unbind peer session");
+    check(peers.bind_authenticated(103, {12}), "reuse capacity after unbind");
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region handoff wire tests: PASS\n";
+    return failures ? 1 : 0;
+}
