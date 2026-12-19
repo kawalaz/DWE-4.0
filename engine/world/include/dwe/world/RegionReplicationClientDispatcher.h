@@ -4,6 +4,7 @@
 #include "dwe/world/RegionReplicationClientReceiver.h"
 #include "dwe/world/ReplicationControl.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
