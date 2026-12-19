@@ -72,6 +72,8 @@ public:
     std::size_t queued_bytes() const noexcept;
 
 private:
+    static constexpr std::size_t kMaxReadBytesPerPump = 16u * 1024u;
+
     struct Peer {
         std::unique_ptr<OpenSslMtlsControlChannel> channel;
         std::chrono::steady_clock::time_point accepted_at;
