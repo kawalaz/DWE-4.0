@@ -48,15 +48,23 @@ int main() {
     check(frozen && handoff.phase() == RegionHandoffPhase::SourceFrozen, "source frozen");
 
     int applied = 0;
-    check(!handoff.apply_final_delta(12, [&](std::uint64_t) { ++applied; return true; }),
-          "reject delta sequence gap");
-    check(!handoff.apply_final_delta(11, [](std::uint64_t) { return false; }),
+    ReplicationBatch delta11{ReplicationKind::Delta, 11, {}, {}, 0};
+    ReplicationBatch delta12{ReplicationKind::Delta, 12, {}, {}, 0};
+    ReplicationBatch wrong_kind{ReplicationKind::Snapshot, 11, {}, {}, 0};
+    ReplicationBatch gap{ReplicationKind::Delta, 12, {}, {}, 0};
+    check(!handoff.apply_final_delta(wrong_kind, [&](const ReplicationBatch&) {
+        ++applied; return true;
+    }), "reject non-delta final batch");
+    check(!handoff.apply_final_delta(gap, [&](const ReplicationBatch&) {
+        ++applied; return true;
+    }), "reject delta sequence gap");
+    check(!handoff.apply_final_delta(delta11, [](const ReplicationBatch&) { return false; }),
           "failed delta apply does not advance sequence");
-    check(handoff.apply_final_delta(11, [&](std::uint64_t seq) {
-        ++applied; return seq == 11;
+    check(handoff.apply_final_delta(delta11, [&](const ReplicationBatch& delta) {
+        ++applied; return delta.sequence == 11;
     }), "apply first final delta");
-    check(handoff.apply_final_delta(12, [&](std::uint64_t seq) {
-        ++applied; return seq == 12;
+    check(handoff.apply_final_delta(delta12, [&](const ReplicationBatch& delta) {
+        ++applied; return delta.sequence == 12;
     }), "apply second final delta");
     check(applied == 2 && handoff.last_delta_sequence() == 12, "contiguous delta cursor");
     check(!handoff.seal_final_delta(11), "reject incomplete final delta seal");
