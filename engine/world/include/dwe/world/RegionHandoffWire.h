@@ -27,7 +27,8 @@ enum class RegionHandoffMessageKind : std::uint8_t {
     Ack = 4,
     Nack = 5,
     Abort = 6,
-    Status = 7
+    Status = 7,
+    FinalDeltaChunk = 8
 };
 
 struct RegionHandoffWireLimits {
@@ -92,6 +93,18 @@ inline bool valid_payload(RegionHandoffMessageKind kind, std::span<const std::ui
     case RegionHandoffMessageKind::FinalDelta:
         return p.size() >= 9 && p.size() <= limits.max_frame_bytes - kHeaderBytes &&
                get_u64(p, pos, x) && x != 0;
+    case RegionHandoffMessageKind::FinalDeltaChunk: {
+        if (p.size() < 21 || p.size() > limits.max_chunk_bytes + 20 ||
+            !get_u64(p, pos, x) || x == 0 ||
+            !get_u32(p, pos, a) || !get_u32(p, pos, b) ||
+            !get_u32(p, pos, c) || c == 0 || c > limits.max_chunks ||
+            a >= c || b == 0 || b > limits.max_payload_bytes ||
+            c != (b - 1) / limits.max_chunk_bytes + 1)
+            return false;
+        const auto offset = std::size_t(a) * limits.max_chunk_bytes;
+        const auto expected = std::min(limits.max_chunk_bytes, std::size_t(b) - offset);
+        return p.size() - pos == expected;
+    }
     case RegionHandoffMessageKind::Ack:
     case RegionHandoffMessageKind::Nack:
         return p.size() == 9 && get_u64(p, pos, x) && x != 0 && p[8] <= 7;
@@ -153,7 +166,7 @@ public:
         const auto version = bytes[p++];
         const auto raw_kind = bytes[p++];
         const auto flags_a = bytes[p++], flags_b = bytes[p++];
-        if (version != kVersion || raw_kind < 1 || raw_kind > 7 || flags_a || flags_b ||
+        if (version != kVersion || raw_kind < 1 || raw_kind > 8 || flags_a || flags_b ||
             !get_u64(bytes, p, transfer) || !get_u64(bytes, p, sender) ||
             !get_u64(bytes, p, target) || !get_u64(bytes, p, region) ||
             !get_u64(bytes, p, epoch) || !get_u64(bytes, p, sequence) ||
