@@ -19,11 +19,66 @@ OpenSslMtlsControlPlane::OpenSslMtlsControlPlane(
     OpenSslMtlsControlPlaneLimits limits)
     : server_context_(server_context), client_context_(client_context),
       registry_(registry), identities_(identities), limits_(limits) {
+    if (server_context_ && SSL_CTX_up_ref(server_context_) != 1)
+        server_context_ = nullptr;
+    if (client_context_ && SSL_CTX_up_ref(client_context_) != 1)
+        client_context_ = nullptr;
     limits_.channel.frames.max_frames_per_feed = std::min(
         limits_.channel.frames.max_frames_per_feed, limits_.max_events_per_poll);
 }
 
-OpenSslMtlsControlPlane::~OpenSslMtlsControlPlane() { close(); }
+OpenSslMtlsControlPlane::~OpenSslMtlsControlPlane() {
+    close();
+    SSL_CTX_free(server_context_);
+    SSL_CTX_free(client_context_);
+}
+
+bool OpenSslMtlsControlPlane::rotate_contexts(
+    SSL_CTX* server_context, SSL_CTX* client_context, std::string* error) {
+    if (error) error->clear();
+    if (!server_context && !client_context) {
+        if (error) *error = "at least one mTLS context must be provided";
+        return false;
+    }
+    if (server_context) {
+        const int mode = SSL_CTX_get_verify_mode(server_context);
+        if ((mode & SSL_VERIFY_PEER) == 0 ||
+            (mode & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) == 0) {
+            if (error) *error = "replacement server context must require peer certificates";
+            return false;
+        }
+    }
+    if (client_context) {
+        const int mode = SSL_CTX_get_verify_mode(client_context);
+        if ((mode & SSL_VERIFY_PEER) == 0 ||
+            SSL_CTX_get0_certificate(client_context) == nullptr ||
+            SSL_CTX_get0_privatekey(client_context) == nullptr ||
+            SSL_CTX_check_private_key(client_context) != 1) {
+            if (error) *error = "replacement client context must verify peers and contain a matching local identity";
+            return false;
+        }
+    }
+
+    if (server_context && SSL_CTX_up_ref(server_context) != 1) {
+        if (error) *error = "could not retain replacement server context";
+        return false;
+    }
+    if (client_context && SSL_CTX_up_ref(client_context) != 1) {
+        SSL_CTX_free(server_context);
+        if (error) *error = "could not retain replacement client context";
+        return false;
+    }
+
+    // This method is serialized on the I/O owner thread. SSL_new() retains its own
+    // reference, so releasing the manager's old refs cannot invalidate active sessions.
+    SSL_CTX* previous_server = server_context_;
+    SSL_CTX* previous_client = client_context_;
+    server_context_ = server_context;
+    client_context_ = client_context;
+    SSL_CTX_free(previous_server);
+    SSL_CTX_free(previous_client);
+    return true;
+}
 
 bool OpenSslMtlsControlPlane::listen(const std::string& address, std::uint16_t port,
                                      int backlog, std::string* error) {
