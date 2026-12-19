@@ -116,3 +116,6 @@ While a desired outbound session is in its TLS shutdown phase, `ControlPlaneServ
 
 
 A clean inbound TLS `close_notify` is also handled symmetrically: the receiving manager preserves the SSL object, stops application traffic, and sends its own `close_notify` through the same bounded poll-driven shutdown path. It does not treat an orderly TLS close as an abrupt transport EOF. If the reciprocal exchange cannot finish before the configured deadline, the peer is force-closed. A TCP EOF without a TLS close_notify remains a transport failure, not a graceful retirement.
+
+
+The reciprocal shutdown path also handles a close notification first observed by a pending TLS application write: the SSL object is preserved and the manager switches to shutdown rather than prematurely freeing the connection.
