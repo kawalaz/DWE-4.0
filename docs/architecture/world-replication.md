@@ -405,3 +405,10 @@ The sequence rollback regression also covers codec failure before outbox admissi
 ReplicationManager permits more than one batch to be built before earlier batches are committed, but its sequence allocator and revision baseline are owned by one serialized producer thread. discard_uncommitted() may release only the current tail reservation: an older reservation cannot be rewound while a newer one exists. After the tail is discarded, the same sequence can be allocated again; an earlier outstanding batch can still commit, followed by the replacement tail batch.
 
 commit() rejects any sequence at or below the last committed sequence. Thus a newer outstanding batch may complete first, but a later completion of an older batch cannot roll the committed sequence or revision baseline backwards. Duplicate commits are rejected. This is ordering protection, not concurrent thread safety or an out-of-order delivery protocol: callers must serialize build, discard, and commit, and should avoid allowing a newer batch to become visible if an older batch is still expected to be committed first.
+
+
+## Replication delta retry and client baseline lifecycle
+
+The replication unit tests cover a complete client baseline lifecycle: the first batch is a snapshot, a changed entity is emitted in a delta, and a rejected outbox admission leaves the committed revision baseline unchanged. Retrying rebuilds the same sequence and includes the still-uncommitted entity revision. Once the retry is admitted, an unchanged entity produces no redundant update. Removing an entity produces a despawn delta; after that delta is committed, the despawn is not repeated. Forcing a snapshot invalidates the baseline and causes the next build to emit a fresh snapshot with the next sequence, without restoring entities that no longer exist.
+
+These are ReplicationManager and bounded outbox unit-level guarantees. They do not prove remote client application, packet delivery, or atomic world snapshotting against concurrent mutations. The host must continue to serialize world mutations, build, enqueue, and commit on its replication owner thread.
