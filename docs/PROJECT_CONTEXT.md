@@ -531,3 +531,17 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added unit assertions for healthy-running and clean-stopped snapshots; updated the inter-server control-plane architecture document.
 - The previous exact-head reconnect deadline CI run #50490653548 passed (GCC, Clang, MSVC, ASAN, and mTLS OpenSSL; experimental GNS skipped).
 - Health snapshot changes are committed after that run and require fresh exact-head CI. No local build was run. No PR or merge was created.
+
+
+### ControlPlaneService lifecycle correction and reconnect health metrics (2026-12-19)
+- Fresh CI exposed a health snapshot test failure: `health snapshot reports clean terminal shutdown`. `stop()` cleared `started_`, but the health contract/test treats this field as “successfully started at least once”; `running()` already checks `stopping_` and `worker_exited_`. Removed that reset so terminal snapshots preserve the historical started flag while correctly reporting `stopped=true`, `worker_exited=true`, and `running() == false`.
+- Added owner-thread-only `OutboundPeerReconnectPolicy::scheduled_retry_count()` and `exhausted_peer_count()` gauges.
+- Extended `ControlPlaneServiceHealth` with:
+  - `reconnect_attempts`: cumulative retry dials actually dispatched (does not include the initial dial);
+  - `successful_reauthentications`: cumulative successful authentication events for peers with prior retry history;
+  - `scheduled_retries`: current number of peers with a pending retry deadline;
+  - `peers_with_exhausted_retries`: current number of peers whose retry budget is exhausted.
+- Retry counters/gauges are read on the I/O owner thread and published under the service mutex; `health()` only reads the published snapshot. Current gauges are cleared at worker shutdown while cumulative counters remain available.
+- Added policy gauge tests and service health zero/terminal-state assertions. Architecture docs now define metric semantics.
+- CI for the health snapshot implementation/test/docs commits failed only in the mTLS OpenSSL job because of the `started_` lifecycle mismatch; GCC, Clang, MSVC and ASAN passed. The lifecycle correction is committed as `745dc...`. The reconnect-metrics implementation and tests/docs follow in commits `e9706eab`, `19ba29a9`, `ed90f34c`, `557592cb`, `2caf8430`, and `fe7c28cd`.
+- Exact-head CI for the correction and reconnect metrics is pending. No local build was run. No PR or merge was created; master was not changed.
