@@ -1044,3 +1044,26 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - CI for the completed milestone is pending; no local build was run. Branch remains
   `feature/mtls-control-plane-service`; no PR or merge was created and `master`
   remains untouched.
+
+
+### Replication sequence rollback after outbox rejection — added, CI pending
+
+- Found a sequence-gap edge case: `ReplicationManager::build()` and
+  `build_region()` allocate a sequence before the bounded outbox has admitted the
+  complete batch. A queue-full rejection delivered no packets but consumed the
+  sequence, so the next delta could be rejected by the client's contiguous-sequence
+  check and trigger resync.
+- Added `discard_uncommitted()`, which only releases the latest uncommitted sequence
+  reservation. Generic and region-scoped outbox publishers invoke it when encoding
+  fails or the complete packet batch is not admitted. Committed or non-tail sequences
+  cannot be rewound.
+- Added a unit scenario with a deliberately undersized outbox: a multi-chunk snapshot
+  is rejected atomically, queue count/bytes remain zero, and the next build reuses
+  the same sequence before successful admission to a sufficiently sized outbox.
+- Commits: `c90dd0ace31a5851e3075f52cbfa9aa401fe3c20` (sequence reservation rollback),
+  `8dea434909a127b7708832a115e9d8a122ab3af2` (generic publisher),
+  `c489eabad862ab461f19c970839b4c58165bc4af` (region publisher),
+  `d604b67812ee704589305f71d70c3f7d3735a053` (regression test).
+- The contract assumes serialized replication production. It does not solve concurrent
+  batch reservation or partial direct-transport chunk delivery. Architecture documentation commit: `e7e3e68061369cdb7061f65172a2c0efe1cd155c`. Exact-head CI is pending;
+  no local build was run. No PR or merge; `master` remains untouched.
