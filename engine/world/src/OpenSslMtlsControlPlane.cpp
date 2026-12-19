@@ -409,14 +409,19 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (!peer.authenticated) continue;
 
         const auto write = channel.pump_write();
+        if (write.status == ControlChannelStatus::Closed) {
+            peer.retiring = true;
+            peer.shutdown_deadline = now + limits_.shutdown_timeout;
+            channel.begin_shutdown();
+            continue;
+        }
         if (write.status == ControlChannelStatus::Error ||
-            write.status == ControlChannelStatus::Closed ||
             write.status == ControlChannelStatus::ProtocolError) {
             schedule_remove(session, false,
                     write.status == ControlChannelStatus::ProtocolError
                         ? ControlPlaneFailureReason::Protocol
                         : ControlPlaneFailureReason::TransportClosed,
-                    "TLS control-channel write failed or closed");
+                    "TLS control-channel write failed");
             continue;
         }
 
