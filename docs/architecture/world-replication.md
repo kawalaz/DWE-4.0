@@ -1,6 +1,12 @@
-# World Replication Core 0.5.6
+# World Replication Core 0.5.7
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
+
+## Sustained replication workload and telemetry (0.5.7)
+
+The dedicated UDP load generator accepts --ticks N (default 10). After the initial Snapshot it updates a bounded set of entities and sends one Delta per tick. The next tick starts only after all connected receivers have applied the previous batch, so this measures sustained sequential replication progress over real loopback UDP sockets. Example: dwe_replication_loadgen --clients 500 --entities 256 --ticks 100 --timeout 30.
+
+ReplicationLoadMetrics is a single-threaded, per-client telemetry primitive intended to be called from the serialized world/network tick. It tracks queued batch count/bytes, sent and acknowledged batches, outstanding sends, retry and ACK-timeout counters, and last/max/EWMA application ACK latency. Slow-client classification is configurable by queue depth, queued bytes, EWMA ACK latency and consecutive ACK timeouts. The load generator currently exercises the send/apply latency path and reports the slow-client count and maximum ACK EWMA; it does not yet drive the bounded ReplicationOutbox, simulate WAN congestion, attribute DWEP retransmissions, or sample process CPU. Those remain follow-up work rather than implied benchmark capabilities.
 
 ## Identity and world layout
 
@@ -36,7 +42,7 @@ The coordinator permits at most one logical batch to remain unacknowledged per c
 
 ## Follow-up
 
-1. Extend the DWRP UDP benchmark with sustained multi-tick deltas, per-client queue/backlog telemetry, loss/retransmission attribution and repeatable CPU sampling.
+1. Connect the load metrics to the bounded outbox and add loss/retransmission attribution plus repeatable CPU sampling.
 2. Add congestion feedback and channel-aware packet budgets instead of relying only on static token buckets.
 3. Replace the in-process region migration state machine with a durable cross-server handoff protocol and lease fencing.
 
