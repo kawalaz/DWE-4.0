@@ -489,3 +489,10 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Latest implementation commits include `37a2b995b7097f6c858878c4aae2325d6ed5f1ab`, `d7322cab5dff57b824abaec7fbb42a026bc912e4`, `24597c7346209d58e241e2b050492956afcda172`, `a53f98258b5a17a92acab9a0492e8ebd1cce37ba`, `13e2df97f1a448be522e55e059de4e5000ea7b79`, `5a684d2c80025f62663f55356384c08b01a1e895`.
 - Exact-head CI is pending; no local build was run. No PR or merge was created.
 - Next review: validate reconnect integration under exact-head CI, add retry exhaustion/permanent-failure coverage if needed, and review how the host configures/removes desired peers before moving to service health/supervision.
+
+
+### Desired-peer endpoint memory bound (2026-12-19)
+- Added `ControlPlaneServiceLimits::max_desired_peer_bytes` (default 1 MiB) to bound retained desired endpoint configuration independently of the transient command queue.
+- Accounting includes the map key/value entry overhead and retained host/server-name string capacities; replacement subtracts the old retained capacity before adding the new one, with overflow-safe arithmetic.
+- Added a unit test that submits a peer under a 1-byte desired-endpoint budget and verifies worker-side rejection.
+- Exact-head CI is pending; no local build was run.
