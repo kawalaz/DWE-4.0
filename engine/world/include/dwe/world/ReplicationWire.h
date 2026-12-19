@@ -176,17 +176,4 @@ public:
  std::size_t queued(ClientID id)const{auto i=clients_.find(id.value);if(i==clients_.end())return 0;std::size_t n=0;for(auto&q:i->second.q)n+=q.size();return n;}
  std::size_t queued_bytes(ClientID id)const{auto i=clients_.find(id.value);return i==clients_.end()?0:i->second.queued_bytes;}
 };
-enum class MigrationPhase:std::uint8_t{Idle,Prepared,Frozen,Committed,Activated,Aborted};
-struct RegionMigration{RegionID region{};ServerID source{},target{};std::uint64_t old_epoch{0},new_epoch{0};MigrationPhase phase{MigrationPhase::Idle};};
-class RegionMigrationCoordinator {
- RegionAuthority&authority_;std::unordered_map<std::uint64_t,RegionMigration>m_;
-public:
- explicit RegionMigrationCoordinator(RegionAuthority&a):authority_(a){}
- bool prepare(RegionID r,ServerID from,ServerID to){auto l=authority_.lease(r);if(!l||l->owner!=from||!to||to==from)return false;auto i=m_.find(r.value);if(i!=m_.end()&&i->second.phase!=MigrationPhase::Activated&&i->second.phase!=MigrationPhase::Aborted)return false;m_[r.value]={r,from,to,l->epoch,0,MigrationPhase::Prepared};return true;}
- bool freeze(RegionID r,ServerID from,std::uint64_t epoch){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Prepared||i->second.source!=from||i->second.old_epoch!=epoch||!authority_.is_authority(r,from))return false;i->second.phase=MigrationPhase::Frozen;return true;}
- bool commit(RegionID r){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Frozen||!authority_.transfer(r,i->second.source,i->second.target))return false;i->second.new_epoch=authority_.lease(r)->epoch;i->second.phase=MigrationPhase::Committed;return true;}
- bool activate(RegionID r,ServerID to,std::uint64_t epoch){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Committed||i->second.target!=to||i->second.new_epoch!=epoch||!authority_.is_authority(r,to))return false;i->second.phase=MigrationPhase::Activated;return true;}
- bool abort(RegionID r){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase==MigrationPhase::Committed||i->second.phase==MigrationPhase::Activated)return false;i->second.phase=MigrationPhase::Aborted;return true;}
- std::optional<RegionMigration>state(RegionID r)const{auto i=m_.find(r.value);return i==m_.end()?std::nullopt:std::optional<RegionMigration>(i->second);}
-};
 } // namespace dwe::world
