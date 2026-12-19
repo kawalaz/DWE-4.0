@@ -174,3 +174,41 @@ Start by reading this file, then verify live GitHub state. A useful continuation
 > Read `docs/PROJECT_CONTEXT.md` and inspect the live state of `kawalaz/DWE-4.0` (master, feature branches, PRs, and CI). Summarize what is confirmed, identify the next safe engineering task, and continue without merging or creating/closing PRs unless I explicitly ask.
 
 When updating this file, preserve historical facts but mark superseded state with dates. Never silently rewrite an old queued/failed CI result as a pass; append the newer verified result.
+
+---
+
+## 10. Repository update — 2026-12-19 (after PR #35)
+
+Live GitHub state was rechecked after the previous snapshot.
+
+### Current master
+- PR #35, `feature/tls-connection-runtime`, was merged at 2026-12-19T10:59:52Z.
+- Current master SHA at the time of this update: `1f295f3f240e0a59dfce9505931e13ad85002d43`.
+- This includes `OpenSslMtlsConnection`, a non-blocking TLS connection over an already-connected `TcpSocket`, using a custom BIO to avoid Windows SOCKET descriptor narrowing.
+- The connection can incrementally drive handshake/read/write/shutdown and bind/unbind an authenticated peer identity.
+- It is not a listener, multi-peer manager, or complete production control-plane service.
+
+### CI state
+- Master merge run #433: https://github.com/kawalaz/DWE-4.0/actions/runs/50479141107 — queued/in progress at the time checked; do not record as passed.
+- PR #35 run #432: https://github.com/kawalaz/DWE-4.0/actions/runs/50479109754 — queued/in progress at the time checked.
+- An earlier run #421 for an intermediate PR commit had Linux GCC, Linux Clang, Windows MSVC and mTLS jobs successful, with Linux GCC ASAN still in progress at the time checked. This is not a final green result for the merged head.
+- Always re-check the latest master run before asserting CI success.
+
+### Current feature branch
+- Branch: `feature/tls-control-frame-channel`, created from the post-PR #35 master.
+- Purpose: couple the TLS stream to the existing DWSC frame codec/decoder and add bounded outbound buffering.
+- New files:
+  - `engine/world/include/dwe/world/OpenSslMtlsControlChannel.h`
+  - `engine/world/src/OpenSslMtlsControlChannel.cpp`
+- The branch also updates CMake, extends the mTLS loopback test to verify bounded framed messages over TLS, and corrects this architecture document.
+- Latest branch commit at this update: `75e9d08a7671af76a90f805becb8b6443610b1bc`.
+- Latest CI run observed: #439, https://github.com/kawalaz/DWE-4.0/actions/runs/50479345746 — queued; no CI result yet.
+- Earlier runs #435–#438 are also queued. Do not treat any as passed.
+- No PR has been created for this branch. No merge has been performed by the assistant.
+
+### Next safe work
+1. Check CI for the latest branch commit and master merge.
+2. Review and test `OpenSslMtlsControlChannel` behavior under partial TLS writes, WANT_READ/WANT_WRITE retries, queue byte/frame limits, malformed frames and TLS EOF with partial frame.
+3. Add a non-blocking listener and bounded multi-peer connection manager with handshake deadlines and per-peer/global resource quotas.
+4. Only then route authenticated decoded handoff/control events to the host's serialized world/control-plane thread. Keep socket I/O off the simulation thread.
+5. Do not claim production-ready control plane, global backpressure, distributed handoff, durable recovery, or gameplay data-plane integration until implemented and tested.
