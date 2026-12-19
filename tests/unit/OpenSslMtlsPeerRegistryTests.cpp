@@ -260,6 +260,7 @@ int main() {
     const auto ca_path = temp / ("dwe-mtls-ca-" + suffix + ".pem");
     const auto cert_path = temp / ("dwe-mtls-peer-" + suffix + ".pem");
     const auto key_path = temp / ("dwe-mtls-key-" + suffix + ".pem");
+    const auto crl_path = temp / ("dwe-mtls-crl-" + suffix + ".pem");
     EVP_PKEY* ca_key = make_ec_key();
     EVP_PKEY* peer_key = make_ec_key();
     X509* ca_certificate = ca_key ? make_ca_certificate(ca_key) : nullptr;
@@ -268,6 +269,10 @@ int main() {
     const bool pem_ok = ca_key && peer_key && ca_certificate && peer_certificate &&
         write_pem_files(ca_path, cert_path, key_path, ca_certificate, peer_certificate, peer_key);
     check(pem_ok, "generate test CA and server-to-server peer certificate");
+    X509_CRL* revocation_list = pem_ok
+        ? make_revocation_list(ca_certificate, ca_key, peer_certificate) : nullptr;
+    const bool crl_file_ok = revocation_list && write_crl_file(crl_path, revocation_list);
+    check(crl_file_ok, "generate a CA-signed CRL that revokes the test peer certificate");
 
     if (pem_ok) {
         OpenSslMtlsConfig config;
@@ -1116,6 +1121,48 @@ int main() {
         if (client_context) SSL_CTX_free(client_context);
     }
 
+    if (pem_ok && crl_file_ok) {
+        OpenSslMtlsConfig revoked_config;
+        revoked_config.certificate_chain_file = cert_path.string();
+        revoked_config.private_key_file = key_path.string();
+        revoked_config.trust_bundle_file = ca_path.string();
+        revoked_config.revocation_list_file = crl_path.string();
+        SSL_CTX* revoked_server_context = SSL_CTX_new(TLS_server_method());
+        SSL_CTX* revoked_client_context = SSL_CTX_new(TLS_client_method());
+        const bool revoked_contexts_ok = revoked_server_context && revoked_client_context &&
+            OpenSslMtlsPeerRegistry::configure_server_context(
+                revoked_server_context, revoked_config) &&
+            OpenSslMtlsPeerRegistry::configure_client_context(
+                revoked_client_context, revoked_config);
+        check(revoked_contexts_ok, "load explicit CRL and enable fail-closed revocation checks");
+        if (revoked_contexts_ok) {
+            SSL* revoked_server = SSL_new(revoked_server_context);
+            SSL* revoked_client = SSL_new(revoked_client_context);
+            BIO* revoked_client_bio = nullptr;
+            BIO* revoked_server_bio = nullptr;
+            const bool revoked_bios_ok = revoked_server && revoked_client &&
+                BIO_new_bio_pair(&revoked_client_bio, 0, &revoked_server_bio, 0) == 1;
+            check(revoked_bios_ok, "create in-memory streams for revoked-certificate handshake");
+            if (revoked_bios_ok) {
+                SSL_set_bio(revoked_client, revoked_client_bio, revoked_client_bio);
+                SSL_set_bio(revoked_server, revoked_server_bio, revoked_server_bio);
+                const bool revoked_handshake_ok =
+                    drive_memory_bio_handshake(revoked_client, revoked_server);
+                const bool client_rejected =
+                    SSL_get_verify_result(revoked_client) == X509_V_ERR_CERT_REVOKED;
+                const bool server_rejected =
+                    SSL_get_verify_result(revoked_server) == X509_V_ERR_CERT_REVOKED;
+                check(!revoked_handshake_ok && (client_rejected || server_rejected),
+                      "reject a peer certificate listed in the configured CRL");
+            }
+            if (revoked_server) SSL_free(revoked_server);
+            if (revoked_client) SSL_free(revoked_client);
+        }
+        if (revoked_server_context) SSL_CTX_free(revoked_server_context);
+        if (revoked_client_context) SSL_CTX_free(revoked_client_context);
+    }
+
+    X509_CRL_free(revocation_list);
     X509_free(peer_certificate);
     X509_free(ca_certificate);
     EVP_PKEY_free(peer_key);
@@ -1124,6 +1171,7 @@ int main() {
     std::filesystem::remove(ca_path, remove_error);
     std::filesystem::remove(cert_path, remove_error);
     std::filesystem::remove(key_path, remove_error);
+    std::filesystem::remove(crl_path, remove_error);
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "OpenSSL mTLS registry tests: PASS\n";
