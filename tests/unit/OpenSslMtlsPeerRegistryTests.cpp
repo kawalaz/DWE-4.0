@@ -1135,6 +1135,18 @@ int main() {
             OpenSslMtlsPeerRegistry::configure_client_context(
                 revoked_client_context, revoked_config);
         check(revoked_contexts_ok, "load explicit CRL and enable fail-closed revocation checks");
+
+        OpenSslMtlsConfig missing_crl_config = revoked_config;
+        missing_crl_config.revocation_list_file += ".missing";
+        SSL_CTX* missing_crl_context = SSL_CTX_new(TLS_server_method());
+        std::string missing_crl_error;
+        check(missing_crl_context &&
+              !OpenSslMtlsPeerRegistry::configure_server_context(
+                  missing_crl_context, missing_crl_config, &missing_crl_error) &&
+              !missing_crl_error.empty(),
+              "fail context configuration when a required CRL cannot be loaded");
+        if (missing_crl_context) SSL_CTX_free(missing_crl_context);
+
         if (revoked_contexts_ok) {
             SSL* revoked_server = SSL_new(revoked_server_context);
             SSL* revoked_client = SSL_new(revoked_client_context);
