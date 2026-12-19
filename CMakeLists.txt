@@ -29,6 +29,7 @@ endif()
 
 add_library(dwe_network
     engine/network/src/UdpSocket.cpp
+    engine/network/src/TcpSocket.cpp
     engine/network/src/UdpTransport.cpp
     engine/network/src/Authenticator.cpp
     engine/network/src/ReliableChannel.cpp
@@ -152,6 +153,11 @@ add_test(NAME dwe_simnet_tests COMMAND dwe_simnet_tests)
 add_executable(dwe_network_tests tests/unit/UdpSocketTests.cpp)
 target_link_libraries(dwe_network_tests PRIVATE dwe_network)
 add_test(NAME dwe_network_tests COMMAND dwe_network_tests)
+
+add_executable(dwe_tcp_socket_tests tests/unit/TcpSocketTests.cpp)
+target_link_libraries(dwe_tcp_socket_tests PRIVATE dwe_network Threads::Threads)
+add_test(NAME dwe_tcp_socket_tests COMMAND dwe_tcp_socket_tests)
+set_tests_properties(dwe_tcp_socket_tests PROPERTIES TIMEOUT 15)
 
 add_executable(dwe_connection_tests tests/unit/ConnectionManagerTests.cpp)
 target_link_libraries(dwe_connection_tests PRIVATE dwe_network)
