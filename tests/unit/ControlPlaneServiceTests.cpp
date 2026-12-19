@@ -73,6 +73,8 @@ int main() {
     std::atomic<int> producers_done{0};
     std::atomic<std::size_t> accepted{0};
     std::atomic<std::size_t> drained{0};
+    const auto drain_deadline = std::chrono::steady_clock::now() +
+                                std::chrono::seconds(10);
     std::vector<std::thread> producers;
     for (int p = 0; p < producer_count; ++p) {
         producers.emplace_back([&] {
@@ -86,9 +88,10 @@ int main() {
         });
     }
     std::thread consumer([&] {
-        while (producers_done.load(std::memory_order_acquire) != producer_count ||
-               drained.load(std::memory_order_relaxed) <
-                   accepted.load(std::memory_order_relaxed)) {
+        while ((producers_done.load(std::memory_order_acquire) != producer_count ||
+                drained.load(std::memory_order_relaxed) <
+                    accepted.load(std::memory_order_relaxed)) &&
+               std::chrono::steady_clock::now() < drain_deadline) {
             auto events = concurrent.drain_events(64);
             for (const auto& event : events) {
                 if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected)
@@ -100,8 +103,6 @@ int main() {
         }
     });
     for (auto& producer : producers) producer.join();
-    const auto drain_deadline = std::chrono::steady_clock::now() +
-                                std::chrono::seconds(10);
     while (drained.load(std::memory_order_relaxed) <
                accepted.load(std::memory_order_relaxed) &&
            std::chrono::steady_clock::now() < drain_deadline) {
