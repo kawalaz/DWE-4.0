@@ -6,14 +6,15 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <optional>
-#include <span>
+#include <limits>
+#include <stdexcept>
 
 namespace dwe::world {
 
 // A receiver belongs to exactly one authenticated client session. The caller drains
 // ClientConnection::drain_delivered() and forwards WorldSync messages here.
 enum class ReplicationReceiveStatus : std::uint8_t {
+    IgnoredWrongSession,
     IgnoredWrongChannel,
     PendingOrRejected,
     Applied,
@@ -25,10 +26,14 @@ public:
     using ApplyFn = std::function<bool(const ReplicationBatch&)>;
 
     explicit ReplicationClientReceiver(
+        dwe::core::SessionId session_id,
         std::size_t max_pending_batches = 8,
         std::size_t max_buffered_bytes = 2u << 20,
         std::chrono::milliseconds assembly_timeout = std::chrono::milliseconds(1000))
-        : assembler_(max_pending_batches, max_buffered_bytes, assembly_timeout) {}
+        : session_id_(session_id),
+          assembler_(max_pending_batches, max_buffered_bytes, assembly_timeout) {
+        if (session_id_ == 0) throw std::invalid_argument("replication receiver requires a valid session");
+    }
 
     // ApplyFn must apply a complete batch atomically. Returning false leaves the
     // receiver sequence unchanged, allowing the caller to request/replay the batch.
@@ -36,6 +41,9 @@ public:
         const dwe::core::ChannelMessage& message,
         const ApplyFn& apply,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        if (message.session_id != session_id_) {
+            return ReplicationReceiveStatus::IgnoredWrongSession;
+        }
         if (message.channel != dwe::core::ChannelId::WorldSync) {
             return ReplicationReceiveStatus::IgnoredWrongChannel;
         }
@@ -49,7 +57,7 @@ public:
             return ReplicationReceiveStatus::PendingOrRejected;
         }
         if (initialized_ && decoded.kind == ReplicationKind::Delta &&
-            (last_applied_sequence_ == UINT64_MAX ||
+            (last_applied_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
              decoded.sequence != last_applied_sequence_ + 1)) {
             return ReplicationReceiveStatus::PendingOrRejected;
         }
@@ -82,6 +90,7 @@ public:
     std::size_t pending_bytes() const noexcept { return assembler_.pending_bytes(); }
 
 private:
+    dwe::core::SessionId session_id_{0};
     ReplicationChunkAssembler assembler_;
     std::uint64_t last_applied_sequence_{0};
     bool initialized_{false};
