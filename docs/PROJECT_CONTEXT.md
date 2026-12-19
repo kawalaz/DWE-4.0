@@ -1099,3 +1099,17 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added force_snapshot coverage: the next build uses the next monotonic sequence and returns a fresh snapshot without resurrecting removed entities.
 - Updated docs/architecture/world-replication.md. These remain unit-level guarantees; no claim of remote delivery or concurrent world snapshot atomicity.
 - Test commit: 2f50f5b7bd8cfe26a0b8721ed74d7fe8f6522801. Architecture documentation commit: 2ad63f0de05cd979add248d4f5fdde88045d135a. Exact-head CI pending; no local build was run.
+
+
+### Replication delta retry CI fixture correction
+
+- CI exposed that the lifecycle retry test attempted to configure an outbox with a
+  byte capacity of 1, but ReplicationOutbox intentionally rejects capacities below
+  the maximum channel packet size. The test now configures the smallest valid
+  capacity and fills it with one maximum-sized packet before attempting delta
+  admission. This tests queue-full rollback while preserving the pre-existing packet.
+- Updated the assertion to verify the rejected delta leaves that existing full queue
+  unchanged. No production outbox behavior was changed.
+- Fix commits: 6242cd156b806dafc167db4cee8aea6017415d67 and
+  496dd5fac273fa3a917728bcae984de75ede67dd. Exact-head CI is pending; no local
+  build was run. Branch remains feature/mtls-control-plane-service; master untouched.
