@@ -37,23 +37,29 @@ bool OpenSslMtlsControlPlane::rotate_contexts(
     SSL_CTX* server_context, SSL_CTX* client_context, std::string* error) {
     if (error) error->clear();
     if (!server_context && !client_context) {
-        if (error) *error = "at least one mTLS context must be provided";
+        if (error) *error = "at least one replacement mTLS context must be provided";
         return false;
     }
-    if (server_context) {
-        const int mode = SSL_CTX_get_verify_mode(server_context);
+    SSL_CTX* next_server = server_context ? server_context : server_context_;
+    SSL_CTX* next_client = client_context ? client_context : client_context_;
+    if (!next_server && !next_client) {
+        if (error) *error = "replacement would leave the control plane without a TLS context";
+        return false;
+    }
+    if (next_server) {
+        const int mode = SSL_CTX_get_verify_mode(next_server);
         if ((mode & SSL_VERIFY_PEER) == 0 ||
             (mode & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) == 0) {
             if (error) *error = "replacement server context must require peer certificates";
             return false;
         }
     }
-    if (client_context) {
-        const int mode = SSL_CTX_get_verify_mode(client_context);
+    if (next_client) {
+        const int mode = SSL_CTX_get_verify_mode(next_client);
         if ((mode & SSL_VERIFY_PEER) == 0 ||
-            SSL_CTX_get0_certificate(client_context) == nullptr ||
-            SSL_CTX_get0_privatekey(client_context) == nullptr ||
-            SSL_CTX_check_private_key(client_context) != 1) {
+            SSL_CTX_get0_certificate(next_client) == nullptr ||
+            SSL_CTX_get0_privatekey(next_client) == nullptr ||
+            SSL_CTX_check_private_key(next_client) != 1) {
             if (error) *error = "replacement client context must verify peers and contain a matching local identity";
             return false;
         }
@@ -71,12 +77,16 @@ bool OpenSslMtlsControlPlane::rotate_contexts(
 
     // This method is serialized on the I/O owner thread. SSL_new() retains its own
     // reference, so releasing the manager's old refs cannot invalidate active sessions.
-    SSL_CTX* previous_server = server_context_;
-    SSL_CTX* previous_client = client_context_;
-    server_context_ = server_context;
-    client_context_ = client_context;
-    SSL_CTX_free(previous_server);
-    SSL_CTX_free(previous_client);
+    if (server_context) {
+        SSL_CTX* previous = server_context_;
+        server_context_ = server_context;
+        SSL_CTX_free(previous);
+    }
+    if (client_context) {
+        SSL_CTX* previous = client_context_;
+        client_context_ = client_context;
+        SSL_CTX_free(previous);
+    }
     return true;
 }
 
