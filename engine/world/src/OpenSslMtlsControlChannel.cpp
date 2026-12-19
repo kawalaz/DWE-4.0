@@ -64,9 +64,36 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_write() {
 }
 
 ControlChannelResult OpenSslMtlsControlChannel::pump_read(
-    std::vector<ServerControlFrame>& completed) {
+    std::vector<ServerControlFrame>& completed, std::size_t max_frames_this_feed) {
     if (!connection_.valid()) return {ControlChannelStatus::Closed};
     if (!connection_.handshake_complete()) return {ControlChannelStatus::Error};
+
+    const auto frame_budget = max_frames_this_feed == 0
+        ? limits_.frames.max_frames_per_feed
+        : std::min(max_frames_this_feed, limits_.frames.max_frames_per_feed);
+    if (frame_budget == 0) {
+        close();
+        return {ControlChannelStatus::ProtocolError};
+    }
+
+    std::vector<ServerControlFrame> decoded;
+    if (!pending_read_bytes_.empty()) {
+        std::size_t consumed = 0;
+        if (!decoder_.feed_some(pending_read_bytes_, decoded, frame_budget, consumed)) {
+            close();
+            return {ControlChannelStatus::ProtocolError};
+        }
+        pending_read_bytes_.erase(
+            pending_read_bytes_.begin(),
+            pending_read_bytes_.begin() + static_cast<std::ptrdiff_t>(consumed));
+        if (!pending_read_bytes_.empty() || !decoded.empty()) {
+            const auto frame_count = decoded.size();
+            completed.insert(completed.end(),
+                             std::make_move_iterator(decoded.begin()),
+                             std::make_move_iterator(decoded.end()));
+            return {ControlChannelStatus::Progress, consumed, frame_count, 0, 0};
+        }
+    }
 
     std::array<std::uint8_t, kReadChunkBytes> buffer{};
     const auto result = connection_.read(buffer);
@@ -86,14 +113,22 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
         return {ControlChannelStatus::Error, 0, 0, result.ssl_error, result.native_error};
     }
 
-    // Do not publish any frame from a feed until the entire read has passed validation.
-    // The decoder may have emitted earlier frames before detecting a later bad frame.
-    std::vector<ServerControlFrame> decoded;
-    if (!decoder_.feed(std::span<const std::uint8_t>(buffer.data(), result.bytes), decoded)) {
+    // Decode at most the remaining event budget. Retain the unread suffix locally
+    // and drain it before performing another TLS read on the next poll.
+    std::size_t consumed = 0;
+    if (!decoder_.feed_some(
+            std::span<const std::uint8_t>(buffer.data(), result.bytes),
+            decoded, frame_budget, consumed)) {
         close();
         return {ControlChannelStatus::ProtocolError, result.bytes, 0,
                 result.ssl_error, result.native_error};
     }
+    if (consumed < result.bytes) {
+        pending_read_bytes_.assign(
+            buffer.begin() + static_cast<std::ptrdiff_t>(consumed),
+            buffer.begin() + static_cast<std::ptrdiff_t>(result.bytes));
+    }
+
     const auto frame_count = decoded.size();
     completed.insert(completed.end(),
                      std::make_move_iterator(decoded.begin()),
@@ -104,6 +139,7 @@ ControlChannelResult OpenSslMtlsControlChannel::pump_read(
 void OpenSslMtlsControlChannel::close() noexcept {
     connection_.close();
     writes_.clear();
+    pending_read_bytes_.clear();
     queued_bytes_ = 0;
 }
 

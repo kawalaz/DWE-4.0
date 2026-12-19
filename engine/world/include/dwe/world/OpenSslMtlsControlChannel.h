@@ -63,11 +63,14 @@ public:
 
     bool queue(const ServerControlFrame& frame);
     ControlChannelResult pump_write();
-    ControlChannelResult pump_read(std::vector<ServerControlFrame>& completed);
+    ControlChannelResult pump_read(std::vector<ServerControlFrame>& completed,
+                                   std::size_t max_frames_this_feed = 0);
 
     std::size_t queued_frames() const noexcept { return writes_.size(); }
     std::size_t queued_bytes() const noexcept { return queued_bytes_; }
-    bool has_partial_inbound_frame() const noexcept { return decoder_.has_partial_frame(); }
+    bool has_partial_inbound_frame() const noexcept {
+        return decoder_.has_partial_frame() || !pending_read_bytes_.empty();
+    }
     void close() noexcept;
 
 private:
@@ -83,6 +86,7 @@ private:
     OpenSslMtlsControlChannelLimits limits_;
     ServerControlFrameDecoder decoder_;
     std::deque<PendingWrite> writes_;
+    std::vector<std::uint8_t> pending_read_bytes_;
     std::size_t queued_bytes_{0};
 };
 

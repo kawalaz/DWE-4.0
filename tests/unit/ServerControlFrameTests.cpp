@@ -13,7 +13,7 @@ int main() {
     };
 
     const ServerControlFrame first{ServerControlFrameKind::Handoff, {1, 2, 3}};
-    const ServerControlFrame second{ServerControlFrameKind::Heartbeat, {}};
+    const ServerControlFrame second{ServerControlFrameKind::Heartbeat, {4, 5}};
     const auto first_wire = ServerControlFrameCodec::encode(first);
     const auto second_wire = ServerControlFrameCodec::encode(second);
     check(first_wire.has_value() && second_wire.has_value(), "encode test frames");
@@ -37,6 +37,26 @@ int main() {
         std::vector<ServerControlFrame> same_feed;
         check(!capped.feed(coalesced, same_feed) && capped.failed(),
               "reject more than the configured frame count in a single feed");
+
+        ServerControlFrameDecoder per_call_budget;
+        std::vector<ServerControlFrame> limited_feed;
+        check(!per_call_budget.feed(coalesced, limited_feed, 1) &&
+              per_call_budget.failed(),
+              "allow the caller to lower the frame budget for an individual feed");
+
+        ServerControlFrameDecoder incremental;
+        std::vector<ServerControlFrame> first_batch;
+        std::size_t consumed = 0;
+        check(incremental.feed_some(coalesced, first_batch, 1, consumed) &&
+              consumed == first_wire->size() && first_batch.size() == 1,
+              "stop at the frame budget and report the consumed input prefix");
+        std::vector<ServerControlFrame> second_batch;
+        std::size_t second_consumed = 0;
+        check(incremental.feed_some(
+                  std::span<const std::uint8_t>(coalesced).subspan(consumed),
+                  second_batch, 1, second_consumed) &&
+              second_consumed == second_wire->size() && second_batch.size() == 1,
+              "resume decoding the retained input suffix on a later poll");
     }
 
     if (failures) std::cerr << failures << " failure(s)\n";

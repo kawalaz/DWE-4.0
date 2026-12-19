@@ -80,13 +80,42 @@ class ServerControlFrameDecoder {
 public:
     explicit ServerControlFrameDecoder(ServerControlFrameLimits limits = {}) : limits_(limits) {}
 
-    bool feed(std::span<const std::uint8_t> input, std::vector<ServerControlFrame>& completed) {
+    bool feed(std::span<const std::uint8_t> input,
+              std::vector<ServerControlFrame>& completed,
+              std::size_t max_frames_this_feed = 0) {
+        const auto frame_limit = max_frames_this_feed == 0
+            ? limits_.max_frames_per_feed
+            : std::min(limits_.max_frames_per_feed, max_frames_this_feed);
+        std::size_t consumed = 0;
+        return feed_impl(input, completed, frame_limit, consumed, false);
+    }
+
+    // Consume only enough input to complete at most the requested number of frames.
+    // The caller retains input.subspan(consumed) and feeds it on a later poll.
+    bool feed_some(std::span<const std::uint8_t> input,
+                   std::vector<ServerControlFrame>& completed,
+                   std::size_t max_frames_this_feed,
+                   std::size_t& consumed) {
+        const auto frame_limit = std::min(limits_.max_frames_per_feed, max_frames_this_feed);
+        return feed_impl(input, completed, frame_limit, consumed, true);
+    }
+
+    bool failed() const noexcept { return failed_; }
+    bool has_partial_frame() const noexcept { return !header_.empty() || !payload_.empty(); }
+
+private:
+    bool feed_impl(std::span<const std::uint8_t> input,
+                   std::vector<ServerControlFrame>& completed,
+                   std::size_t frame_limit, std::size_t& consumed,
+                   bool stop_at_frame_limit) {
         using namespace server_control_frame_detail;
-        if (failed_ || limits_.max_frame_bytes == 0 || limits_.max_frames_per_feed == 0) return false;
+        consumed = 0;
+        if (failed_ || limits_.max_frame_bytes == 0 || frame_limit == 0) return false;
 
         std::size_t offset = 0;
         std::size_t produced = 0;
         while (offset < input.size()) {
+            if (stop_at_frame_limit && produced >= frame_limit && header_.empty()) break;
             if (header_.size() < kHeaderBytes) {
                 const auto count = std::min(kHeaderBytes - header_.size(), input.size() - offset);
                 header_.insert(header_.end(), input.begin() + static_cast<std::ptrdiff_t>(offset),
@@ -109,7 +138,8 @@ public:
                 payload_.clear();
                 payload_.reserve(expected_payload_);
                 if (expected_payload_ == 0) {
-                    if (produced >= limits_.max_frames_per_feed) {
+                    if (produced >= frame_limit) {
+                        if (stop_at_frame_limit) break;
                         failed_ = true;
                         return false;
                     }
@@ -125,7 +155,8 @@ public:
                                 input.begin() + static_cast<std::ptrdiff_t>(offset + count));
                 offset += count;
                 if (payload_.size() == expected_payload_) {
-                    if (produced >= limits_.max_frames_per_feed) {
+                    if (produced >= frame_limit) {
+                        if (stop_at_frame_limit) break;
                         failed_ = true;
                         return false;
                     }
@@ -135,13 +166,10 @@ public:
                 }
             }
         }
+        consumed = offset;
         return true;
     }
 
-    bool failed() const noexcept { return failed_; }
-    bool has_partial_frame() const noexcept { return !header_.empty() || !payload_.empty(); }
-
-private:
     void reset_frame() {
         header_.clear();
         payload_.clear();
