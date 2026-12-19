@@ -34,7 +34,11 @@ public:
             return false;
         }
         const auto existing = peers_.peer_for(session);
-        if (existing) return *existing == identity->server;
+        if (existing) {
+            if (*existing == identity->server) return true;
+            peers_.unbind(session);
+            return false;
+        }
         return peers_.bind_from_transport(session, identity_source_);
     }
 
