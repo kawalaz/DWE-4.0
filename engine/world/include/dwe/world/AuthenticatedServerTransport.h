@@ -15,7 +15,8 @@ struct AuthenticatedServerPeer {
     ServerID server{};
 };
 
-// Security adapter boundary for a future mTLS / equivalent vetted secure transport.
+// Security adapter boundary for a vetted secure transport. ControlPlaneService implements
+// this contract using identities established by its mTLS manager.
 // A production implementation must return a peer only after validating the remote
 // certificate chain against configured trust roots, checking the server identity binding
 // (for example a URI SAN mapped to ServerID), enforcing the intended client-auth usage,
