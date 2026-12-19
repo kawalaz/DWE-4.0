@@ -85,7 +85,7 @@ int main() {
     int scope_bind_attempts = 0;
     check(!handoff.commit_authority([&](RegionID region, ServerID owner, std::uint64_t epoch) {
         ++scope_bind_attempts;
-        return region == RegionID{7} && owner == ServerID{2} && epoch == 2 && false;
+        return region != RegionID{7} || owner != ServerID{2} || epoch != 2;
     }), "failed client scope binding is reported after authority commit");
     check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted,
           "failed client binding keeps the committed authority phase");
