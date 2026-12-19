@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -56,8 +57,9 @@ public:
         using namespace server_control_frame_detail;
         const auto kind = static_cast<std::uint8_t>(frame.kind);
         if (!valid_kind(kind) || limits.max_frame_bytes == 0 ||
-            frame.payload.size() > limits.max_frame_bytes ||
-            frame.payload.size() > UINT32_MAX) return std::nullopt;
+            limits.max_frame_bytes < kHeaderBytes ||
+            frame.payload.size() > limits.max_frame_bytes - kHeaderBytes ||
+            frame.payload.size() > std::numeric_limits<std::uint32_t>::max()) return std::nullopt;
 
         std::vector<std::uint8_t> out;
         out.reserve(kHeaderBytes + frame.payload.size());
@@ -95,9 +97,10 @@ public:
                 const std::span<const std::uint8_t> h(header_);
                 const auto raw_kind = h[5];
                 const auto payload_size = get_u32(h, 8);
-                if (get_u32(h, 0) != kMagic || h[4] != kVersion ||
+                if (limits_.max_frame_bytes < kHeaderBytes ||
+                    get_u32(h, 0) != kMagic || h[4] != kVersion ||
                     !valid_kind(raw_kind) || h[6] != 0 || h[7] != 0 ||
-                    payload_size > limits_.max_frame_bytes) {
+                    payload_size > limits_.max_frame_bytes - kHeaderBytes) {
                     failed_ = true;
                     return false;
                 }
