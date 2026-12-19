@@ -1,0 +1,176 @@
+# DWE-4.0 — Project Context and Continuity Notes
+
+> Last updated: 2026-12-19  
+> Repository: https://github.com/kawalaz/DWE-4.0  
+> Purpose: durable technical context for continuing work across ChatGPT conversations.
+
+This file is a maintained engineering summary, not a verbatim transcript of every conversation. It records confirmed project goals, decisions, implementation status, limitations, and the next actions. Update it whenever a milestone, architectural decision, or repository state changes.
+
+## 1. Project vision
+
+DWE (Distributed World Engine) is a standalone C++20 server-side foundation for a large-scale multiplayer game. The long-term design takes inspiration from networking and world technology used in RAGE, ForgeLight, and Frostbite.
+
+Core direction discussed so far:
+
+- Unreal Engine 5 is the planned game client and presentation/renderer layer; the server runtime is developed independently in this repository.
+- PC is the initial target.
+- Support a large persistent world and a high number of concurrent players.
+- Distribute world simulation across multiple server processes/machines.
+- Route player traffic to the server responsible for the relevant world region.
+- Keep region ownership explicit and prevent two servers from authoritatively mutating the same region.
+- Build replication, interest management, region migration, and load testing as first-class systems.
+- Destruction and other expensive world simulation are long-term goals; do not imply they are already implemented.
+
+The user is particularly focused on networking, replication, multi-server scaling, and practical architecture rather than only high-level descriptions.
+
+## 2. Engineering and collaboration rules
+
+These constraints should be followed in future work:
+
+1. Preserve `master`. Implement work on focused feature/documentation branches.
+2. Do not merge a PR, push work directly to `master`, close a PR, or create a PR unless the user explicitly asks.
+3. Before continuing a milestone, inspect the current repository state, relevant branch, open PRs, and CI. Do not rely solely on this document for live GitHub state.
+4. Distinguish implemented and verified behavior from proposals, host responsibilities, and future work.
+5. Never claim that a build or test passed unless its result is actually available. A queued CI run is not a pass.
+6. Prefer incremental, testable milestones. Update this document when important work is completed.
+7. Do not describe an in-process coordinator as a production distributed transaction or claim exactly-once delivery without the necessary durable/idempotent design.
+8. Keep the user informed about what was changed, the exact branch/commit, verification status, and remaining limitations.
+
+## 3. Architecture and scope accepted in prior discussions
+
+The accepted networking/world scope includes:
+
+- Entity and World systems.
+- Region authority and ownership.
+- Replication manager.
+- Spatial-hash-based interest management.
+- Load tests targeting 128, 500, and 2,000 clients.
+- Binary snapshot/delta codec.
+- Quantization.
+- DWEP packet limits and framing.
+- Replication priorities and per-client bandwidth budgets.
+- UDP transport tests.
+- Region migration and state handoff.
+
+The intended large-scale topology discussed by the user is a front-door/gateway or routing layer that directs a player to the server responsible for the relevant region or simulation responsibility. Avoid assuming that a single game server should handle every player and every world responsibility.
+
+## 4. Milestone history and current implementation
+
+### Earlier replication core
+
+Prior work on feature branches covered the initial entity/world replication foundations, binary snapshot/delta encoding, quantization, packet fragmentation/limits, per-client priorities and bandwidth budgets, and early UDP loopback work.
+
+A prior implementation report explicitly noted remaining gaps at that time: no complete integration into `Server::send`, no complete receive-side reassembly, no complete cross-machine region migration, and no confirmed local build/UDP test execution. Verify the current code before treating any of those items as resolved.
+
+Prior conversation context reported PRs #17, #18, and #21 as merged. Current repository history confirms PR #21 merged into master as commit `1674f84291dd4f69a340d611472807072cbea5c1`.
+
+### 0.6.0 — Multi-server region directory
+
+The repository includes `WorldRegionDirectory`, which tracks region-to-server routing/ownership records and availability. Region migration coordination is present. Consult the current headers and architecture docs for exact API behavior.
+
+### 0.7.0 — Region State Handoff (merged)
+
+Merged to `master` by PR #21.
+
+Relevant files include:
+
+- `engine/world/include/dwe/world/RegionStateTransfer.h`
+- `engine/world/include/dwe/world/WorldReplication.h`
+- `tests/unit/RegionStateTransferTests.cpp`
+- CMake test target `dwe_region_state_transfer_tests`
+
+Implemented capabilities recorded in the repository:
+
+- Deterministic region entity snapshots.
+- Bounded snapshot transfer with manifest and chunks (DWRS v1).
+- Limits: 65,536 entities, 4 MiB payload, 4,096 chunks, 1,024 bytes per chunk, and a 5,000 ms timeout (verify constants in source before changing).
+- Snapshot metadata includes region/source/target/source epoch and sequence.
+- Validation for invalid or duplicate entity IDs, enum ranges, region consistency, and non-finite numeric values.
+- Receiver binds a transfer to its expected target, source, and source epoch; handles out-of-order chunks, duplicate semantics, timeout and resource limits.
+- Incomplete or invalid transfers do not activate.
+- Snapshot serialization avoids process-local entity handles.
+- FNV-1a checksum is for accidental corruption detection only; it is not cryptographic authentication.
+
+Important limitations: this milestone alone does not provide authenticated cross-process transport, final source freeze/catch-up, durable recovery, or distributed consensus/fencing.
+
+### 0.8.0 — Coordinated Region Handoff (open PR #22)
+
+Current branch: `feature/coordinated-region-handoff`  
+Current head: `0af7a201ed86ba51ded9f638e5f16c2376e03132`  
+PR: https://github.com/kawalaz/DWE-4.0/pull/22  
+Base: `master` at `1674f84291dd4f69a340d611472807072cbea5c1`  
+PR state at last check (2026-12-19): open, not merged, mergeable reported true.
+
+Changes include:
+
+- `engine/world/include/dwe/world/RegionHandoffCoordinator.h`
+- `tests/unit/RegionHandoffCoordinatorTests.cpp`
+- CMake registration for `dwe_region_handoff_coordinator_tests`
+- Updates to `VERSION`, `CMakeLists.txt`, `README.md`, `CHANGELOG.md`, and `docs/architecture/world-replication.md`.
+
+The coordinator joins snapshot staging with region migration in a host-driven state machine:
+
+`Idle → Preparing → SnapshotStaged → SourceFrozen → FinalDeltaStaged → AuthorityCommitted → Activated`
+
+It also supports pre-fence abort and retryable source release.
+
+Key guarantees/expectations in the code:
+
+- Snapshot metadata is bound to the exact region, source, target, source epoch, and snapshot sequence.
+- Snapshot and final deltas are staged in an isolated target state; they must not be published as live state prematurely.
+- The host callback must synchronously freeze all source mutations for the region.
+- Final catch-up accepts only Delta batches with contiguous sequence numbers.
+- Ownership is committed only after snapshot and final deltas are staged/sealed.
+- Authority moves to the next epoch. After the authority fence, rollback to the old owner is forbidden.
+- Target activation can be retried after authority commit.
+- Abort is permitted only before the authority fence; source unfreeze can be retried.
+
+Critical limitation: this is serialized in-process orchestration, not a distributed transaction. Host callbacks must provide real source freezing and atomic target publication. Authenticated cross-process transport, durable ownership leases, crash recovery, and distributed fencing/consensus are not implemented by this milestone.
+
+CI at last check for head `0af7a201ed86ba51ded9f638e5f16c2376e03132`:
+- GitHub Actions run 50470788418 (PR event): `queued`, conclusion null.
+- Run URL: https://github.com/kawalaz/DWE-4.0/actions/runs/50470788418
+- Therefore there is no verified CI pass recorded here.
+
+## 5. Current repository snapshot (2026-12-19)
+
+- `master` SHA: `1674f84291dd4f69a340d611472807072cbea5c1`.
+- `master` version: `0.7.0`.
+- PR #21 merged the 0.7.0 Region State Handoff milestone.
+- PR #22 contains the 0.8.0 Coordinated Region Handoff work and remains open.
+- Do not assume PR #22 is merged or that its CI has passed.
+- A previous PR #20 (`feature/world-replication-scheduler`) was described in earlier work as stale/obsolete and overlapping newer implementation. Its current state was not re-verified in this update; check GitHub before taking any action. Do not close it automatically.
+
+## 6. Next recommended engineering step
+
+The next logical milestone is **0.9.0 — Inter-Server Handoff Transport**, but first verify and finish review of PR #22. Do not start by blindly adding another layer.
+
+Before implementation:
+
+1. Re-check PR #22, its review comments, and all CI runs. Resolve any failures before treating 0.8.0 as complete.
+2. Inspect existing DWEP transport/framing, packet codecs, `ReplicationServerBridge`, `ReplicationSessionCoordinator`, authentication/session handling, and the current region transfer/handoff APIs.
+3. Design an authenticated server-to-server protocol for handoff control, manifests, chunks, deltas, ACK/NACK, abort/status, and retransmission.
+4. Define transfer IDs/idempotency, replay protection, sequence validation, bounded frame sizes, per-peer quotas, timeouts, retry limits, backpressure, and fairness.
+5. Keep network I/O off the serialized world/control-plane thread; deliver validated events to the coordinator.
+6. Define what happens when source or target disconnects or crashes during each handoff phase.
+7. Do not claim durable recovery unless a real persistence mechanism is implemented. Do not claim consensus unless a real distributed coordination protocol exists.
+8. Add tests for malformed frames, authentication failure, replay/duplicates, out-of-order chunks, missing ACK/retransmission, disconnects, timeouts, target outage, sequence gaps, and memory/resource bounds.
+9. Update architecture documentation and this context file with actual implementation and test results.
+
+## 7. Important design cautions
+
+- A checksum such as FNV-1a is not authentication. Use a cryptographic integrity/authentication mechanism for untrusted network peers.
+- A transport ACK does not by itself mean that state was durably applied or committed.
+- Exactly-once effects generally require idempotency keys plus durable state/transactional handling; ordinary network delivery is not exactly once.
+- A source freeze must stop every mutation path, not merely suppress outgoing replication.
+- The target must not expose staged state until it is safe to activate atomically.
+- If authority is committed but target activation has not completed, the old owner must not resume writes. Recovery needs an explicit durable design.
+- Keep control-plane ownership decisions separate from high-volume replication data paths where practical.
+
+## 8. How to resume in a new conversation
+
+Start by reading this file, then verify live GitHub state. A useful continuation prompt is:
+
+> Read `docs/PROJECT_CONTEXT.md` and inspect the live state of `kawalaz/DWE-4.0` (master, feature branches, PRs, and CI). Summarize what is confirmed, identify the next safe engineering task, and continue without merging or creating/closing PRs unless I explicitly ask.
+
+When updating this file, preserve historical facts but mark superseded state with dates. Never silently rewrite an old queued/failed CI result as a pass; append the newer verified result.
