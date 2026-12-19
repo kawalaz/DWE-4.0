@@ -248,12 +248,12 @@ This section supersedes earlier current-state snapshots above. Historical sectio
   - closes malformed/disconnected peers and unbinds their authenticated identity.
 - Threading contract: all manager methods are serialized on one dedicated control-plane I/O owner thread. Never call it from the world simulation thread. The SSL context, registry and identity map are caller-owned and must outlive the manager.
 - The manager is inbound/server-side only. Outbound peer dialing, service supervision, durable event queue ownership, heartbeat policy, routing of Heartbeat/Status/Handoff semantics, and integration with `RegionHandoffCoordinator` are not implemented yet.
-- The current manager test checks fail-closed TLS context requirements, listener startup, peer admission cap, and cleanup when a TCP peer disconnects during handshake. It does not yet test a complete manager-to-manager authenticated exchange.
+- `OpenSslMtlsControlPlaneTests.cpp` checks fail-closed TLS context requirements, listener startup and empty-poll behavior. The mTLS integration test now also exercises a complete loopback client-to-manager handshake, URI-SAN identity binding, client-to-manager DWSC delivery, manager-to-client queued delivery, and registry cleanup on disconnect.
 
 ### CI for the new branch
 - The branch has triggered multiple CI runs while files were committed sequentially. Older runs for intermediate commits may be queued/in progress and are not evidence for the final head.
-- Latest code commit before this context update: `95d1ada1c8f7a07685a965d281ef0a6ac008a8c8`.
-- Re-check the exact branch HEAD and the CI run for that SHA before reporting any test result. Do not claim the new manager builds or tests pass until that run completes successfully.
+- Latest implementation/test commit at this update: `22c44d7c50be964e09489a35250e5c03de56e326`.
+- Exact implementation-head CI run #? was not yet observed at the time of this note; re-check the branch HEAD and matching run before reporting any test result. The subsequent integration-test commit has exact-head run #50480154197 queued: https://github.com/kawalaz/DWE-4.0/actions/runs/50480154197. Do not claim the new manager builds or tests pass until its run completes successfully.
 
 ### Next safe work
 1. Inspect the final manager implementation and run the exact-head CI. Fix compiler/test failures before extending the API.
@@ -263,3 +263,9 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 5. Add a supervised service loop and bounded event handoff to the serialized control-plane/world owner thread. Do not run socket/TLS I/O on the simulation thread.
 6. Only after transport lifecycle is stable, route authenticated Heartbeat/Status/Handoff messages and integrate with region handoff.
 7. Do not create a PR or merge unless explicitly requested.
+
+
+### Follow-up verification note — 2026-12-19
+- Exact branch head after adding the full loopback manager integration test: `22c44d7c50be964e09489a35250e5c03de56e326`.
+- Exact-head CI run #50480154197: queued at last check; no build/test result is available yet.
+- Master merge CI run #444 for PR #36 completed successfully: https://github.com/kawalaz/DWE-4.0/actions/runs/50479610803.
