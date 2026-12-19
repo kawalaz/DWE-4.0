@@ -75,6 +75,8 @@ int main() {
     dwe::world::ControlPlaneHeartbeatLimits invalid;
     invalid.timeout = invalid.interval;
     check(!Monitor(invalid).valid(), "timeout must exceed heartbeat interval");
+    invalid.timeout = std::chrono::milliseconds::max();
+    check(!Monitor(invalid).valid(), "timeout must fit the monotonic clock range");
 
     if (failures == 0) std::cout << "Control plane heartbeat tests: PASS\n";
     return failures == 0 ? 0 : 1;
