@@ -61,6 +61,7 @@ int main() {
     limits.max_reserved_bytes_per_peer = 10;
     limits.max_active_transfers = 4;
     limits.max_transfers_per_peer = 2;
+    limits.max_control_sequence_entries = 1;
 
     RegionHandoffControlPlaneDispatcher dispatcher(
         {20}, identities,
@@ -155,6 +156,18 @@ int main() {
           "deliver ACK to host control callback");
     check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
           "reject replayed ACK sequence");
+    RegionHandoffWireMessage status;
+    status.kind = RegionHandoffMessageKind::Status;
+    status.transfer_id = 89;
+    status.sender = {10};
+    status.target = {20};
+    status.region = {7};
+    status.source_epoch = 3;
+    status.message_sequence = 1;
+    status.payload = {1, 0, 0, 0, 0, 0, 0, 3, 0};
+    event.frame = frame_for(status);
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
+          "bound control-message replay state against arbitrary transfer IDs");
 
     check(dispatcher.send_ack(42, 88, {7}, 3, 3),
           "send ACK over authenticated control-plane adapter");
