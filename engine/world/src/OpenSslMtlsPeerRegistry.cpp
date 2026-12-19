@@ -48,6 +48,22 @@ bool configure_common(SSL_CTX* context, const OpenSslMtlsConfig& config,
         set_openssl_error(error, "failed to load explicit trust bundle");
         return false;
     }
+
+    if (!config.revocation_list_file.empty()) {
+        X509_STORE* store = SSL_CTX_get_cert_store(context);
+        X509_LOOKUP* lookup = store
+            ? X509_STORE_add_lookup(store, X509_LOOKUP_file()) : nullptr;
+        if (!lookup || X509_LOOKUP_load_file(
+                lookup, config.revocation_list_file.c_str(), X509_FILETYPE_PEM) != 1) {
+            set_openssl_error(error, "failed to load explicit certificate revocation list");
+            return false;
+        }
+        if (X509_STORE_set_flags(
+                store, X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL) != 1) {
+            set_openssl_error(error, "failed to enable certificate revocation checking");
+            return false;
+        }
+    }
     if (SSL_CTX_use_certificate_chain_file(context, config.certificate_chain_file.c_str()) != 1) {
         set_openssl_error(error, "failed to load local certificate chain");
         return false;
