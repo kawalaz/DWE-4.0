@@ -94,6 +94,32 @@ inline dwe::network::SendStatus publish_region_authority_update(
     return status;
 }
 
+// Queue the authority fence in the same per-client outbox and priority lane as
+// the first snapshot from the new owner. FIFO within that lane preserves DWLU-before-snapshot
+// even when transport dispatch is deferred. The caller must use the same priority for the
+// immediately following region snapshot and serialize both enqueues on the host world thread.
+inline dwe::network::SendStatus queue_region_authority_update(
+    const RegionRoutingAdmissionGate& gate, RegionID region, ServerID local_server,
+    std::uint64_t committed_epoch, ReplicationOutbox& outbox, ClientID client,
+    ReplicationPriority priority = ReplicationPriority::Normal) {
+    auto status = dwe::network::SendStatus::Failed;
+    gate.commit_if_authoritative(region, local_server, committed_epoch,
+        [&](RegionID authorized_region, ServerID, std::uint64_t epoch) {
+            std::vector<std::uint8_t> wire;
+            if (!RegionAuthorityUpdateCodec::encode(
+                    RegionAuthorityUpdate{authorized_region, epoch}, wire)) return false;
+            std::vector<std::vector<std::uint8_t>> batch;
+            batch.push_back(std::move(wire));
+            if (!outbox.enqueue_batch(client, priority, std::move(batch))) {
+                status = dwe::network::SendStatus::QueueFull;
+                return false;
+            }
+            status = dwe::network::SendStatus::Ok;
+            return true;
+        });
+    return status;
+}
+
 // Success means admission to the session's reliable-ordered WorldSync queue,
 // not delivery. Call after durable lease transfer and serialize before new-owner
 // replication publication for the same client session.
