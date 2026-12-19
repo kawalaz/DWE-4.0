@@ -733,6 +733,13 @@ int main() {
                       disconnected_health.reconnect_attempts == 0 &&
                       disconnected_health.successful_reauthentications == 0,
                       "health snapshot reports one scheduled retry after peer disconnect");
+                const auto disconnected_peers = reconnect_service.peer_health();
+                check(disconnected_peers.size() == 1 &&
+                      disconnected_peers.front().server == ServerID{10} &&
+                      disconnected_peers.front().state == ControlPlanePeerState::RetryScheduled &&
+                      disconnected_peers.front().retry_attempts == 1 &&
+                      disconnected_peers.front().retry_in.count() >= 0,
+                      "per-peer health reports scheduled retry and bounded backoff state");
 
                 check(reconnect_acceptor.listen(
                           "127.0.0.1", reconnect_port, 16, &reconnect_error),
@@ -760,6 +767,13 @@ int main() {
                       reconnected_health.scheduled_retries == 0 &&
                       reconnected_health.peers_with_exhausted_retries == 0,
                       "health snapshot reports retry dial and successful reauthentication");
+                const auto connected_peers = reconnect_service.peer_health();
+                check(connected_peers.size() == 1 &&
+                      connected_peers.front().server == ServerID{10} &&
+                      connected_peers.front().state == ControlPlanePeerState::Connected &&
+                      connected_peers.front().session != 0 &&
+                      connected_peers.front().retry_attempts == 0,
+                      "per-peer health reports authenticated session after reauthentication");
 
                 check(reconnect_service.remove_peer(ServerID{10}),
                       "queue explicit removal of an authenticated desired peer");
