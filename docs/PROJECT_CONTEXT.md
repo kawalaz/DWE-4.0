@@ -707,3 +707,12 @@ Design constraints:
 - Updated architecture docs and service API comments. Added validation coverage for an excessive grace period and extended the real loopback mTLS integration test to verify rotation completion, graceful close_notify, old-session retirement, automatic reconnect and reauthentication metrics.
 - Implementation commits: 07abe9d (limits/header), 68ca30e (worker scheduling), 0870336 (API contract), 6a0360f (limits test), 84da149 (architecture docs), c11b444 and 21b5b81 (loopback integration coverage).
 - Exact-head CI is not yet verified. No local build was run. No PR or merge was created; master remains untouched.
+
+### TLS rotation orchestration — exact-head verification (2026-12-19)
+
+- The implementation and loopback integration coverage for client-context rotation are present on `feature/mtls-control-plane-service`.
+- The current service snapshots exact authenticated desired outbound `(ServerID, SessionId)` pairs, waits for the bounded `tls_rotation_grace_period`, revalidates the exact session, then starts bounded graceful TLS retirement. The existing reconnect policy redials with the replacement client context.
+- Repeated client-context rotation refreshes deadlines for sessions not already retiring. Removal, disconnect, explicit retirement and worker shutdown clear pending candidates.
+- The registry's one-active-session-per-`ServerID` rule means reauthentication is break-before-make per peer, not make-before-break. Inbound sessions are not retired by local service rotation; the remote desired-peer service must reconnect.
+- Exact current branch HEAD `eaa6d0d4423e84583d9ac4809dd32ca15392285f`: GitHub Actions run `50521574463` passed Linux GCC, Linux Clang, Windows MSVC, OpenSSL mTLS and GCC ASAN. Experimental GNS was skipped. No local build was run.
+- No PR or merge was created; `master` remains untouched.
