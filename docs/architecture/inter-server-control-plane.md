@@ -148,3 +148,6 @@ This adds protocol transport primitives, not the complete handoff transaction: t
 `RegionHandoffReplicationCodec` defines a bounded, versioned binary representation for `ReplicationKind::Delta` batches. It carries entity updates (identity, type, lifecycle, revision, position and velocity) plus despawn IDs. Encoding and decoding reject invalid IDs/types/revisions, non-finite state, duplicate IDs, update/despawn collisions, oversized counts/payloads, malformed headers, and trailing bytes. Helpers add/read the 64-bit sequence prefix required by the DWHT `FinalDelta` payload.
 
 This provides a concrete serialization boundary for the host to pass decoded `ReplicationBatch` values into `RegionHandoffCoordinator::apply_final_delta`. It does not itself call the coordinator, freeze the source, stage/activate target state, or commit authority; those operations still require host-owned callbacks and an agreed authority-fencing model across server processes.
+
+
+The current `FinalDelta` envelope is a single DWHT frame, so `encode_final_delta_payload` explicitly rejects a serialized delta that exceeds the channel frame budget. The lower-level delta codec can encode a larger bounded batch for future fragmentation, but it must not be sent as one frame. Fragmented final-delta transport is a separate follow-up; snapshot chunking does not implicitly apply to final deltas.
