@@ -1,6 +1,14 @@
-# World Replication Core 0.6.0
+# World Replication Core 0.6.1
 
 This milestone provides deterministic world/replication primitives, a versioned DWRP codec, a reliable DWEP transport bridge, and a session-scoped client receive adapter. It deliberately preserves DWEP v3 and never sends native C++ structs over the network.
+
+## Coordinated region migration (0.6.1)
+
+`RegionMigrationCoordinator.h` binds the in-process `RegionAuthority` lease to `WorldRegionDirectory` routing. Use the coordinator for assignment and ownership changes rather than mutating either component independently. Assignment creates the authority lease first and publishes the matching directory entry. Migration staging verifies both records have the expected source owner and epoch, then marks the route Migrating while the source retains authority.
+
+The host is responsible for preparing and freezing region state before calling `commit_migration`. Commit preflights the authority's expected owner/epoch, the exact next epoch, and directory target availability before transferring the authority lease. It then publishes the same owner/epoch in the directory. A target that becomes Offline before commit blocks the transfer; a target already reserved while Online may transition to Draining and complete the handoff. Old-owner checks must include the epoch: `is_authority(region, server, epoch)` rejects stale owners after transfer.
+
+All coordinator, authority and directory calls must be serialized on the host's world/control-plane thread. The preflight/commit sequence is not thread-safe against concurrent external mutation, and it is not a distributed atomic transaction. A production multi-process system still needs durable leases, authenticated server-to-server messages, state transfer, consensus or an equivalent fencing authority, and crash recovery.
 
 ## Fair multi-client dispatch (0.5.9)
 
