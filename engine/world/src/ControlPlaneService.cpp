@@ -272,17 +272,19 @@ void ControlPlaneService::run() noexcept {
                     } else {
                         DesiredPeer desired{
                             connect->host, connect->port, connect->server_name};
-                        std::size_t retained_bytes = sizeof(DesiredPeer) + sizeof(std::uint64_t);
+                        constexpr auto entry_overhead =
+                            sizeof(std::pair<const std::uint64_t, DesiredPeer>);
+                        std::size_t retained_bytes = entry_overhead;
                         const auto existing = desired_peers_.find(key);
-                        const auto old_bytes = existing == desired_peers_.end()
-                            ? 0u
-                            : sizeof(DesiredPeer) + sizeof(std::uint64_t) +
-                                  existing->second.host.capacity() +
-                                  existing->second.server_name.capacity();
+                        std::size_t old_bytes = 0;
+                        const bool valid_old_bytes = existing == desired_peers_.end() ||
+                            (checked_add(old_bytes, entry_overhead, old_bytes) &&
+                             checked_add(old_bytes, existing->second.host.capacity(), old_bytes) &&
+                             checked_add(old_bytes, existing->second.server_name.capacity(), old_bytes));
                         const bool valid_bytes =
                             checked_add(retained_bytes, desired.host.capacity(), retained_bytes) &&
                             checked_add(retained_bytes, desired.server_name.capacity(), retained_bytes);
-                        if (!valid_bytes || old_bytes > desired_peer_bytes_ ||
+                        if (!valid_old_bytes || !valid_bytes || old_bytes > desired_peer_bytes_ ||
                             retained_bytes > service_limits_.max_desired_peer_bytes ||
                             desired_peer_bytes_ - old_bytes >
                                 service_limits_.max_desired_peer_bytes - retained_bytes) {
