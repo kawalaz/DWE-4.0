@@ -101,6 +101,11 @@ public:
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
     // Explicit administrative close: releases the session without reporting an unexpected disconnect.
     bool close_peer(dwe::core::SessionId session);
+    // Atomically changes contexts used by future inbound/outbound TLS handshakes.
+    // Existing SSL sessions retain their original OpenSSL context until they close.
+    // Call only on the control-plane owner thread. The manager retains its own refs.
+    bool rotate_contexts(SSL_CTX* server_context, SSL_CTX* client_context,
+                         std::string* error = nullptr);
     void close() noexcept;
 
     bool listening() const noexcept { return listener_.is_open(); }
