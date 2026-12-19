@@ -562,13 +562,28 @@ int main() {
                       "configure service listener before starting its I/O thread");
                 const auto service_port = service_manager->listening_port();
 
-                ControlPlaneService service(std::move(service_manager), {}, service_plane_limits);
+                ControlPlaneServiceLimits service_limits;
+                service_limits.heartbeat.interval = std::chrono::milliseconds(100);
+                service_limits.heartbeat.timeout = std::chrono::milliseconds(300);
+                ControlPlaneService service(std::move(service_manager), service_limits,
+                                            service_plane_limits);
                 check(service.start(), "start supervised control-plane service");
 
                 OpenSslMtlsControlPlane client_manager(
                     nullptr, client_context, client_registry,
                     service_identities, service_plane_limits);
                 dwe::core::SessionId client_session = 0;
+                const auto answer_service_heartbeats = [&] {
+                    for (const auto& event : client_events) {
+                        if (event.kind != ControlPlaneEventKind::FrameReceived ||
+                            event.frame.kind != ServerControlFrameKind::Heartbeat ||
+                            event.frame.payload.size() != 9 || event.frame.payload[0] != 0)
+                            continue;
+                        auto pong = event.frame;
+                        pong.payload[0] = 1;
+                        (void)client_manager.queue(client_session, pong);
+                    }
+                };
                 check(client_manager.connect_peer(
                           "127.0.0.1", service_port, ServerID{10},
                           "localhost", &client_session, &service_error) &&
@@ -582,7 +597,7 @@ int main() {
                 for (int attempt = 0; attempt < 10000 &&
                      (!client_authenticated || !service_authenticated); ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);
+                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
                     for (const auto& event : client_events) {
                         if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
                             event.session == client_session &&
@@ -611,7 +626,7 @@ int main() {
                 bool service_received = false;
                 for (int attempt = 0; attempt < 4000 && !service_received; ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);
+                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
                     const auto service_events = service.drain_events(128);
                     for (const auto& event : service_events) {
                         if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
@@ -634,7 +649,7 @@ int main() {
                 bool client_received = false;
                 for (int attempt = 0; attempt < 4000 && !client_received; ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);
+                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
                     for (const auto& event : client_events) {
                         if (event.kind == ControlPlaneEventKind::FrameReceived &&
                             event.session == client_session &&
@@ -649,6 +664,17 @@ int main() {
                 }
                 check(client_received,
                       "service sends queued DWSC frames over the authenticated mTLS session");
+
+                // Stop answering pings and verify the service detects an unresponsive
+                // authenticated peer, closes it, and publishes the timeout metric.
+                bool heartbeat_timeout_detected = false;
+                for (int attempt = 0; attempt < 1000 && !heartbeat_timeout_detected; ++attempt) {
+                    heartbeat_timeout_detected = service.health().heartbeat_timeouts != 0;
+                    if (!heartbeat_timeout_detected)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(heartbeat_timeout_detected,
+                      "service closes a peer that misses its heartbeat response deadline");
 
                 client_manager.close();
                 service.stop();
