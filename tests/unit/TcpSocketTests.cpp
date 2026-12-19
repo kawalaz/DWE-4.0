@@ -24,15 +24,38 @@ int main() {
     using dwe::network::TcpSocket;
     using dwe::network::TcpSocketStatus;
 
-    TcpSocket listener;
+    // A refused connection must become terminal and release its socket. The same
+    // TcpSocket object must then be reusable for a later successful connection.
+    TcpSocket failed_client;
+    TcpSocket closed_listener;
     std::string error;
+    check(closed_listener.listen("127.0.0.1", 0, 4, &error),
+          "prepare ephemeral port for refused-connect test");
+    const auto refused_port = closed_listener.local_port();
+    closed_listener.close();
+
+    int refused_native_error = 0;
+    auto refused_status = failed_client.connect("127.0.0.1", refused_port, &refused_native_error);
+    if (refused_status == TcpSocketStatus::InProgress) {
+        for (int i = 0; i < 2000 && refused_status == TcpSocketStatus::InProgress; ++i) {
+            std::this_thread::sleep_for(1ms);
+            refused_status = failed_client.finish_connect(&refused_native_error);
+        }
+    }
+    check(refused_status == TcpSocketStatus::Error,
+          "connection refusal is reported as a terminal error");
+    check(!failed_client.is_open(),
+          "failed asynchronous connect closes its socket");
+
+    TcpSocket listener;
     check(listener.listen("127.0.0.1", 0, 16, &error), "listen on loopback ephemeral port");
     const auto port = listener.local_port();
     check(port != 0, "listener reports assigned port");
 
     TcpSocket client;
     int native_error = 0;
-    auto connect_status = client.connect("127.0.0.1", port, &native_error);
+    auto connect_status = failed_client.connect("127.0.0.1", port, &native_error);
+    client = std::move(failed_client);
     check(connect_status == TcpSocketStatus::Ok ||
           connect_status == TcpSocketStatus::InProgress, "non-blocking connect starts");
 
