@@ -1,3 +1,27 @@
+## Region-epoch-scoped application control
+
+Replication application ACK and resync messages now support a region authority scope.
+The legacy DWRA v1 control frame remains the 14-byte unscoped form for ordinary
+session replication. Region streams use DWRA v2, which carries the region ID and
+ownership epoch alongside the sequence. A receiver created for a region stamps both
+fields onto every ACK and resync request.
+
+A region-scoped server must call
+`ReplicationSessionCoordinator::set_client_scope(client, region, ownership_epoch)`
+after registering the authenticated client and before sending that epoch's first
+snapshot. Changing the scope resets the ACK tracker baseline and requires a new
+snapshot. The tracker rejects controls whose region or epoch does not match the
+current scope, including delayed ACKs and resync requests from the previous owner.
+For a given region, scope epochs cannot be rolled backwards.
+
+This closes the same-sequence ambiguity that existed when a new owner restarted its
+region-local replication sequence at one: an old owner's ACK for sequence one can no
+longer acknowledge the successor's sequence-one snapshot. Hosts still need to bind
+each client/region stream to the correct coordinator and authoritative epoch; the
+repository does not yet provide a complete production host orchestration layer for
+that wiring. DWEP session authentication remains required and is independent of this
+application-level epoch fence.
+
 ### Server-coordinated resync over loopback UDP
 
 The replication transport integration test now exercises the complete application
