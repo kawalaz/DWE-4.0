@@ -667,6 +667,8 @@ int main() {
                 }
                 check(client_received,
                       "service sends queued DWSC frames over the authenticated mTLS session");
+                check(service.health().heartbeat_timeouts == 0,
+                      "matching heartbeat responses keep the authenticated peer healthy");
 
                 // Stop answering pings and verify the service detects an unresponsive
                 // authenticated peer, closes it, and publishes the timeout metric.
