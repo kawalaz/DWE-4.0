@@ -66,6 +66,17 @@ int main() {
     check(jitter_a && jitter_b && *jitter_a != *jitter_b,
           "peer-specific jitter reduces synchronized reconnects");
 
+    OutboundPeerReconnectPolicy default_budget;
+    bool default_budget_scheduled = true;
+    for (int attempt = 0; attempt < 10; ++attempt)
+        default_budget_scheduled =
+            default_budget_scheduled && default_budget.schedule_retry(first, now).has_value();
+    check(default_budget_scheduled && default_budget.retry_count(first) == 10,
+          "default retry policy permits ten scheduled retries");
+    check(!default_budget.schedule_retry(first, now) &&
+          default_budget.exhausted(first),
+          "default retry policy stops after its finite retry budget");
+
     OutboundPeerReconnectLimits invalid_limits;
     invalid_limits.initial_delay = 0ms;
     OutboundPeerReconnectPolicy invalid(invalid_limits);
