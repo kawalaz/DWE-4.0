@@ -84,6 +84,7 @@ private:
     OpenSslMtlsControlChannelLimits limits_;
     ServerControlFrameDecoder decoder_;
     std::deque<PendingWrite> writes_;
+    std::vector<std::uint8_t> pending_read_bytes_;
     std::size_t queued_bytes_{0};
 };
 
