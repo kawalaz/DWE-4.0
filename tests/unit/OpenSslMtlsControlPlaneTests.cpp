@@ -46,6 +46,15 @@ int main() {
               !error.empty(),
               "reject a zero TLS shutdown deadline");
 
+        auto excessive_shutdown_limits = limits;
+        excessive_shutdown_limits.shutdown_timeout = std::chrono::minutes(2);
+        dwe::world::OpenSslMtlsControlPlane excessive_shutdown_manager(
+            context, registry, identities, excessive_shutdown_limits);
+        error.clear();
+        check(!excessive_shutdown_manager.listen("127.0.0.1", 0, 16, &error) &&
+              !error.empty(),
+              "reject a TLS shutdown deadline above the hard upper bound");
+
         dwe::world::OpenSslMtlsControlPlane unverified_manager(
             context, registry, identities, limits);
         error.clear();
