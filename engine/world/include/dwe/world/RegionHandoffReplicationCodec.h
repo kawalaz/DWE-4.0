@@ -2,11 +2,14 @@
 
 #include "dwe/world/RegionHandoffWire.h"
 
+#include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <unordered_set>
@@ -230,6 +233,260 @@ public:
         out = std::move(decoded);
         return true;
     }
+};
+
+
+// A FinalDeltaChunk payload is: delta sequence (u64), chunk index (u32),
+// chunk count (u32), total encoded delta bytes (u32), then one bounded slice.
+// Every non-final slice is exactly max_chunk_bytes; this makes offsets
+// deterministic and permits out-of-order arrival without per-chunk offsets.
+struct RegionHandoffFinalDeltaAssemblyLimits {
+    std::size_t max_active_transfers{256};
+    std::size_t max_buffered_bytes{16u * 1024u * 1024u};
+    std::size_t max_buffered_bytes_per_peer{4u * 1024u * 1024u};
+    std::chrono::milliseconds timeout{10000};
+};
+
+enum class RegionHandoffFinalDeltaAssemblyStatus : std::uint8_t {
+    Rejected,
+    Accepted,
+    Complete
+};
+
+struct RegionHandoffFinalDeltaAssemblyResult {
+    RegionHandoffFinalDeltaAssemblyStatus status{
+        RegionHandoffFinalDeltaAssemblyStatus::Rejected};
+    std::uint64_t delta_sequence{0};
+    std::vector<std::uint8_t> encoded_delta;
+};
+
+class RegionHandoffFinalDeltaChunkCodec {
+public:
+    static std::optional<std::vector<std::vector<std::uint8_t>>> encode(
+        const ReplicationBatch& batch,
+        const RegionHandoffWireLimits& wire_limits = {},
+        const RegionHandoffReplicationLimits& replication_limits = {}) {
+        if (wire_limits.max_chunk_bytes == 0 ||
+            wire_limits.max_frame_bytes < region_handoff_wire_detail::kHeaderBytes + 21 ||
+            wire_limits.max_chunk_bytes >
+                wire_limits.max_frame_bytes - region_handoff_wire_detail::kHeaderBytes - 20)
+            return std::nullopt;
+        auto encoded = RegionHandoffReplicationCodec::encode_delta(batch, replication_limits);
+        if (!encoded || encoded->empty() || encoded->size() > wire_limits.max_payload_bytes ||
+            encoded->size() > std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+        const auto count = (encoded->size() - 1) / wire_limits.max_chunk_bytes + 1;
+        if (count == 0 || count > wire_limits.max_chunks ||
+            count > std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+
+        std::vector<std::vector<std::uint8_t>> chunks;
+        chunks.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto offset = index * wire_limits.max_chunk_bytes;
+            const auto length = std::min(wire_limits.max_chunk_bytes, encoded->size() - offset);
+            std::vector<std::uint8_t> payload;
+            payload.reserve(20 + length);
+            append_u64(payload, batch.sequence);
+            append_u32(payload, static_cast<std::uint32_t>(index));
+            append_u32(payload, static_cast<std::uint32_t>(count));
+            append_u32(payload, static_cast<std::uint32_t>(encoded->size()));
+            payload.insert(payload.end(), encoded->begin() + offset,
+                           encoded->begin() + offset + length);
+            chunks.push_back(std::move(payload));
+        }
+        return chunks;
+    }
+
+private:
+    static void append_u32(std::vector<std::uint8_t>& out, std::uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8)
+            out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+    static void append_u64(std::vector<std::uint8_t>& out, std::uint64_t value) {
+        for (int shift = 56; shift >= 0; shift -= 8)
+            out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+};
+
+class RegionHandoffFinalDeltaAssembler {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    explicit RegionHandoffFinalDeltaAssembler(
+        RegionHandoffFinalDeltaAssemblyLimits limits = {},
+        RegionHandoffWireLimits wire_limits = {})
+        : limits_(limits), wire_limits_(wire_limits) {
+        if (limits_.max_active_transfers == 0 || limits_.max_buffered_bytes == 0 ||
+            limits_.max_buffered_bytes_per_peer == 0 || limits_.timeout.count() <= 0 ||
+            wire_limits_.max_chunk_bytes == 0 || wire_limits_.max_payload_bytes == 0 ||
+            wire_limits_.max_chunks == 0)
+            throw std::invalid_argument("invalid final-delta assembler limits");
+    }
+
+    RegionHandoffFinalDeltaAssemblyResult accept(
+        dwe::core::SessionId session, const RegionHandoffWireMessage& message,
+        Clock::time_point now = Clock::now()) {
+        using Status = RegionHandoffFinalDeltaAssemblyStatus;
+        if (!session || message.kind != RegionHandoffMessageKind::FinalDeltaChunk ||
+            !message.transfer_id || !message.sender || !message.target ||
+            !message.region || !message.source_epoch || !message.message_sequence ||
+            message.payload.size() < 21)
+            return {};
+
+        std::size_t pos = 0;
+        std::uint64_t sequence{};
+        std::uint32_t index{}, count{}, total{};
+        if (!read_u64(message.payload, pos, sequence) || sequence == 0 ||
+            !read_u32(message.payload, pos, index) ||
+            !read_u32(message.payload, pos, count) ||
+            !read_u32(message.payload, pos, total) || count == 0 ||
+            count > wire_limits_.max_chunks || index >= count || total == 0 ||
+            total > wire_limits_.max_payload_bytes ||
+            count != (std::size_t(total) - 1) / wire_limits_.max_chunk_bytes + 1)
+            return {};
+
+        const auto offset = std::size_t(index) * wire_limits_.max_chunk_bytes;
+        const auto expected = std::min(wire_limits_.max_chunk_bytes,
+                                       std::size_t(total) - offset);
+        if (message.payload.size() - pos != expected) return {};
+
+        const Key key{session, message.transfer_id};
+        auto it = assemblies_.find(key);
+        if (it == assemblies_.end()) {
+            const auto peer_bytes = buffered_for(session);
+            if (assemblies_.size() >= limits_.max_active_transfers ||
+                total > limits_.max_buffered_bytes -
+                    std::min(limits_.max_buffered_bytes, buffered_bytes_) ||
+                total > limits_.max_buffered_bytes_per_peer -
+                    std::min(limits_.max_buffered_bytes_per_peer, peer_bytes))
+                return {};
+            Assembly assembly;
+            assembly.sender = message.sender;
+            assembly.target = message.target;
+            assembly.region = message.region;
+            assembly.source_epoch = message.source_epoch;
+            assembly.delta_sequence = sequence;
+            assembly.chunk_count = count;
+            assembly.total_bytes = total;
+            assembly.bytes.resize(total);
+            assembly.received.assign(count, false);
+            assembly.deadline = now + limits_.timeout;
+            it = assemblies_.emplace(key, std::move(assembly)).first;
+            buffered_bytes_ += total;
+            peer_buffered_bytes_[session] += total;
+        }
+
+        auto& assembly = it->second;
+        if (assembly.sender != message.sender || assembly.target != message.target ||
+            assembly.region != message.region || assembly.source_epoch != message.source_epoch ||
+            assembly.delta_sequence != sequence || assembly.chunk_count != count ||
+            assembly.total_bytes != total || assembly.received[index])
+            return {};
+
+        std::copy(message.payload.begin() + pos, message.payload.end(),
+                  assembly.bytes.begin() + offset);
+        assembly.received[index] = true;
+        ++assembly.received_count;
+        assembly.deadline = now + limits_.timeout;
+        if (assembly.received_count != assembly.chunk_count)
+            return {Status::Accepted, sequence, {}};
+
+        auto complete = std::move(assembly.bytes);
+        release(session, total);
+        assemblies_.erase(it);
+        return {Status::Complete, sequence, std::move(complete)};
+    }
+
+    std::size_t expire(Clock::time_point now = Clock::now()) {
+        std::size_t removed = 0;
+        for (auto it = assemblies_.begin(); it != assemblies_.end();) {
+            if (now < it->second.deadline) {
+                ++it;
+                continue;
+            }
+            const auto session = it->first.first;
+            const auto bytes = it->second.total_bytes;
+            release(session, bytes);
+            it = assemblies_.erase(it);
+            ++removed;
+        }
+        return removed;
+    }
+
+    void clear_session(dwe::core::SessionId session) {
+        for (auto it = assemblies_.begin(); it != assemblies_.end();) {
+            if (it->first.first != session) {
+                ++it;
+                continue;
+            }
+            const auto bytes = it->second.total_bytes;
+            release(session, bytes);
+            it = assemblies_.erase(it);
+        }
+    }
+
+    std::size_t active_transfers() const noexcept { return assemblies_.size(); }
+    std::size_t buffered_bytes() const noexcept { return buffered_bytes_; }
+    std::size_t buffered_bytes_for(dwe::core::SessionId session) const noexcept {
+        return buffered_for(session);
+    }
+
+private:
+    struct KeyLess {
+        bool operator()(const std::pair<dwe::core::SessionId, std::uint64_t>& a,
+                        const std::pair<dwe::core::SessionId, std::uint64_t>& b) const noexcept {
+            if (a.first != b.first) return a.first < b.first;
+            return a.second < b.second;
+        }
+    };
+    using Key = std::pair<dwe::core::SessionId, std::uint64_t>;
+    struct Assembly {
+        ServerID sender{};
+        ServerID target{};
+        RegionID region{};
+        std::uint64_t source_epoch{0};
+        std::uint64_t delta_sequence{0};
+        std::uint32_t chunk_count{0};
+        std::uint32_t received_count{0};
+        std::size_t total_bytes{0};
+        std::vector<std::uint8_t> bytes;
+        std::vector<bool> received;
+        Clock::time_point deadline{};
+    };
+
+    static bool read_u32(const std::vector<std::uint8_t>& in, std::size_t& pos,
+                         std::uint32_t& value) {
+        if (pos > in.size() || in.size() - pos < 4) return false;
+        value = 0;
+        for (int i = 0; i < 4; ++i) value = (value << 8) | in[pos++];
+        return true;
+    }
+    static bool read_u64(const std::vector<std::uint8_t>& in, std::size_t& pos,
+                         std::uint64_t& value) {
+        if (pos > in.size() || in.size() - pos < 8) return false;
+        value = 0;
+        for (int i = 0; i < 8; ++i) value = (value << 8) | in[pos++];
+        return true;
+    }
+    std::size_t buffered_for(dwe::core::SessionId session) const noexcept {
+        const auto it = peer_buffered_bytes_.find(session);
+        return it == peer_buffered_bytes_.end() ? 0 : it->second;
+    }
+    void release(dwe::core::SessionId session, std::size_t bytes) noexcept {
+        buffered_bytes_ -= std::min(buffered_bytes_, bytes);
+        auto it = peer_buffered_bytes_.find(session);
+        if (it != peer_buffered_bytes_.end()) {
+            it->second -= std::min(it->second, bytes);
+            if (it->second == 0) peer_buffered_bytes_.erase(it);
+        }
+    }
+
+    RegionHandoffFinalDeltaAssemblyLimits limits_;
+    RegionHandoffWireLimits wire_limits_;
+    std::map<Key, Assembly, KeyLess> assemblies_;
+    std::map<dwe::core::SessionId, std::size_t> peer_buffered_bytes_;
+    std::size_t buffered_bytes_{0};
 };
 
 } // namespace dwe::world
