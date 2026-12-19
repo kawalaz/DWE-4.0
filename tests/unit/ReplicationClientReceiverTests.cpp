@@ -14,7 +14,7 @@ int main() {
         }
     };
 
-    ReplicationClientReceiver receiver;
+    ReplicationClientReceiver receiver(42);
     ReplicationBatch snapshot;
     snapshot.kind = ReplicationKind::Snapshot;
     snapshot.sequence = 1;
@@ -30,12 +30,18 @@ int main() {
     check(chunks.size() > 1, "snapshot is fragmented");
 
     dwe::core::ChannelMessage message;
+    message.session_id = 42;
     message.channel = dwe::core::ChannelId::Input;
     message.data = chunks.front();
     check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
               ReplicationReceiveStatus::IgnoredWrongChannel,
           "non-WorldSync channel ignored");
 
+    message.session_id = 99;
+    check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::IgnoredWrongSession,
+          "message from another session is rejected");
+    message.session_id = 42;
     message.channel = dwe::core::ChannelId::WorldSync;
     check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
               ReplicationReceiveStatus::PendingOrRejected,
@@ -107,7 +113,7 @@ int main() {
     premature_delta.kind = ReplicationKind::Delta;
     premature_delta.sequence = 1;
     const auto premature_wire = BinaryReplicationCodec::encode(premature_delta);
-    ReplicationClientReceiver uninitialized;
+    ReplicationClientReceiver uninitialized(42);
     message.data = premature_wire.front();
     check(uninitialized.accept(message, [](const ReplicationBatch&) { return true; }) ==
               ReplicationReceiveStatus::PendingOrRejected,
