@@ -160,6 +160,35 @@ int main() {
     check(client_world.contains(entity_id.value) &&
           client_world.at(entity_id.value).state.position.x == 25.0,
           "replacement snapshot restores the current world state");
+
+    // A delayed delta from the pre-resync stream must not roll the receiver back
+    // after the replacement snapshot establishes its newer sequence baseline.
+    const auto replacement_sequence = receiver.last_applied_sequence();
+    ReplicationBatch delayed_delta;
+    delayed_delta.kind = ReplicationKind::Delta;
+    delayed_delta.sequence = delta_sequence + 1;
+    ReplicatedEntity stale_entity;
+    stale_entity.id = entity_id;
+    stale_entity.type = EntityType::Actor;
+    stale_entity.state.position = {999, 0, 0};
+    stale_entity.state.revision = 99;
+    delayed_delta.entities.push_back(stale_entity);
+    const auto delayed_chunks = BinaryReplicationCodec::encode(delayed_delta);
+    check(!delayed_chunks.empty(), "encode delayed pre-resync delta");
+    for (const auto& chunk : delayed_chunks)
+        check(server.send(client.session_id(), ChannelId::WorldSync, chunk) == SendStatus::Ok,
+              "server queues delayed pre-resync delta after replacement snapshot");
+    check(pump_until(server, client, [&] {
+        std::vector<ChannelMessage> delivered;
+        client.drain_delivered(delivered);
+        for (const auto& message : delivered) receiver.accept(message, apply);
+        return receiver.last_applied_sequence() == replacement_sequence;
+    }), "client drains delayed delta without changing replacement baseline");
+    check(receiver.last_applied_sequence() == replacement_sequence &&
+          applied_batches == 3 &&
+          client_world.at(entity_id.value).state.position.x == 25.0,
+          "delayed stale delta is rejected without applying stale world state");
+
     check(coordinator.snapshot_required(client_id),
           "replacement snapshot remains pending until application ACK");
 
