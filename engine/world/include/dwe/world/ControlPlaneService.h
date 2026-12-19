@@ -66,6 +66,7 @@ struct ControlPlaneServiceEvent {
 enum class ControlPlanePeerState : std::uint8_t {
     Connecting,
     Connected,
+    Retiring,
     RetryScheduled,
     RetryExhausted,
     Failed
@@ -260,6 +261,7 @@ private:
     std::size_t desired_peer_bytes_{0};
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> authenticated_sessions_;
+    std::unordered_map<std::uint64_t, dwe::core::SessionId> retiring_sessions_;
     // Worker-owned diagnostics are bounded by the desired-peer limit.
     std::unordered_map<std::uint64_t, PeerDiagnostics> peer_diagnostics_;
     OutboundPeerReconnectPolicy reconnect_policy_;
