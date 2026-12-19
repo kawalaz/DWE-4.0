@@ -1,4 +1,5 @@
 #include "dwe/world/RegionHandoffWire.h"
+#include "dwe/world/RegionHandoffControlPlaneAdapter.h"
 
 #include <iostream>
 #include <limits>
@@ -134,6 +135,41 @@ int main() {
     check(!peers.bind_from_transport(103, transport), "enforce peer table capacity");
     check(peers.unbind(100) && !peers.peer_for(100), "unbind peer session");
     check(peers.bind_from_transport(103, transport), "reuse capacity after unbind");
+
+    // The control-plane adapter wraps DWHT in the reliable TLS Handoff frame and
+    // verifies the live mTLS identity again when receiving it.
+    std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> queued;
+    RegionHandoffControlPlaneAdapter adapter(
+        {20}, transport,
+        [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            queued.emplace_back(session, std::move(frame));
+            return true;
+        });
+    check(adapter.bind_session(100), "bind adapter from authenticated control-plane identity");
+    auto outbound = manifest;
+    outbound.sender = {20};
+    outbound.target = {10};
+    check(adapter.send(100, outbound), "queue encoded handoff over control-plane frame");
+    check(queued.size() == 1 && queued[0].first == 100 &&
+          queued[0].second.kind == ServerControlFrameKind::Handoff,
+          "adapter uses Handoff frame kind and preserves target session");
+    RegionHandoffWireMessage received;
+    check(adapter.receive(100, queued[0].second, received) &&
+          received.sender == ServerID{10} && received.target == ServerID{20},
+          "adapter validates inbound DWHT identity against mTLS peer");
+    auto forged_wire = queued[0].second;
+    RegionHandoffWireMessage forged_message = outbound;
+    forged_message.sender = {11};
+    const auto forged_encoded = RegionHandoffWireCodec::encode(forged_message);
+    if (forged_encoded) forged_wire.payload = *forged_encoded;
+    check(!adapter.receive(100, forged_wire, received),
+          "adapter rejects forged sender despite valid authenticated session");
+    auto wrong_frame = queued[0].second;
+    wrong_frame.kind = ServerControlFrameKind::Status;
+    check(!adapter.receive(100, wrong_frame, received),
+          "adapter rejects non-handoff control frame");
+    check(adapter.unbind_session(100) && adapter.peer_count() == 0,
+          "adapter removes disconnected session binding");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff wire tests: PASS\n";
