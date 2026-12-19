@@ -379,7 +379,9 @@ void ControlPlaneService::run() noexcept {
                     rejected.server = connect->expected_server;
                     rejected.retryable = retryable;
                     rejected.message = std::move(error);
-                    if (failed) {
+                    if (failed && desired_peers_.find(key) != desired_peers_.end()) {
+                        // Keep diagnostics bounded by the desired-peer table. Rejected
+                        // attempts for arbitrary unknown ServerIDs must not grow this map.
                         auto& diagnostics = peer_diagnostics_[key];
                         ++diagnostics.connect_failure_count;
                         diagnostics.last_failure = ControlPlanePeerFailureKind::ConnectFailed;
