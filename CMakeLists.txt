@@ -124,6 +124,10 @@ if(DWE_WITH_MTLS)
     add_executable(dwe_mtls_heartbeat_tests tests/unit/ControlPlaneHeartbeatTests.cpp)
     target_link_libraries(dwe_mtls_heartbeat_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_heartbeat_tests COMMAND dwe_mtls_heartbeat_tests)
+
+    add_executable(dwe_region_handoff_control_plane_dispatcher_tests tests/unit/RegionHandoffControlPlaneDispatcherTests.cpp)
+    target_link_libraries(dwe_region_handoff_control_plane_dispatcher_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_region_handoff_control_plane_dispatcher_tests COMMAND dwe_region_handoff_control_plane_dispatcher_tests)
 endif()
 
 add_executable(dwe_tests tests/unit/PacketTests.cpp)
@@ -271,7 +275,3 @@ add_test(NAME dwe_region_handoff_wire_tests COMMAND dwe_region_handoff_wire_test
 add_executable(dwe_server_control_frame_tests tests/unit/ServerControlFrameTests.cpp)
 target_link_libraries(dwe_server_control_frame_tests PRIVATE dwe_world)
 add_test(NAME dwe_server_control_frame_tests COMMAND dwe_server_control_frame_tests)
-
-add_executable(dwe_region_handoff_control_plane_dispatcher_tests tests/unit/RegionHandoffControlPlaneDispatcherTests.cpp)
-target_link_libraries(dwe_region_handoff_control_plane_dispatcher_tests PRIVATE dwe_mtls)
-add_test(NAME dwe_region_handoff_control_plane_dispatcher_tests COMMAND dwe_region_handoff_control_plane_dispatcher_tests)
