@@ -673,16 +673,22 @@ int main() {
                           "127.0.0.1", mismatch_acceptor.listening_port(),
                           ServerID{99}, "localhost", &mismatch_session, &outbound_error),
                       "start outbound dial with an intentionally incorrect expected identity");
+                bool mismatch_accept_authenticated = false;
                 for (int attempt = 0; attempt < 4000 &&
                      mismatch_dialer.peer_count() != 0; ++attempt) {
                     dial_events.clear();
                     accept_events.clear();
                     mismatch_dialer.poll(dial_events);
                     mismatch_acceptor.poll(accept_events);
+                    for (const auto& event : accept_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated)
+                            mismatch_accept_authenticated = true;
+                    }
                     if (mismatch_dialer.peer_count() != 0)
                         std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
-                check(mismatch_dialer.authenticated_peer_count() == 0 &&
+                check(mismatch_accept_authenticated &&
+                      mismatch_dialer.authenticated_peer_count() == 0 &&
                       mismatch_dial_registry.size() == 0,
                       "reject and unbind a peer whose verified identity differs from the dial target");
                 mismatch_dialer.close();
