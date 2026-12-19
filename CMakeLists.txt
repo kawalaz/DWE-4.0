@@ -77,6 +77,7 @@ if(DWE_WITH_MTLS)
         engine/world/src/OpenSslMtlsPeerRegistry.cpp
         engine/world/src/OpenSslMtlsConnection.cpp
         engine/world/src/OpenSslMtlsControlChannel.cpp
+        engine/world/src/OpenSslMtlsControlPlane.cpp
     )
     target_include_directories(dwe_mtls PUBLIC engine/world/include)
     target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto)
