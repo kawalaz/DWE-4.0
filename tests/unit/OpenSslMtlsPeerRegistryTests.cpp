@@ -656,6 +656,106 @@ int main() {
                       "service shutdown joins its worker and clears peer identities");
             }
 
+            // Exercise service-owned outbound reconnect after an authenticated peer disconnects.
+            {
+                OpenSslMtlsPeerRegistry service_registry(4);
+                OpenSslMtlsPeerRegistry accept_registry(4);
+                const MtlsServerIdentityMap reconnect_identities{
+                    {"spiffe://dwe/server/10", ServerID{10}}};
+                OpenSslMtlsControlPlaneLimits reconnect_plane_limits;
+                reconnect_plane_limits.max_peers = 4;
+                reconnect_plane_limits.max_accepts_per_poll = 4;
+                reconnect_plane_limits.max_events_per_poll = 16;
+                reconnect_plane_limits.max_event_bytes_per_poll = 2u * 1024u * 1024u;
+                reconnect_plane_limits.max_global_pending_bytes = 4u * 1024u * 1024u;
+
+                auto reconnect_manager = std::make_unique<OpenSslMtlsControlPlane>(
+                    nullptr, client_context, service_registry,
+                    reconnect_identities, reconnect_plane_limits);
+                ControlPlaneServiceLimits reconnect_service_limits;
+                reconnect_service_limits.reconnect.initial_delay =
+                    std::chrono::milliseconds(100);
+                reconnect_service_limits.reconnect.max_delay =
+                    std::chrono::milliseconds(100);
+                reconnect_service_limits.reconnect.jitter_percent = 0;
+                reconnect_service_limits.reconnect.max_attempts = 3;
+                ControlPlaneService reconnect_service(
+                    std::move(reconnect_manager), reconnect_service_limits,
+                    reconnect_plane_limits);
+                check(reconnect_service.start(),
+                      "start outbound-only control-plane service with reconnect policy");
+
+                OpenSslMtlsControlPlane reconnect_acceptor(
+                    server_context, client_context, accept_registry,
+                    reconnect_identities, reconnect_plane_limits);
+                std::string reconnect_error;
+                check(reconnect_acceptor.listen("127.0.0.1", 0, 16, &reconnect_error),
+                      "start listener for service reconnect test");
+                const auto reconnect_port = reconnect_acceptor.listening_port();
+                check(reconnect_port != 0 &&
+                      reconnect_service.connect_peer(
+                          "127.0.0.1", reconnect_port, ServerID{10}, "localhost"),
+                      "submit desired outbound peer to the supervised service");
+
+                int authenticated_events = 0;
+                bool first_authentication = false;
+                for (int attempt = 0; attempt < 10000 && !first_authentication; ++attempt) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated &&
+                            event.server == ServerID{10}) {
+                            ++authenticated_events;
+                            first_authentication = true;
+                        }
+                    }
+                    if (!first_authentication)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(first_authentication && service_registry.size() == 1,
+                      "service establishes and authenticates its desired outbound peer");
+
+                reconnect_acceptor.close();
+                bool disconnected = false;
+                for (int attempt = 0; attempt < 4000 && !disconnected; ++attempt) {
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected &&
+                            event.server == ServerID{10})
+                            disconnected = true;
+                    }
+                    if (!disconnected)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(disconnected && service_registry.size() == 0,
+                      "service observes outbound disconnect and releases authenticated identity");
+
+                check(reconnect_acceptor.listen(
+                          "127.0.0.1", reconnect_port, 16, &reconnect_error),
+                      "restore listener before the scheduled retry deadline");
+                bool reauthenticated = false;
+                for (int attempt = 0; attempt < 10000 && !reauthenticated; ++attempt) {
+                    std::vector<ControlPlaneEvent> accept_events;
+                    reconnect_acceptor.poll(accept_events);
+                    for (const auto& event : reconnect_service.drain_events(128)) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated &&
+                            event.server == ServerID{10}) {
+                            ++authenticated_events;
+                            reauthenticated = true;
+                        }
+                    }
+                    if (!reauthenticated)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(reauthenticated && authenticated_events == 2 &&
+                      service_registry.size() == 1,
+                      "service automatically redials and reauthenticates after backoff");
+
+                reconnect_service.stop();
+                reconnect_acceptor.close();
+                check(!reconnect_service.running() && service_registry.size() == 0,
+                      "reconnect service shutdown clears outbound peer identity");
+            }
+
             // Exercise a manager-initiated non-blocking TCP dial followed by client-side mTLS.
             {
                 OpenSslMtlsPeerRegistry dialing_registry(4);
