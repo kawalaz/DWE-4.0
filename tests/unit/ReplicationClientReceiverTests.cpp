@@ -181,7 +181,9 @@ int main() {
         entity.state.position = {double(id), 0, 0};
         fragmented_region_snapshot.entities.push_back(entity);
     }
-    const auto fragmented_region_chunks = BinaryReplicationCodec::encode(fragmented_region_snapshot);
+    const auto fragmented_region_chunks = BinaryReplicationCodec::encode(
+        fragmented_region_snapshot,
+        dwe::core::kMaxChannelDataSize - kRegionReplicationEnvelopeHeaderSize);
     check(fragmented_region_chunks.size() > 1, "region snapshot is fragmented");
     check(RegionReplicationEnvelopeCodec::encode(RegionID{7}, 11,
               fragmented_region_chunks.front(), region_wire),
