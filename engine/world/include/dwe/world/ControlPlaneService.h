@@ -59,7 +59,8 @@ public:
 
     // true means the command was accepted into the bounded queue, not that the
     // network operation succeeded. A later failure is reported as CommandRejected.
-    // Commands still pending when stop() begins are cancelled without execution.
+    // Commands still queued when the worker observes stop are cancelled; a batch
+    // already claimed by the worker may finish before shutdown completes.
     bool connect_peer(std::string host, std::uint16_t port, ServerID expected_server,
                       std::string server_name = {});
     bool queue(dwe::core::SessionId session, ServerControlFrame frame);
