@@ -195,6 +195,17 @@ public:
   for(auto entity_id:batch.despawns)if(!entity_id)return false;
   return true;
  }
+ // Releases the most recently allocated batch sequence when admission failed
+ // before any packet became visible to the client. Only the current tail reservation
+ // can be rolled back; earlier outstanding batches may still be committed.
+ bool discard_uncommitted(ClientID id,const ReplicationBatch&batch){
+  auto i=clients_.find(id.value);
+  if(i==clients_.end()||batch.sequence==0||
+     batch.sequence!=i->second.sequence||
+     batch.sequence<=i->second.last_committed_sequence)return false;
+  --i->second.sequence;
+  return true;
+ }
  bool commit(ClientID id,const ReplicationBatch&batch){
   if(!can_commit(id,batch))return false;
   auto&c=clients_.at(id.value);for(const auto&e:batch.entities)c.revisions[e.id.value]=e.state.revision;
