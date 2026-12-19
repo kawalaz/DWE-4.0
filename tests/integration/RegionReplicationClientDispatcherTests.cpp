@@ -234,8 +234,59 @@ int main() {
     check(!dispatcher.update_authority(region, epoch),
           "dispatcher rejects a stale out-of-band authority update");
 
+    // A disconnected session is terminal. Reconnect with a fresh authenticated
+    // session and reconstruct the dispatcher from trusted current routing state.
     client.disconnect();
-    pump([&] { return client.state() == ClientState::Closed; }, 1500ms);
+    check(pump([&] { return client.state() == ClientState::Closed; }, 1500ms),
+          "old client session closes before reconnect");
+
+    UdpTransport reconnect_transport;
+    check(reconnect_transport.open(0, &error), "reconnect transport opens");
+    ClientConnection reconnect_client(reconnect_transport, config);
+    reconnect_client.connect();
+    const auto reconnect_pump = [&](const std::function<bool()>& done,
+                                    std::chrono::milliseconds timeout = 3000ms) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            server.poll();
+            reconnect_client.update();
+            if (done()) return true;
+            std::this_thread::sleep_for(1ms);
+        }
+        return done();
+    };
+    check(reconnect_pump([&] { return reconnect_client.connected(); }),
+          "new client session completes authenticated handshake");
+
+    if (reconnect_client.connected()) {
+        RegionReplicationClientDispatcher reconnected_dispatcher(
+            reconnect_client, region, epoch + 1);
+        const auto bootstrap_snapshot = make_envelope(
+            region, epoch + 1, ReplicationKind::Snapshot, 1);
+        check(server.send(reconnect_client.session_id(), ChannelId::WorldSync,
+                          bootstrap_snapshot) == SendStatus::Ok,
+              "server sends trusted epoch-2 bootstrap snapshot to reconnecting client");
+        RegionReplicationDispatchResult reconnect_result;
+        check(reconnect_pump([&] {
+            reconnect_result = reconnected_dispatcher.dispatch(apply);
+            return reconnect_result.applied_batches == 1;
+        }), "new dispatcher applies fresh snapshot after reconnect");
+        check(reconnected_dispatcher.initialized() &&
+                  reconnected_dispatcher.ownership_epoch() == epoch + 1 &&
+                  reconnected_dispatcher.last_applied_sequence() == 1 &&
+                  applied == 3,
+              "reconnect bootstrap restores current epoch with a fresh sequence baseline");
+        check(reconnect_pump([&] { return received_controls.size() >= 2; }),
+              "server receives application ACK for reconnect bootstrap snapshot");
+        check(received_controls.back().kind == ReplicationControlKind::Acknowledgement &&
+                  received_controls.back().sequence == 1,
+              "reconnected session ACKs its bootstrap snapshot");
+        reconnect_client.disconnect();
+        reconnect_pump([&] { return reconnect_client.state() == ClientState::Closed; }, 1500ms);
+    } else {
+        check(false, "cannot verify reconnect bootstrap without an authenticated session");
+    }
+
     server.shutdown();
 
     if (failures == 0)
