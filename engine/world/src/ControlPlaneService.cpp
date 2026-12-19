@@ -79,12 +79,12 @@ bool ControlPlaneService::start() {
         return false;
     }
     const auto manager_events = poll_events + 2 * peers;
-    if (manager_events > std::numeric_limits<std::size_t>::max() -
-                             service_limits_.command_capacity - 1) {
+    std::size_t required_event_count = 0;
+    if (!checked_add(service_limits_.command_capacity, manager_events,
+                     required_event_count) ||
+        !checked_add(required_event_count, 1, required_event_count)) {
         return false;
     }
-    const auto required_event_count = service_limits_.command_capacity +
-                                      manager_events + 1;
     if (required_event_count > service_limits_.event_capacity) return false;
 
     const auto manager_bytes = manager_event_reserve_bytes();
@@ -290,7 +290,9 @@ void ControlPlaneService::run() noexcept {
             std::vector<ControlPlaneEvent> batch;
             control_plane_->poll(batch);
             if (!batch.empty()) {
-                std::lock_guard lock(mutex_);
+                std::vector<ControlPlaneServiceEvent> converted_batch;
+                converted_batch.reserve(batch.size());
+                std::size_t batch_bytes = 0;
                 for (auto& event : batch) {
                     ControlPlaneServiceEvent converted;
                     converted.session = event.session;
@@ -308,12 +310,22 @@ void ControlPlaneService::run() noexcept {
                             break;
                     }
                     const auto bytes = event_bytes(converted);
-                    if (bytes > service_limits_.max_event_bytes - pending_event_bytes_) {
+                    if (bytes > std::numeric_limits<std::size_t>::max() - batch_bytes) {
                         worker_failed = true;
                         break;
                     }
-                    pending_event_bytes_ += bytes;
-                    events_.push_back(std::move(converted));
+                    batch_bytes += bytes;
+                    converted_batch.push_back(std::move(converted));
+                }
+                std::lock_guard lock(mutex_);
+                if (converted_batch.size() != batch.size() ||
+                    converted_batch.size() > service_limits_.event_capacity - events_.size() ||
+                    batch_bytes > service_limits_.max_event_bytes - pending_event_bytes_) {
+                    worker_failed = true;
+                } else {
+                    pending_event_bytes_ += batch_bytes;
+                    for (auto& event : converted_batch)
+                        events_.push_back(std::move(event));
                 }
             }
         }
