@@ -46,7 +46,8 @@ std::size_t ControlPlaneService::manager_event_reserve_bytes() const noexcept {
                              sizeof(ControlPlaneServiceEvent))
         return std::numeric_limits<std::size_t>::max();
     constexpr auto per_event_overhead =
-        sizeof(ControlPlaneEvent) + sizeof(ControlPlaneServiceEvent);
+        sizeof(ControlPlaneEvent) + sizeof(ControlPlaneServiceEvent) +
+        kMaxEventMessageBytes;
     if (manager_events > std::numeric_limits<std::size_t>::max() /
                              per_event_overhead)
         return std::numeric_limits<std::size_t>::max();
