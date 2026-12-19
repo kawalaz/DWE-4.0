@@ -85,19 +85,11 @@ A successful TLS handshake alone is not sufficient evidence for production readi
 
 ## TLS context rotation and session retirement
 
-The manager can replace its server and/or client `SSL_CTX` references on the I/O owner thread. The service currently exposes this as an asynchronous command and reports completion through `TlsContextsRotated`. New TLS handshakes use the replacement context; established `SSL` objects retain their original context and remain connected.
+The service exposes context replacement as an asynchronous command and reports completion through `TlsContextsRotated`. New TLS handshakes use replacement contexts; established `SSL` objects retain their original contexts. When a client context is replaced, the service snapshots authenticated desired outbound `(ServerID, SessionId)` pairs and schedules those exact sessions for bounded graceful retirement after `tls_rotation_grace_period`. They then reconnect using the replacement client context.
 
-**Context replacement does not currently retire or reauthenticate established sessions.** In particular, the existing `OpenSslMtlsControlPlane::close_peer()` is an immediate administrative removal: it closes the TLS connection and clears the peer state. It does not drive the non-blocking TLS shutdown state machine to completion or guarantee delivery of TLS `close_notify`. Therefore it must not be described as graceful TLS session retirement.
+Server-context replacement currently affects new inbound handshakes only; established inbound sessions are not yet scheduled for local retirement. The remote desired-peer service must reconnect them. The manager's `close_peer()` remains an immediate administrative removal; graceful retirement uses the separate non-blocking `retire_peer()` state machine and TLS `close_notify`.
 
-A safe follow-up must first add a bounded, non-blocking TLS shutdown lifecycle to the connection/channel/manager:
-- mark a peer as retiring and stop accepting new application frames for it;
-- drive `SSL_shutdown()` over subsequent I/O polls, preserving WANT_READ/WANT_WRITE behavior;
-- enforce a finite shutdown deadline and close the socket on completion, peer EOF, fatal error, or timeout;
-- keep peer/session accounting and registry unbinding correct throughout the closing state;
-- ensure shutdown work is bounded per poll and cannot starve active peers;
-- define whether queued outbound frames are drained or discarded before close, with an explicit byte/time cap.
-
-The shutdown primitive and outbound rotation orchestration are now implemented. The service snapshots exact pre-rotation `(ServerID, SessionId)` pairs, waits for the configured grace period, revalidates the same session, then retires it through bounded TLS `close_notify`. The desired outbound peer reconnects using the replacement client context. Inbound peers are not forcibly retired by this local service; the remote desired-peer service must initiate its own reconnect. Because the registry permits only one active session per `ServerID`, this flow is break-before-make for each peer: the old session is closed before the replacement can authenticate. Do not describe this as zero-downtime, fleet-wide, or atomic cross-server certificate rollover.
+This is per-peer break-before-make because the registry allows only one active session per `ServerID`. It is not zero-downtime, fleet-wide, or atomic certificate rollover.
 
 
 ### Bounded TLS session retirement primitive
