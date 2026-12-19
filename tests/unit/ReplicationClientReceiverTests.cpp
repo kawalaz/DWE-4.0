@@ -92,6 +92,17 @@ int main() {
           "next delta applies");
     check(receiver.last_applied_sequence() == 2, "delta advances sequence");
 
+    ReplicationBatch skipped_delta;
+    skipped_delta.kind = ReplicationKind::Delta;
+    skipped_delta.sequence = 4;
+    skipped_delta.despawns.push_back({2});
+    const auto skipped_wire = BinaryReplicationCodec::encode(skipped_delta);
+    message.data = skipped_wire.front();
+    check(receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::PendingOrRejected,
+          "delta sequence gap requires resynchronization");
+    check(receiver.last_applied_sequence() == 2, "sequence gap does not advance state");
+
     ReplicationBatch premature_delta;
     premature_delta.kind = ReplicationKind::Delta;
     premature_delta.sequence = 1;
