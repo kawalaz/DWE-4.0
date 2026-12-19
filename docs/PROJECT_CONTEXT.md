@@ -696,3 +696,14 @@ Design constraints:
 
 
 - Follow-up hardening: a pending application write can also be the first OpenSSL operation to observe peer `close_notify`. The write path now preserves SSL state on `SSL_ERROR_ZERO_RETURN`, and the manager enters reciprocal shutdown instead of misclassifying it as abrupt transport loss.
+
+### TLS rotation-driven graceful outbound reauthentication (2026-12-19)
+
+- Added ControlPlaneServiceLimits::tls_rotation_grace_period (default 30 seconds; valid range 0–5 minutes).
+- When rotate_tls_contexts successfully replaces a client context, the I/O worker snapshots exact authenticated desired outbound (ServerID, SessionId) pairs and schedules those sessions for graceful retirement after the configured grace period.
+- At expiry, the worker revalidates the desired session and authenticated session IDs, removes the session from heartbeat monitoring, and calls the existing bounded retire_peer TLS shutdown primitive. The existing reconnect policy then redials using the newly published client context.
+- A repeated client-context rotation refreshes the deadline for captured sessions that have not begun retirement. Explicit peer removal, explicit retirement, disconnect and worker shutdown clear pending candidates. The pending map is bounded by the currently active desired outbound peer set.
+- Server-context-only rotation does not retire outbound sessions. Inbound sessions are not enumerated or forcibly retired by this service; remote desired-peer services must reconnect them. This is not fleet-wide or zero-downtime rotation.
+- Updated architecture docs and service API comments. Added validation coverage for an excessive grace period and extended the real loopback mTLS integration test to verify rotation completion, graceful close_notify, old-session retirement, automatic reconnect and reauthentication metrics.
+- Implementation commits: 07abe9d (limits/header), 68ca30e (worker scheduling), 0870336 (API contract), 6a0360f (limits test), 84da149 (architecture docs), c11b444 and 21b5b81 (loopback integration coverage).
+- Exact-head CI is not yet verified. No local build was run. No PR or merge was created; master remains untouched.
