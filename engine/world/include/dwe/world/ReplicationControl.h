@@ -153,6 +153,17 @@ public:
         auto it = clients_.find(client_id.value);
         return it == clients_.end() ? 0 : it->second.last_acknowledged;
     }
+
+    std::uint64_t highest_sent(ClientID client_id) const noexcept {
+        auto it = clients_.find(client_id.value);
+        return it == clients_.end() ? 0 : it->second.highest_sent;
+    }
+
+    bool has_unacknowledged(ClientID client_id) const noexcept {
+        auto it = clients_.find(client_id.value);
+        return it != clients_.end() &&
+               it->second.highest_sent > it->second.last_acknowledged;
+    }
 };
 
 enum class ReplicationControlStatus : std::uint8_t {

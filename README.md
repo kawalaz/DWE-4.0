@@ -1,4 +1,4 @@
-# DWE Foundation 0.5.5 - Application ACK and Resynchronization
+# DWE Foundation 0.5.6 - Automatic Replication Recovery
 
 Standalone C++20 networking foundation for the Distributed World Engine.
 Unreal Engine 5 remains the planned game client/presentation layer; this repository builds the server-side runtime independently.
@@ -18,11 +18,13 @@ The first standalone world-replication foundation is available as `dwe_world`:
 The replication core, DWEP application bridge and first DWRP-over-UDP loopback benchmark are implemented. The benchmark uses real UDP sockets and the actual client receiver, but loopback results must not be interpreted as internet/WAN capacity. See `docs/architecture/world-replication.md`.
 
 
-### Application acknowledgement and resynchronization (0.5.5)
+### Automatic application-level recovery (0.5.6)
 
-- Fixed-width DWRP control messages for application ACKs and resync requests, carried over authenticated reliable `Control`.
-- Per-client acknowledgement tracking rejects future/backwards ACKs and keeps clients snapshot-required until the replacement snapshot is acknowledged.
-- `dwe_replication_control_tests` covers wire validation, 64-bit sequence round trips, ACK progression and resync state.
+- `ReplicationSessionCoordinator` binds authenticated DWEP sessions to server-owned `ClientID` values; clients cannot select another client's replication state.
+- Deltas are gated until the preceding logical batch receives an application ACK.
+- Resync requests automatically reset the replication baseline and send a fresh Snapshot; deltas remain blocked until that Snapshot is applied and acknowledged.
+- Application ACK timeouts trigger the same replacement-Snapshot recovery path.
+- UDP integration coverage exercises initial Snapshot, ACK-gated Delta, explicit Resync, automatic recovery and timeout recovery.
 
 ### Replication wire and transport layer (0.5.3)
 

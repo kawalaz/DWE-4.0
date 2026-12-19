@@ -1,3 +1,10 @@
+## 0.5.6 - Automatic Replication Recovery
+
+- Added `ReplicationSessionCoordinator` to bind authenticated sessions to server-owned client identities.
+- Added ACK-gated delta delivery, automatic replacement snapshots after Resync requests, and application ACK timeout recovery.
+- Added `ReplicationManager::force_snapshot` to reset a client's baseline without reusing sequence numbers.
+- Extended real UDP integration coverage for explicit resync and ACK timeout recovery.
+
 ## 0.5.5 - Application ACK and Resynchronization
 
 - Added fixed-width DWRP application acknowledgement and resync control messages.
