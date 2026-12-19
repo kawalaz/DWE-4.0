@@ -3,6 +3,7 @@
 #include "dwe/world/WorldRegionDirectory.h"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace dwe::world {
@@ -38,7 +39,7 @@ public:
     // The authority lease is fenced first; the route is then published at the same epoch.
     bool commit_migration(RegionID region, ServerID expected_owner, ServerID target,
                           std::uint64_t expected_epoch) {
-        if (expected_epoch == UINT64_MAX) return false;
+        if (expected_epoch == std::numeric_limits<std::uint64_t>::max()) return false;
         const auto next_epoch = expected_epoch + 1;
         const auto lease = authority_.lease(region);
         if (!lease || lease->owner != expected_owner || lease->epoch != expected_epoch ||
