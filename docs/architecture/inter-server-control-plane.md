@@ -132,3 +132,12 @@ The dispatcher applies bounded admission before forwarding a decoded DWHT messag
 - transfer deadlines, explicit expiry, and quota release on abort or peer teardown.
 
 The callback receives the authenticated peer identity and decoded message. It must enqueue immutable work for the world/simulation thread; it must not mutate live world state on the TLS I/O worker or the dispatcher consumer thread. Expiration only releases local reservations; it does not send an abort or provide recovery. The dispatcher does not yet execute the `RegionHandoffCoordinator` state machine, send ACK/NACK responses, persist transfer state, or guarantee exactly-once processing. Those remain follow-up integration work.
+
+ 
+### Handoff protocol control messages
+
+The dispatcher now exposes authenticated outbound helpers for ACK, NACK, STATUS, and ABORT. Each message is wrapped in a DWHT Handoff frame and queued through the adapter, which revalidates the live mTLS session identity. A successful send means only that the bounded service command queue admitted the frame.
+
+Inbound ACK/NACK/STATUS messages are delivered to a separate host control callback even when this endpoint is the sender and has no inbound snapshot receiver state for that transfer. ABORT is routed to that callback when no inbound receiver exists; otherwise it is delivered to the active transfer callback and releases its local reservation. Control message sequence numbers are strictly increasing per (session, transfer ID), and the sequence tracking tables have an explicit configured capacity. Replay or capacity exhaustion rejects the message. Session teardown and transfer expiry clear associated sequence entries.
+
+This adds protocol transport primitives, not the complete handoff transaction: the host callback still owns source-side transfer state, coordinator transitions, ACK/NACK policy, and retry decisions. The dispatcher does not infer that a queued ACK means the remote side committed state.
