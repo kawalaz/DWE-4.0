@@ -64,7 +64,7 @@ bool OpenSslMtlsControlPlane::connect_peer(
     if (!client_context_ || !client_identity_ready ||
         (verify_mode & SSL_VERIFY_PEER) == 0 ||
         host.empty() || port == 0 || !expected_server ||
-        limits_.max_peers == 0 || peers_.size() >= limits_.max_peers ||
+        limits_.max_peers == 0 ||
         limits_.max_events_per_poll == 0 || limits_.max_event_bytes_per_poll < kMaxReadBytesPerPump ||
         limits_.max_global_pending_bytes == 0 ||
         limits_.handshake_timeout.count() <= 0 || limits_.connect_timeout.count() <= 0 ||
@@ -74,6 +74,11 @@ bool OpenSslMtlsControlPlane::connect_peer(
         limits_.channel.max_pending_bytes == 0 ||
         limits_.channel.max_write_chunk_bytes == 0) {
         if (error) *error = "invalid outbound mTLS context, target, or resource limits";
+        return false;
+    }
+    if (peers_.size() >= limits_.max_peers) {
+        if (retryable) *retryable = true;
+        if (error) *error = "outbound peer capacity is temporarily exhausted";
         return false;
     }
     for (const auto& [existing_session, existing] : peers_) {
