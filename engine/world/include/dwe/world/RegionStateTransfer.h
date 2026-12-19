@@ -134,8 +134,8 @@ inline std::optional<std::vector<std::uint8_t>> encode(const RegionStateSnapshot
     ids.reserve(snapshot.entities.size());
     std::vector<std::uint8_t> out;
     constexpr std::size_t record_bytes = 8 + 2 + 1 + 8 + 8 * 6 + 8 * 4;
-    if (snapshot.entities.size() > (limits.max_payload_bytes > 16 ?
-        (limits.max_payload_bytes - 16) / record_bytes : 0)) return std::nullopt;
+    if (snapshot.entities.size() > (limits.max_payload_bytes >= 12 ?
+        (limits.max_payload_bytes - 12) / record_bytes : 0)) return std::nullopt;
     out.reserve(16 + snapshot.entities.size() * record_bytes);
     put_u32(out, kMagic);
     put_u8(out, kVersion);
