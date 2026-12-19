@@ -77,6 +77,8 @@ void pump(Server& server, std::vector<Client>& clients, ReplicationLoadMetrics* 
                 client.applied_sequence = batch.sequence;
                 return true;
             });
+            if (status == ReplicationReceiveStatus::Applied && metrics)
+                metrics->record_acknowledged(client.id.value);
             if (status == ReplicationReceiveStatus::Applied &&
                 client.applied_sequence >= client.target_sequence && client.target_sequence != 0) {
                 client.applied_at = std::chrono::steady_clock::now();
@@ -88,7 +90,8 @@ void pump(Server& server, std::vector<Client>& clients, ReplicationLoadMetrics* 
 }
 PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& clients,
                       ReplicationManager& manager, const EntityRegistry& entities,
-                      const SpatialHashGrid& spatial, std::chrono::seconds timeout,\n                      ReplicationLoadMetrics& metrics) {
+                      const SpatialHashGrid& spatial, std::chrono::seconds timeout,
+                      ReplicationLoadMetrics& metrics) {
     PhaseResult result;
     const auto phase_start = std::chrono::steady_clock::now();
     for (auto& client : clients) {
@@ -104,11 +107,13 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         if (!sent.complete()) {
             std::cerr << label << ": failed to queue batch for client " << client.id.value
                       << " (accepted " << sent.accepted_chunks << "/" << sent.total_chunks
-                      << ", status=" << static_cast<int>(sent.status) << ")\n";
+                      << ", status=" << static_cast<int>(sent.status) << ")
+";
             return result;
         }
         client.target_sequence = batch.sequence;
-        client.sent_at = std::chrono::steady_clock::now();\n        metrics.record_sent(client.id.value, client.sent_at);
+        client.sent_at = std::chrono::steady_clock::now();
+        metrics.record_sent(client.id.value, client.sent_at);
     }
     const auto deadline = phase_start + timeout;
     for (;;) {
@@ -138,7 +143,8 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
               << percentile(result.latency_ms, .50) << "/"
               << percentile(result.latency_ms, .95) << "/"
               << percentile(result.latency_ms, .99) << " ms | applied "
-              << result.latency_ms.size() << "/" << clients.size() << "\n";
+              << result.latency_ms.size() << "/" << clients.size() << "
+";
     return result;
 }
 }
@@ -148,32 +154,44 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--help") {
-            std::cout << "dwe_replication_loadgen [--clients N] [--entities N] [--timeout SEC]\n"
-                         "Runs a real UDP loopback server/client workload and measures DWRP Snapshot + Delta delivery.\n";
+            std::cout << "dwe_replication_loadgen [--clients N] [--entities N] [--timeout SEC]
+"
+                         "Runs a real UDP loopback server/client workload and measures DWRP Snapshot + Delta delivery.
+";
             return EXIT_SUCCESS;
         }
         if ((arg == "--clients" || arg == "--entities" || arg == "--ticks" || arg == "--timeout") && i + 1 < argc) {
             std::size_t value{};
             if (!parse_size(argv[++i], value)) {
-                std::cerr << "Invalid positive integer for " << arg << "\n";
+                std::cerr << "Invalid positive integer for " << arg << "
+";
                 return EXIT_FAILURE;
             }
             if (arg == "--clients") options.clients = value;
             else if (arg == "--entities") options.entities = value;
-            else {
+            else if (arg == "--ticks") {
+                if (value > 10000) {
+                    std::cerr << "--ticks must be <= 10000\n";
+                    return EXIT_FAILURE;
+                }
+                options.ticks = value;
+            } else {
                 if (value > 600) {
-                    std::cerr << "--timeout must be <= 600 seconds\\n";
+                    std::cerr << "--timeout must be <= 600 seconds\
+";
                     return EXIT_FAILURE;
                 }
                 options.timeout = std::chrono::seconds(static_cast<std::chrono::seconds::rep>(value));
             }
         } else {
-            std::cerr << "Unknown or incomplete argument: " << arg << "\n";
+            std::cerr << "Unknown or incomplete argument: " << arg << "
+";
             return EXIT_FAILURE;
         }
     }
     if (options.clients > 10000 || options.entities > 100000) {
-        std::cerr << "Safety limit: clients <= 10000 and entities <= 100000\n";
+        std::cerr << "Safety limit: clients <= 10000 and entities <= 100000
+";
         return EXIT_FAILURE;
     }
 
@@ -187,7 +205,8 @@ int main(int argc, char** argv) {
     Server server(std::make_unique<UdpTransport>(), server_config);
     std::string error;
     if (!server.start(&error)) {
-        std::cerr << "Could not start loopback UDP server: " << error << "\n";
+        std::cerr << "Could not start loopback UDP server: " << error << "
+";
         return EXIT_FAILURE;
     }
 
@@ -198,7 +217,8 @@ int main(int argc, char** argv) {
         Client client;
         client.transport = std::make_unique<UdpTransport>();
         if (!client.transport->open(0, &error)) {
-            std::cerr << "Could not open client UDP socket " << i << ": " << error << "\n";
+            std::cerr << "Could not open client UDP socket " << i << ": " << error << "
+";
             return EXIT_FAILURE;
         }
         ClientConfig config;
@@ -223,7 +243,8 @@ int main(int argc, char** argv) {
             if (!client.receiver && client.connection->session_id() == session.session_id) {
                 client.receiver = std::make_unique<ReplicationClientReceiver>(session.session_id);
                 if (!manager.add_client(client.id, {0, 0, 0}, 500.0)) {
-                    std::cerr << "Could not register replication client " << client.id.value << "\n";
+                    std::cerr << "Could not register replication client " << client.id.value << "
+";
                     return EXIT_FAILURE;
                 }
                 ++connected;
@@ -232,9 +253,11 @@ int main(int argc, char** argv) {
     }
     std::cout << "DWRP UDP benchmark | requested clients=" << options.clients
               << " connected=" << connected << " entities=" << options.entities
-              << " server_port=" << server.port() << "\n";
+              << " server_port=" << server.port() << "
+";
     if (connected != clients.size()) {
-        std::cerr << "Handshake timeout: " << connected << "/" << clients.size() << " connected\n";
+        std::cerr << "Handshake timeout: " << connected << "/" << clients.size() << " connected
+";
         return EXIT_FAILURE;
     }
 
@@ -251,21 +274,50 @@ int main(int argc, char** argv) {
         entity_ids.push_back(id);
     }
 
-    const auto snapshot = run_phase("Snapshot", server, clients, manager, registry, spatial, options.timeout);
+    ReplicationLoadMetrics metrics;
+    for (const auto& client : clients) metrics.add_client(client.id.value);
+
+    const auto snapshot = run_phase("Snapshot", server, clients, manager, registry, spatial,
+                                    options.timeout, metrics);
     if (!snapshot.success) return EXIT_FAILURE;
 
     const auto changed = std::min<std::size_t>(entity_ids.size(), 32);
-    for (std::size_t i = 0; i < changed; ++i) {
-        const Vec3 position{250.0 + static_cast<double>(i), 10.0, 0.0};
-        registry.update(entity_ids[i], position, {1.0, 0.0, 0.0});
-        spatial.upsert(entity_ids[i], position);
+    bool sustained_success = true;
+    for (std::size_t tick = 0; tick < options.ticks; ++tick) {
+        for (std::size_t i = 0; i < changed; ++i) {
+            const double x = 250.0 + static_cast<double>(i) +
+                             static_cast<double>(tick + 1) * 0.25;
+            const Vec3 position{x, 10.0, 0.0};
+            registry.update(entity_ids[i], position, {1.0, 0.0, 0.0});
+            spatial.upsert(entity_ids[i], position);
+        }
+        const auto label = std::string("Delta tick ") + std::to_string(tick + 1);
+        const auto delta = run_phase(label.c_str(), server, clients, manager, registry,
+                                     spatial, options.timeout, metrics);
+        if (!delta.success) {
+            sustained_success = false;
+            break;
+        }
     }
-    const auto delta = run_phase("Delta", server, clients, manager, registry, spatial, options.timeout);
+
+    std::size_t slow_clients = 0;
+    double max_ack_ewma_ms = 0.0;
+    for (const auto& client : clients) {
+        const auto value = metrics.snapshot(client.id.value);
+        if (!value) continue;
+        if (metrics.is_slow(client.id.value)) ++slow_clients;
+        max_ack_ewma_ms = std::max(max_ack_ewma_ms, value->ewma_ack_latency_ms);
+    }
+    std::cout << "Sustained telemetry: ticks=" << options.ticks
+              << " slow_clients=" << slow_clients << "/" << clients.size()
+              << " max_ack_ewma=" << std::fixed << std::setprecision(2)
+              << max_ack_ewma_ms << " ms\n";
     const auto& stats = server.stats();
     std::cout << "Server transport: sent " << stats.packets_sent << " packets / "
               << stats.bytes_sent << " bytes; received " << stats.datagrams_received
               << " datagrams / " << stats.bytes_received << " bytes; send failures "
-              << stats.send_failures << "\n";
+              << stats.send_failures << "
+";
 
     for (auto& client : clients) client.connection->disconnect();
     const auto close_deadline = std::chrono::steady_clock::now() + 2s;
