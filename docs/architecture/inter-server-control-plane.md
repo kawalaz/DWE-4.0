@@ -113,3 +113,6 @@ The service also exposes `ControlPlaneService::retire_peer(ServerID)` for a regi
 
 
 While a desired outbound session is in its TLS shutdown phase, `ControlPlaneService::peer_health()` reports the peer as `Retiring` rather than `Connected`. Once the disconnect event is processed, the retiring marker is cleared and the normal retry state is published.
+
+
+A clean inbound TLS `close_notify` is also handled symmetrically: the receiving manager preserves the SSL object, stops application traffic, and sends its own `close_notify` through the same bounded poll-driven shutdown path. It does not treat an orderly TLS close as an abrupt transport EOF. If the reciprocal exchange cannot finish before the configured deadline, the peer is force-closed. A TCP EOF without a TLS close_notify remains a transport failure, not a graceful retirement.
