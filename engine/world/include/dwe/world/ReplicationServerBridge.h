@@ -67,7 +67,7 @@ inline ReplicationSendResult queue_replication_batch(
     ReplicationSendResult result;
     result.total_chunks = chunks.size();
     if (!outbox.enqueue_batch(client, priority, std::move(chunks))) {
-        result.status = dwe::network::SendStatus::Backpressure;
+        result.status = dwe::network::SendStatus::QueueFull;
         return result;
     }
     result.accepted_chunks = result.total_chunks;
