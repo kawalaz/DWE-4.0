@@ -772,6 +772,15 @@ int main() {
                       disconnected_peers.front().retry_in.count() >= 0,
                       "per-peer health reports scheduled retry and bounded backoff state");
 
+                check(disconnected_peers.front().disconnect_count == 1 &&
+                      disconnected_peers.front().connect_failure_count == 0 &&
+                      disconnected_peers.front().heartbeat_timeout_count == 0 &&
+                      disconnected_peers.front().last_failure ==
+                          ControlPlanePeerFailureKind::ConnectionLost &&
+                      disconnected_peers.front().last_failure_retryable &&
+                      !disconnected_peers.front().last_failure_message.empty(),
+                      "per-peer diagnostics retain disconnect classification and retryability");
+
                 check(reconnect_acceptor.listen(
                           "127.0.0.1", reconnect_port, 16, &reconnect_error),
                       "restore listener before the scheduled retry deadline");
