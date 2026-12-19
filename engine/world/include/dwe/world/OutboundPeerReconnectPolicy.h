@@ -121,7 +121,11 @@ private:
         value ^= value >> 31;
         const auto width = static_cast<std::uint64_t>(span) * 2u + 1u;
         const auto offset = static_cast<std::int64_t>(value % width) - span;
-        return std::chrono::milliseconds(std::max<std::int64_t>(1, base.count() + offset));
+        const auto adjusted = offset > 0 && base.count() >
+                limits_.max_delay.count() - offset
+            ? limits_.max_delay.count()
+            : base.count() + offset;
+        return std::chrono::milliseconds(std::max<std::int64_t>(1, adjusted));
     }
 
     OutboundPeerReconnectLimits limits_;
