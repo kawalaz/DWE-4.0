@@ -82,6 +82,26 @@ int main() {
     OutboundPeerReconnectPolicy invalid(invalid_limits);
     check(!invalid.valid() && !invalid.schedule_retry(first, now),
           "reject invalid retry configuration");
+
+    OutboundPeerReconnectLimits unrepresentable_limits;
+    unrepresentable_limits.initial_delay = 1ms;
+    unrepresentable_limits.max_delay = std::chrono::milliseconds::max();
+    OutboundPeerReconnectPolicy unrepresentable(unrepresentable_limits);
+    check(!unrepresentable.valid(),
+          "reject retry delays that cannot be represented by the steady clock");
+
+    OutboundPeerReconnectLimits saturating_limits;
+    saturating_limits.initial_delay = 100ms;
+    saturating_limits.max_delay = 100ms;
+    saturating_limits.jitter_percent = 0;
+    OutboundPeerReconnectPolicy saturating(saturating_limits);
+    const auto near_clock_end =
+        OutboundPeerReconnectPolicy::TimePoint::max() - 50ms;
+    const auto saturated_due = saturating.schedule_retry(first, near_clock_end);
+    check(saturated_due &&
+          *saturated_due == OutboundPeerReconnectPolicy::TimePoint::max(),
+          "retry deadline saturates instead of overflowing near clock maximum");
+
     check(!policy.schedule_retry(ServerID{}, now), "reject zero ServerID");
 
     if (failures) std::cerr << failures << " failure(s)\n";
