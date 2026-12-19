@@ -23,8 +23,10 @@ bool checked_multiply(std::size_t left, std::size_t right,
 }
 
 void bound_message(std::string& message) {
-    if (message.size() > kMaxEventMessageBytes)
-        message.resize(kMaxEventMessageBytes);
+    if (message.size() > kMaxEventMessageBytes) {
+        std::string bounded(message.data(), kMaxEventMessageBytes);
+        message.swap(bounded);
+    }
 }
 } // namespace
 
@@ -43,7 +45,12 @@ std::size_t ControlPlaneService::manager_event_reserve_bytes() const noexcept {
     if (manager_events > std::numeric_limits<std::size_t>::max() /
                              sizeof(ControlPlaneServiceEvent))
         return std::numeric_limits<std::size_t>::max();
-    const auto overhead = manager_events * sizeof(ControlPlaneServiceEvent);
+    constexpr auto per_event_overhead =
+        sizeof(ControlPlaneEvent) + sizeof(ControlPlaneServiceEvent);
+    if (manager_events > std::numeric_limits<std::size_t>::max() /
+                             per_event_overhead)
+        return std::numeric_limits<std::size_t>::max();
+    const auto overhead = manager_events * per_event_overhead;
     if (plane_limits_.max_event_bytes_per_poll >
         std::numeric_limits<std::size_t>::max() - overhead)
         return std::numeric_limits<std::size_t>::max();
@@ -138,20 +145,20 @@ std::size_t ControlPlaneService::command_bytes(const Command& command) noexcept 
             connect->server_name.size() > std::numeric_limits<std::size_t>::max() -
                                               overhead - connect->host.size())
             return std::numeric_limits<std::size_t>::max();
-        return overhead + connect->host.size() + connect->server_name.size();
+        return overhead + connect->host.capacity() + connect->server_name.capacity();
     }
     const auto* send = std::get_if<QueueCommand>(&command);
-    if (!send || send->frame.payload.size() >
+    if (!send || send->frame.payload.capacity() >
                      std::numeric_limits<std::size_t>::max() - overhead)
         return std::numeric_limits<std::size_t>::max();
-    return overhead + send->frame.payload.size();
+    return overhead + send->frame.payload.capacity();
 }
 
 std::size_t ControlPlaneService::event_bytes(
     const ControlPlaneServiceEvent& event) noexcept {
     std::size_t total = sizeof(ControlPlaneServiceEvent);
-    if (!checked_add(total, event.frame.payload.size(), total) ||
-        !checked_add(total, event.message.size(), total))
+    if (!checked_add(total, event.frame.payload.capacity(), total) ||
+        !checked_add(total, event.message.capacity(), total))
         return std::numeric_limits<std::size_t>::max();
     return total;
 }
