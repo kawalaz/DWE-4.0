@@ -733,3 +733,20 @@ Design constraints:
 - Extended the real loopback mTLS integration test with two services: the inbound service rotates its server context, the remote desired outbound service rotates to a replacement client certificate, both retire the exact old session, and the remote peer authenticates again.
 - Exact-head CI is pending for this inbound-rotation implementation. No local build was run. After CI, inspect failures and add overlapping-rotation/disconnect coverage if required.
 - No PR or merge was created; master remains untouched.
+
+
+### Inbound TLS rotation — exact-head verification (2026-12-19)
+
+- The inbound session retirement implementation is complete. On successful server-context replacement, the I/O worker snapshots authenticated inbound `(ServerID, SessionId)` pairs, schedules those exact sessions for retirement after the configured grace period, revalidates the session mapping at expiry, and begins bounded TLS `close_notify` retirement.
+- Repeated server-context rotations refresh deadlines for inbound sessions that have not begun retirement. Disconnect and shutdown clear the bounded tracking maps. The remote desired-peer service remains responsible for reconnecting; the local inbound service does not own its retry policy.
+- The integration test exercises two real loopback mTLS services, replacement client certificate identity, server-side CRL enforcement, graceful retirement on both sides, and successful reauthentication.
+- Exact tested branch HEAD: `a0d305bd1c056f05bd7e3239ed584354029483f9`. GitHub Actions run [50524440334](https://github.com/kawalaz/DWE-4.0/actions/runs/50524440334) completed successfully: Linux GCC, Linux Clang, Windows MSVC, OpenSSL mTLS, and GCC ASAN all passed. Experimental GNS was skipped. No local build was run.
+- Current branch remains `feature/mtls-control-plane-service`; `master` remains `99c5bc7713e5ef9aa064345d00d0015f0228f35c`. No open PR was found; no PR or merge was created.
+- The architecture document was corrected to describe inbound rotation-driven retirement rather than the superseded earlier limitation.
+
+### Next engineering milestone: authenticated handoff message protocol
+
+- Inspect the existing DWSC framing, DWHT handoff schema, region state transfer manifest/chunk codec, and coordinator API before introducing new wire types.
+- Define a versioned control-plane message envelope for handoff begin/manifest, snapshot chunks, final deltas, acknowledgements/rejections, status, and abort. Bind every message to the authenticated TLS peer identity; do not trust a sender ID inside payloads.
+- Add bounded decoding, explicit transfer IDs, region/source/target/epoch/sequence validation, idempotent duplicate handling, replay rejection, and per-peer/global transfer quotas. Keep transport delivery ACK distinct from staged/applied/committed state.
+- First deliver a codec and deterministic unit tests; then add a host-side dispatcher that drains immutable service events on the serialized world/control-plane thread. Keep socket I/O off that thread and do not claim durable recovery or distributed consensus.
