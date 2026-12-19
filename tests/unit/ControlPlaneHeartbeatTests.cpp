@@ -49,6 +49,10 @@ int main() {
     auto remote_ping = ping;
     remote_ping.payload[0] = 0;
     dwe::world::ServerControlFrame pong;
+    auto malformed_ping = remote_ping;
+    malformed_ping.payload.pop_back();
+    check(monitor.on_frame(8, malformed_ping, &pong, start + 12ms) == Result::Invalid,
+          "malformed heartbeat payload length is rejected");
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::PongRequired,
           "incoming ping requests a pong");
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::Invalid,
