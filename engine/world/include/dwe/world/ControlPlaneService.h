@@ -26,7 +26,7 @@ struct ControlPlaneServiceLimits {
     // Aggregate retained endpoint strings and map-entry overhead for desired outbound peers.
     std::size_t max_desired_peer_bytes{1u * 1024u * 1024u};
     // Must fit manager events plus one heartbeat-timeout event per peer: max_events + 3 * max_peers.
-    std::size_t event_capacity{2048};
+    std::size_t event_capacity{4096};
     // Aggregate retained event memory, including frame payloads and bounded messages.
     std::size_t max_event_bytes{8u * 1024u * 1024u};
     std::chrono::milliseconds poll_interval{2};
