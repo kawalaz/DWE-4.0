@@ -167,8 +167,28 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
     }
 
     const auto now = std::chrono::steady_clock::now();
-    std::vector<std::pair<dwe::core::SessionId, bool>> remove;
+    std::vector<PendingRemoval> remove;
     remove.reserve(peers_.size());
+    const auto schedule_remove = [&](dwe::core::SessionId id, bool retryable,
+                                     ControlPlaneFailureReason reason,
+                                     std::string diagnostic = {},
+                                     const MtlsIoResult* tls = nullptr,
+                                     int native_error = 0) {
+        PendingRemoval pending;
+        pending.session = id;
+        pending.retryable = retryable;
+        pending.reason = reason;
+        pending.native_error = native_error;
+        pending.diagnostic = std::move(diagnostic);
+        if (tls) {
+            pending.ssl_error = tls->ssl_error;
+            pending.native_error = tls->native_error;
+            pending.openssl_error = tls->openssl_error;
+            pending.certificate_verify_result = tls->certificate_verify_result;
+        }
+        if (pending.diagnostic.size() > 256) pending.diagnostic.resize(256);
+        remove.push_back(std::move(pending));
+    };
     std::size_t event_bytes = 0;
     std::size_t frame_events = 0;
 
@@ -185,14 +205,16 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         auto& peer = found->second;
         if (peer.outbound && peer.connecting) {
             if (now - peer.accepted_at >= limits_.connect_timeout) {
-                remove.emplace_back(session, true);
+                schedule_remove(session, true, ControlPlaneFailureReason::TcpConnectTimeout,
+                    "TCP connection deadline expired");
                 ++result.rejected;
                 continue;
             }
             const auto connected = peer.pending_socket.finish_connect();
             if (connected == dwe::network::TcpSocketStatus::InProgress) continue;
             if (connected != dwe::network::TcpSocketStatus::Ok) {
-                remove.emplace_back(session, true);
+                schedule_remove(session, true, ControlPlaneFailureReason::TcpConnect,
+                    "non-blocking TCP connect failed");
                 ++result.rejected;
                 continue;
             }
@@ -202,46 +224,68 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
                 std::move(peer.pending_socket), client_context_, MtlsConnectionRole::Client,
                 limits_.channel, peer.server_name);
             if (!peer.channel->valid()) {
-                remove.emplace_back(session, false);
+                schedule_remove(session, false, ControlPlaneFailureReason::TlsHandshake,
+                    "could not initialize outbound TLS channel");
                 ++result.rejected;
                 continue;
             }
         }
         if (!peer.channel) {
-            remove.emplace_back(session, false);
+            schedule_remove(session, false, ControlPlaneFailureReason::Unknown,
+                    "control-plane peer has no TLS channel");
             ++result.rejected;
             continue;
         }
         auto& channel = *peer.channel;
         if (!peer.authenticated) {
             if (now - peer.accepted_at >= limits_.handshake_timeout) {
-                remove.emplace_back(session, true);
+                schedule_remove(session, true, ControlPlaneFailureReason::TlsHandshakeTimeout,
+                    "TLS handshake deadline expired");
                 ++result.rejected;
                 continue;
             }
             const auto handshake = channel.advance_handshake();
             if (handshake.status == MtlsIoStatus::Error ||
                 handshake.status == MtlsIoStatus::Closed) {
-                remove.emplace_back(session, false);
+                const bool verification_failed =
+                    handshake.certificate_verify_result != X509_V_OK;
+                schedule_remove(session, false,
+                    verification_failed ? ControlPlaneFailureReason::CertificateVerification
+                                        : ControlPlaneFailureReason::TlsHandshake,
+                    verification_failed ? X509_verify_cert_error_string(
+                        static_cast<long>(handshake.certificate_verify_result))
+                                        : "TLS handshake failed",
+                    &handshake);
                 ++result.rejected;
                 continue;
             }
             if (handshake.status != MtlsIoStatus::Complete) continue;
 
-            if (!channel.bind_authenticated_peer(registry_, session, identities_)) {
-                remove.emplace_back(session, false);
+            std::string identity_error;
+            if (!channel.bind_authenticated_peer(registry_, session, identities_, &identity_error)) {
+                const auto* tls = channel.native_ssl();
+                const long verify_result = tls ? SSL_get_verify_result(tls) : X509_V_OK;
+                const auto reason = verify_result != X509_V_OK
+                    ? ControlPlaneFailureReason::CertificateVerification
+                    : (identity_error.find("certificate") != std::string::npos
+                        ? ControlPlaneFailureReason::PeerCertificate
+                        : ControlPlaneFailureReason::PeerIdentity);
+                schedule_remove(session, false, reason,
+                    identity_error.empty() ? "peer identity validation failed" : identity_error);
                 ++result.rejected;
                 continue;
             }
             const auto identity = registry_.authenticated_peer(session);
             if (!identity) {
-                remove.emplace_back(session, false);
+                schedule_remove(session, false, ControlPlaneFailureReason::PeerIdentity,
+                    "authenticated identity lookup failed");
                 ++result.rejected;
                 continue;
             }
             if (peer.outbound && identity->server != peer.expected_server) {
                 channel.close();
-                remove.emplace_back(session, false);
+                schedule_remove(session, false, ControlPlaneFailureReason::PeerIdentity,
+                    "authenticated peer identity does not match expected ServerID");
                 ++result.rejected;
                 continue;
             }
@@ -258,7 +302,8 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (write.status == ControlChannelStatus::Error ||
             write.status == ControlChannelStatus::Closed ||
             write.status == ControlChannelStatus::ProtocolError) {
-            remove.emplace_back(session, false);
+            schedule_remove(session, false, ControlPlaneFailureReason::TransportClosed,
+                    "TLS control-channel write failed or closed");
             continue;
         }
 
@@ -275,7 +320,8 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         if (read.status == ControlChannelStatus::Error ||
             read.status == ControlChannelStatus::Closed ||
             read.status == ControlChannelStatus::ProtocolError) {
-            remove.emplace_back(session, false);
+            schedule_remove(session, false, ControlPlaneFailureReason::Protocol,
+                    "TLS control-channel read or frame decoding failed");
             continue;
         }
         for (auto& frame : frames) {
@@ -287,8 +333,8 @@ ControlPlanePollResult OpenSslMtlsControlPlane::poll(
         }
     }
 
-    for (const auto& [session, retryable] : remove)
-        disconnect_peer(session, events, result, retryable);
+    for (const auto& removal : remove)
+        disconnect_peer(removal, events, result);
     return result;
 }
 
@@ -353,20 +399,26 @@ dwe::core::SessionId OpenSslMtlsControlPlane::allocate_session() noexcept {
 }
 
 void OpenSslMtlsControlPlane::disconnect_peer(
-    dwe::core::SessionId session, std::vector<ControlPlaneEvent>& events,
-    ControlPlanePollResult& result, bool retryable) {
-    const auto found = peers_.find(session);
+    const PendingRemoval& removal, std::vector<ControlPlaneEvent>& events,
+    ControlPlanePollResult& result) {
+    const auto found = peers_.find(removal.session);
     if (found == peers_.end()) return;
     if (found->second.authenticated) {
         events.push_back({ControlPlaneEventKind::PeerDisconnected,
-                          session, found->second.server, {}});
+                          removal.session, found->second.server, {}});
         ++result.disconnected;
     } else if (found->second.outbound) {
         ControlPlaneEvent failed;
         failed.kind = ControlPlaneEventKind::PeerConnectFailed;
-        failed.session = session;
+        failed.session = removal.session;
         failed.server = found->second.expected_server;
-        failed.retryable = retryable;
+        failed.retryable = removal.retryable;
+        failed.failure_reason = removal.reason;
+        failed.ssl_error = removal.ssl_error;
+        failed.native_error = removal.native_error;
+        failed.openssl_error = removal.openssl_error;
+        failed.certificate_verify_result = removal.certificate_verify_result;
+        failed.diagnostic = removal.diagnostic;
         events.push_back(std::move(failed));
     }
     if (found->second.channel) found->second.channel->close();
