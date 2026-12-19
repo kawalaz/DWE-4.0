@@ -19,7 +19,7 @@ namespace dwe::world {
 struct ControlPlaneServiceLimits {
     std::size_t command_capacity{1024};
     // Must fit one worst-case manager poll batch: max_events + 2 * max_peers.
-    std::size_t event_capacity{1024};
+    std::size_t event_capacity{2048};
     std::chrono::milliseconds poll_interval{2};
 };
 
@@ -90,6 +90,8 @@ private:
     std::thread worker_;
     bool started_{false};
     bool stopping_{false};
+    bool stopped_{false};
+    std::mutex stop_mutex_;
 };
 
 } // namespace dwe::world
