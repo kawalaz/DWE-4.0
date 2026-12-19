@@ -65,6 +65,7 @@ public:
     void close() noexcept;
 
     bool listening() const noexcept { return listener_.is_open(); }
+    std::uint16_t listening_port() const noexcept { return listener_.local_port(); }
     std::size_t peer_count() const noexcept { return peers_.size(); }
     std::size_t authenticated_peer_count() const noexcept;
     std::size_t queued_bytes() const noexcept;
@@ -78,8 +79,6 @@ private:
     };
 
     dwe::core::SessionId allocate_session() noexcept;
-    bool has_event_capacity(const std::vector<ControlPlaneEvent>& events,
-                            std::size_t bytes_used) const noexcept;
     void disconnect_peer(dwe::core::SessionId session,
                          std::vector<ControlPlaneEvent>& events,
                          ControlPlanePollResult& result);
