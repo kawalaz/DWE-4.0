@@ -96,6 +96,21 @@ int main() {
                   malformed_delta, source_delta.sequence, decoded_delta),
               "reject trailing bytes in replication delta");
     }
+    ReplicationBatch oversized_delta;
+    oversized_delta.kind = ReplicationKind::Delta;
+    oversized_delta.sequence = 15;
+    for (std::uint64_t id = 600; id < 620; ++id) {
+        ReplicatedEntity entity;
+        entity.id = {id};
+        entity.type = EntityType::Actor;
+        entity.state.revision = 1;
+        oversized_delta.entities.push_back(entity);
+    }
+    check(RegionHandoffReplicationCodec::encode_delta(oversized_delta).has_value(),
+          "encode a valid delta larger than one DWHT frame");
+    check(!RegionHandoffReplicationCodec::encode_final_delta_payload(oversized_delta),
+          "reject final-delta payload that cannot fit one DWHT frame");
+
     auto invalid_delta = source_delta;
     invalid_delta.entities[0].state.position.x = std::numeric_limits<double>::quiet_NaN();
     check(!RegionHandoffReplicationCodec::encode_delta(invalid_delta),
