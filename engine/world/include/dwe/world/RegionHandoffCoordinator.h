@@ -20,7 +20,7 @@ enum class RegionHandoffPhase : std::uint8_t {
 class RegionHandoffCoordinator {
 public:
     using SnapshotStageFn = std::function<bool(const RegionStateSnapshot&)>;
-    using DeltaApplyFn = std::function<bool(std::uint64_t)>;
+    using DeltaApplyFn = std::function<bool(const ReplicationBatch&)>;
     using SourceFn = std::function<bool()>;
     using TargetActivateFn = std::function<bool()>;
 
@@ -88,13 +88,14 @@ public:
 
     // Delta sequence numbers must be contiguous after the transferred snapshot.
     // The callback applies each delta to the isolated target staging area, not live state.
-    bool apply_final_delta(std::uint64_t sequence, const DeltaApplyFn& apply) {
+    bool apply_final_delta(const ReplicationBatch& delta, const DeltaApplyFn& apply) {
         if ((phase_ != RegionHandoffPhase::SourceFrozen &&
              phase_ != RegionHandoffPhase::FinalDeltaStaged) ||
-            !apply || last_delta_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
-            sequence != last_delta_sequence_ + 1 || !apply(sequence))
+            !apply || delta.kind != ReplicationKind::Delta ||
+            last_delta_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
+            delta.sequence != last_delta_sequence_ + 1 || !apply(delta))
             return false;
-        last_delta_sequence_ = sequence;
+        last_delta_sequence_ = delta.sequence;
         return true;
     }
 
