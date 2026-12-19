@@ -62,10 +62,20 @@ int main() {
     check(!handoff.seal_final_delta(11), "reject incomplete final delta seal");
     check(handoff.seal_final_delta(12), "seal final delta");
 
-    // Commit can be retried while target remains staged; activation can also be retried.
-    check(handoff.commit_authority(), "commit authority");
-    check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted, "authority committed phase");
+    // A target outage blocks the fence without disturbing the old authority.
+    check(directory.set_server_availability({2}, ServerAvailability::Offline),
+          "target goes offline before commit");
+    check(!handoff.commit_authority(), "offline target blocks authority commit");
     auto lease = authority.lease({7});
+    check(lease && lease->owner == ServerID{1} && lease->epoch == 1,
+          "failed commit keeps source authority");
+    check(directory.set_server_availability({2}, ServerAvailability::Online),
+          "target returns online");
+
+    // Commit can be retried while target remains staged; activation can also be retried.
+    check(handoff.commit_authority(), "retry authority commit");
+    check(handoff.phase() == RegionHandoffPhase::AuthorityCommitted, "authority committed phase");
+    lease = authority.lease({7});
     check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
           "new owner fenced at next epoch");
     check(!handoff.abort([] { return true; }), "cannot roll back after authority fence");
@@ -80,7 +90,10 @@ int main() {
     RegionStateTransferReceiver receiver2({1}, {2}, 2, limits);
     RegionHandoffCoordinator aborted(migration, receiver2);
     check(aborted.begin({7}, {2}, {1}, 2), "begin second handoff");
-    check(aborted.abort([] { return true; }), "abort before authority fence");
+    check(!aborted.abort([] { return false; }), "failed source release remains retryable");
+    check(aborted.phase() == RegionHandoffPhase::AbortPendingRelease,
+          "abort waits for source release");
+    check(aborted.abort([] { return true; }), "retry source release");
     check(aborted.phase() == RegionHandoffPhase::Aborted, "aborted phase");
     lease = authority.lease({7});
     check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
