@@ -21,6 +21,7 @@ struct OpenSslMtlsControlPlaneLimits {
     std::size_t max_event_bytes_per_poll{4u * 1024u * 1024u};
     std::size_t max_global_pending_bytes{64u * 1024u * 1024u};
     std::chrono::milliseconds handshake_timeout{std::chrono::seconds(10)};
+    std::chrono::milliseconds connect_timeout{std::chrono::seconds(10)};
 };
 
 enum class ControlPlaneEventKind : std::uint8_t {
@@ -54,6 +55,10 @@ public:
                             OpenSslMtlsPeerRegistry& registry,
                             const MtlsServerIdentityMap& identities,
                             OpenSslMtlsControlPlaneLimits limits = {});
+    OpenSslMtlsControlPlane(SSL_CTX* server_context, SSL_CTX* client_context,
+                            OpenSslMtlsPeerRegistry& registry,
+                            const MtlsServerIdentityMap& identities,
+                            OpenSslMtlsControlPlaneLimits limits = {});
     ~OpenSslMtlsControlPlane();
 
     OpenSslMtlsControlPlane(const OpenSslMtlsControlPlane&) = delete;
@@ -62,6 +67,11 @@ public:
     bool listen(const std::string& address, std::uint16_t port, int backlog = 128,
                 std::string* error = nullptr);
     ControlPlanePollResult poll(std::vector<ControlPlaneEvent>& events);
+    // Starts a non-blocking outbound TCP dial. DNS resolution is synchronous; call only
+    // from the dedicated control-plane I/O owner thread, never the world simulation thread.
+    bool connect_peer(const std::string& host, std::uint16_t port, ServerID expected_server,
+                      std::string server_name, dwe::core::SessionId* session = nullptr,
+                      std::string* error = nullptr);
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
     void close() noexcept;
 
@@ -76,7 +86,12 @@ private:
 
     struct Peer {
         std::unique_ptr<OpenSslMtlsControlChannel> channel;
+        dwe::network::TcpSocket pending_socket;
         std::chrono::steady_clock::time_point accepted_at;
+        bool outbound{false};
+        bool connecting{false};
+        std::string server_name;
+        ServerID expected_server{};
         bool authenticated{false};
         ServerID server{};
     };
@@ -86,7 +101,8 @@ private:
                          std::vector<ControlPlaneEvent>& events,
                          ControlPlanePollResult& result);
 
-    SSL_CTX* context_{nullptr};
+    SSL_CTX* server_context_{nullptr};
+    SSL_CTX* client_context_{nullptr};
     OpenSslMtlsPeerRegistry& registry_;
     const MtlsServerIdentityMap& identities_;
     OpenSslMtlsControlPlaneLimits limits_;
