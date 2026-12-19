@@ -62,6 +62,7 @@ void ControlPlaneService::stop() noexcept {
         stopped_ = true;
         commands_.clear();
         pending_command_bytes_ = 0;
+        pending_command_count_ = 0;
     }
 }
 
@@ -98,6 +99,7 @@ bool ControlPlaneService::push_command(Command command) {
             return false;
         commands_.push_back(std::move(command));
         pending_command_bytes_ += bytes;
+        ++pending_command_count_;
     }
     wake_.notify_one();
     return true;
@@ -175,6 +177,7 @@ void ControlPlaneService::run() noexcept {
                     std::lock_guard lock(mutex_);
                     pending_command_bytes_ = retained_command_bytes <= pending_command_bytes_
                         ? pending_command_bytes_ - retained_command_bytes : 0;
+                    if (pending_command_count_ > 0) --pending_command_count_;
                 }
                 if (failed) {
                     std::lock_guard lock(mutex_);
