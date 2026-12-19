@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
@@ -85,6 +86,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
                       ReplicationManager& manager, const EntityRegistry& entities,
                       const SpatialHashGrid& spatial, std::chrono::seconds timeout) {
     PhaseResult result;
+    const auto phase_start = std::chrono::steady_clock::now();
     for (auto& client : clients) {
         client.target_sequence = 0;
         client.phase_done = false;
@@ -104,8 +106,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         client.target_sequence = batch.sequence;
         client.sent_at = std::chrono::steady_clock::now();
     }
-    const auto start = std::chrono::steady_clock::now();
-    const auto deadline = start + timeout;
+    const auto deadline = phase_start + timeout;
     for (;;) {
         pump(server, clients);
         bool complete = true;
@@ -116,7 +117,7 @@ PhaseResult run_phase(const char* label, Server& server, std::vector<Client>& cl
         if (std::chrono::steady_clock::now() >= deadline) break;
     }
     const auto end = std::chrono::steady_clock::now();
-    result.elapsed_seconds = std::chrono::duration<double>(end - start).count();
+    result.elapsed_seconds = std::chrono::duration<double>(end - phase_start).count();
     for (auto& client : clients) {
         if (client.target_sequence == 0) continue;
         if (client.phase_done) {
@@ -155,7 +156,7 @@ int main(int argc, char** argv) {
             }
             if (arg == "--clients") options.clients = value;
             else if (arg == "--entities") options.entities = value;
-            else options.timeout = std::chrono::seconds(value);
+            else options.timeout = std::chrono::seconds(static_cast<std::chrono::seconds::rep>(value));
         } else {
             std::cerr << "Unknown or incomplete argument: " << arg << "\n";
             return EXIT_FAILURE;
