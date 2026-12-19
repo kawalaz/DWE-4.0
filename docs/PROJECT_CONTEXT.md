@@ -423,3 +423,13 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - This exercises the service's actual I/O worker and command/event handoff; it is stronger than the standalone service lifecycle test, but still does not replace concurrent-producer stress tests or fault-injection for worker exceptions.
 - New test commit: `10204238d5f8a2f62bafccc534608b8e0b9b095d`; limits alignment follow-up: `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`.
 - Exact-head CI for `0e1d28398f435fae9b6f7e8fb6994a1c088e82e7`: run #50485493069 queued at last check. No CI result is available yet.
+
+
+### ControlPlaneService command memory bound (2026-12-19)
+- Added `ControlPlaneServiceLimits::max_command_bytes` (default 8 MiB) to cap aggregate retained command memory across both queued and currently executing batches, in addition to the item-count capacity.
+- Command accounting includes fixed variant/object overhead plus retained connect host/server-name strings or frame payload bytes. Accounting is captured before command execution so moving the server name into the manager does not leak the byte budget.
+- `queue()` rejects frames that exceed the configured DWSC payload limit (12-byte header included in the frame maximum) before accepting the command.
+- Added unit coverage that starts a service with a 1-byte command budget and verifies connect/frame commands are rejected.
+- Implementation commits: `a2649cc3e584bad9eda348c79b97fdaa69a20fdd`, `0e344a28130c8fb1bd20103e745c2f923dab2510`, `c7b029d27cbf193825505137486f4d9b7b6a4602`, `c1ae015dc677e960851c28aee29b60fd11c81da8`.
+- CI for exact implementation head `c1ae015dc677e960851c28aee29b60fd11c81da8` is run #50485818767, queued at last check. Documentation commits after it require a newer exact-head run.
+- No local build was run. No PR or merge was performed.
