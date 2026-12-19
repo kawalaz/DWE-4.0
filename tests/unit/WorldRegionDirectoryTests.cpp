@@ -55,15 +55,25 @@ int main() {
           route->status == RegionRouteStatus::Active && !route->migration_target,
           "abort preserves current owner and epoch");
 
+    check(directory.begin_migration({7}, {11}, {10}, 2),
+          "migration to draining target begins while target is online");
+    check(directory.set_server_availability({10}, ServerAvailability::Draining),
+          "target begins draining after reservation");
+    check(directory.commit_migration({7}, {11}, {10}, 2, 3),
+          "reserved migration can finish on a draining target");
+    route = directory.lookup({7});
+    check(route && route->owner == ServerID{10} && route->epoch == 3,
+          "draining target becomes the new owner");
+
     check(directory.set_server_availability({11}, ServerAvailability::Draining),
-          "mark server draining");
+          "mark old server draining");
     check(!directory.assign_region({8}, {11}, 1), "draining server rejects new region");
-    check(directory.set_server_availability({11}, ServerAvailability::Offline),
-          "mark server offline");
+    check(directory.set_server_availability({10}, ServerAvailability::Offline),
+          "mark current owner offline");
     route = directory.lookup({7});
     check(route && route->status == RegionRouteStatus::Unavailable &&
-          route->owner == ServerID{11}, "offline owner is not silently reassigned");
-    check(directory.set_server_availability({11}, ServerAvailability::Online),
+          route->owner == ServerID{10}, "offline owner is not silently reassigned");
+    check(directory.set_server_availability({10}, ServerAvailability::Online),
           "server returns online");
     route = directory.lookup({7});
     check(route && route->status == RegionRouteStatus::Active,
