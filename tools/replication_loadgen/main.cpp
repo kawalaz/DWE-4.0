@@ -1,0 +1,6 @@
+#include "dwe/world/WorldReplication.h"
+#include <chrono>
+#include <iomanip>
+#include <iostream>
+using namespace dwe::world;
+int main(int argc,char**argv){std::size_t n=10000;if(argc==3&&std::string(argv[1])=="--entities")n=std::stoull(argv[2]);EntityRegistry es;SpatialHashGrid grid(100);for(std::size_t i=0;i<n;++i){Vec3 p{double(i%100*50),double((i/100)%100*50),double(i/10000*50)};auto id=es.create(EntityType::Actor,{1},{1},p);grid.upsert(id,p);}std::cout<<"DWE replication interest benchmark; entities="<<n<<" (synthetic, no sockets)\n";for(std::size_t count:{128u,500u,2000u}){ReplicationManager rm;for(std::size_t i=0;i<count;++i)rm.add_client({i+1},{double(i%50*100),double((i/50)%40*100),0},350);std::uint64_t bytes=0,updates=0;auto start=std::chrono::steady_clock::now();for(int tick=0;tick<10;++tick)for(std::size_t i=0;i<count;++i){auto b=rm.build({i+1},es,grid);bytes+=b.estimated_bytes;updates+=b.entities.size();}double sec=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();std::cout<<std::setw(4)<<count<<" clients | "<<updates<<" entity updates | "<<bytes<<" estimated bytes | "<<std::fixed<<std::setprecision(2)<<bytes/sec/1048576<<" MiB/s generated | "<<sec*1000<<" ms wall\n";}std::cout<<"Payload estimate excludes transport framing, compression and socket overhead.\n";}
