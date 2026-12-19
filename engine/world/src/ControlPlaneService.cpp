@@ -133,7 +133,8 @@ void ControlPlaneService::stop() noexcept {
     if (worker_.joinable()) worker_.join();
     {
         std::lock_guard lock(mutex_);
-        started_ = false;
+        // Preserve started_ as a historical lifecycle flag; running() also
+        // checks stopping_/worker_exited_, so a stopped service is not running.
         stopping_ = false;
         stopped_ = true;
         commands_.clear();
