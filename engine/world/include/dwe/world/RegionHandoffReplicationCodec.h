@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dwe/world/WorldReplication.h"
+#include "dwe/world/RegionHandoffWire.h"
 
 #include <bit>
 #include <cmath>
@@ -146,13 +146,19 @@ public:
         for (int shift = 56; shift >= 0; shift -= 8)
             payload.push_back(static_cast<std::uint8_t>(batch.sequence >> shift));
         payload.insert(payload.end(), encoded->begin(), encoded->end());
+        if (payload.size() > dwe::core::kMaxChannelDataSize -
+                                 region_handoff_wire_detail::kHeaderBytes)
+            return std::nullopt;
         return payload;
     }
 
     static bool decode_final_delta_payload(
         std::span<const std::uint8_t> payload, ReplicationBatch& out,
         const RegionHandoffReplicationLimits& limits = {}) {
-        if (payload.size() < 9) return false;
+        if (payload.size() < 9 ||
+            payload.size() > dwe::core::kMaxChannelDataSize -
+                                 region_handoff_wire_detail::kHeaderBytes)
+            return false;
         std::uint64_t sequence = 0;
         for (std::size_t i = 0; i < 8; ++i)
             sequence = (sequence << 8) | payload[i];
