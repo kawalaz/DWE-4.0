@@ -156,7 +156,13 @@ int main(int argc, char** argv) {
             }
             if (arg == "--clients") options.clients = value;
             else if (arg == "--entities") options.entities = value;
-            else options.timeout = std::chrono::seconds(static_cast<std::chrono::seconds::rep>(value));
+            else {
+                if (value > 600) {
+                    std::cerr << "--timeout must be <= 600 seconds\\n";
+                    return EXIT_FAILURE;
+                }
+                options.timeout = std::chrono::seconds(static_cast<std::chrono::seconds::rep>(value));
+            }
         } else {
             std::cerr << "Unknown or incomplete argument: " << arg << "\n";
             return EXIT_FAILURE;
