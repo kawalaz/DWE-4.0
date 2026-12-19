@@ -62,7 +62,7 @@ class ReplicationChunkAssembler {
   std::size_t bytes{0};
   std::chrono::steady_clock::time_point created{};
  };
- std::unordered_map<std::uint32_t,Pending> pending_;
+ std::unordered_map<std::uint64_t,Pending> pending_;
  std::size_t max_pending_{8},max_bytes_{2u<<20},pending_bytes_{0};
  std::chrono::milliseconds timeout_{1000};
 public:
