@@ -1196,6 +1196,6 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 ## Retryable host hook for replication handoff
 
 - Added `RegionHandoffCoordinator::AuthorityCommittedFn(region, new_owner, new_epoch)` to rebind interested clients after authority lease commit and before target activation.
-- If client scope rebinding fails, the handoff remains authority-committed and the callback can be retried; successful callback is not repeated. The host must enumerate clients and call `ReplicationSessionCoordinator::set_client_scope` idempotently.
+- If client scope rebinding fails, the handoff remains authority-committed and the callback can be retried; successful callback is not repeated. Target activation is blocked until the callback succeeds. The host must enumerate clients and call `ReplicationSessionCoordinator::set_client_scope` idempotently.
 - Added unit coverage for failed binding, retry with committed owner/epoch, and no duplicate callback after success.
 - This remains a host integration seam; no production host executable/client-region registry is present in this repository.
