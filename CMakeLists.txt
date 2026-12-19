@@ -120,6 +120,10 @@ if(DWE_WITH_MTLS)
     add_executable(dwe_mtls_control_plane_service_tests tests/unit/ControlPlaneServiceTests.cpp)
     target_link_libraries(dwe_mtls_control_plane_service_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_control_plane_service_tests COMMAND dwe_mtls_control_plane_service_tests)
+
+    add_executable(dwe_mtls_heartbeat_tests tests/unit/ControlPlaneHeartbeatTests.cpp)
+    target_link_libraries(dwe_mtls_heartbeat_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_heartbeat_tests COMMAND dwe_mtls_heartbeat_tests)
 endif()
 
 add_executable(dwe_tests tests/unit/PacketTests.cpp)
