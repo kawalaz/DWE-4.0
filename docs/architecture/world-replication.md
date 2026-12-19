@@ -112,6 +112,29 @@ Quantization plus varints is the compression currently implemented; this is not 
 
 `RegionMigrationCoordinator` models prepare -> freeze -> commit -> activate. Freeze requires the source owner and current lease epoch. Commit changes the owner through `RegionAuthority::transfer`, incrementing the lease epoch; activation requires the target and new epoch. Stale source epochs cannot freeze or activate. This is an in-process state machine, not a distributed handoff protocol: serializing region state, transferring it, durable coordinator recovery, timeout/rollback policy and cross-server consensus remain required before production migration.
 
+## Authority lease pagination and startup route recovery
+
+`IRegionAuthorityStore::list_leases_after(after_region, limit)` exposes ascending
+`RegionID` keyset pagination. The page size must be between 1 and
+`kMaxRegionAuthorityPageSize` (1024); invalid limits are rejected. The in-memory
+`RegionAuthority` uses an ordered map so each page starts with an upper-bound lookup
+and retains at most the requested number of lease records.
+
+`RegionMigrationCoordinator::reconcile_page` reconciles one page into the local
+`WorldRegionDirectory`. The caller repeats with `next_after` while `has_more` is
+true. The result reports processed/reconciled counts and the exact region IDs rejected
+(for example, leases naming a server not registered in this process). A rejected record
+does not block later pages. Registered offline owners are preserved and route as
+Unavailable until they reconnect.
+
+Pages are bounded but are not a cross-page snapshot. A lease is read at the time its
+page is fetched; inserts or ownership changes during a scan may require another scan or
+a store-specific change stream to converge. A production backend should implement an
+indexed keyset query and document its consistency semantics. This API does not provide
+durable world-state recovery, a globally consistent snapshot, or automatic retry of
+rejected regions. The host controls page size, scheduling, retry policy and startup
+readiness.
+
 ## Real UDP DWRP replication benchmark
 
 Build Release and run:
