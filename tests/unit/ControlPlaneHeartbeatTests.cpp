@@ -23,11 +23,11 @@ int main() {
     Monitor monitor(limits);
     const auto start = Monitor::Clock::time_point{} + 1s;
     check(monitor.valid(), "valid heartbeat limits accepted");
-    check(monitor.authenticated(7, start), "authenticated peer registered");
-    check(!monitor.authenticated(8, start) == false, "second peer fits capacity");
+    check(monitor.authenticated(7, dwe::world::ServerID{7}, start), "authenticated peer registered");
+    check(monitor.authenticated(8, dwe::world::ServerID{8}, start), "second peer fits capacity");
     check(!monitor.authenticated(9, start), "peer capacity is bounded");
 
-    auto actions = monitor.poll(start + 9ms);
+    monitor.disconnected(8);\n\n    auto actions = monitor.poll(start + 9ms);
     check(actions.empty(), "no ping before interval");
     actions = monitor.poll(start + 10ms);
     check(actions.size() == 1 && actions[0].session == 7 &&
@@ -39,7 +39,7 @@ int main() {
           "peer cannot acknowledge its own ping with a ping frame");
 
     // A remote ping is answered with the same sequence and pong type.
-    auto remote_ping = ping;
+    check(monitor.authenticated(8, dwe::world::ServerID{8}, start + 11ms),\n          "peer can be registered for inbound ping handling");\n    auto remote_ping = ping;
     remote_ping.payload[0] = 0;
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::PongRequired,
           "incoming ping requests a pong");
