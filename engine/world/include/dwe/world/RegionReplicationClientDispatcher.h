@@ -2,6 +2,7 @@
 
 #include "dwe/network/ClientConnection.h"
 #include "dwe/world/RegionReplicationClientReceiver.h"
+#include "dwe/world/RegionAuthorityUpdate.h"
 #include "dwe/world/ReplicationControl.h"
 
 #include <chrono>
@@ -25,6 +26,9 @@ struct RegionReplicationDispatchResult {
     std::size_t pending_or_failed_batches{0};
     std::size_t control_messages_queued{0};
     std::size_t control_send_failures{0};
+    std::size_t authority_updates_applied{0};
+    std::size_t authority_updates_ignored{0};
+    std::size_t authority_updates_rejected{0};
     std::vector<dwe::core::ChannelMessage> unhandled_messages;
 };
 
@@ -61,6 +65,23 @@ public:
             }
 
             ++result.world_sync_messages;
+            if (RegionAuthorityUpdateCodec::has_magic(message.data)) {
+                RegionAuthorityUpdate update;
+                if (!RegionAuthorityUpdateCodec::decode(message.data, update) ||
+                    update.region != receiver_.region()) {
+                    ++result.authority_updates_rejected;
+                } else if (update.ownership_epoch < receiver_.ownership_epoch()) {
+                    ++result.authority_updates_rejected;
+                } else if (update.ownership_epoch == receiver_.ownership_epoch()) {
+                    ++result.authority_updates_ignored;
+                } else if (update_authority(update.region, update.ownership_epoch)) {
+                    ++result.authority_updates_applied;
+                } else {
+                    ++result.authority_updates_rejected;
+                }
+                continue;
+            }
+
             const auto status = receiver_.accept(message, apply);
             switch (status) {
             case RegionReplicationReceiveStatus::Applied:
@@ -89,6 +110,9 @@ public:
     // Must be ordered with dispatch() on the same consumer thread. A changed
     // authority invalidates pending control messages tied to the old sequence.
     bool update_authority(RegionID region, std::uint64_t ownership_epoch) {
+        if (region != receiver_.region() || ownership_epoch == 0 ||
+            ownership_epoch < receiver_.ownership_epoch()) return false;
+        if (ownership_epoch == receiver_.ownership_epoch()) return true;
         if (!receiver_.update_authority(region, ownership_epoch)) return false;
         pending_ack_.reset();
         pending_resync_.reset();
