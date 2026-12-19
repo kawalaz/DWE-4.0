@@ -179,8 +179,8 @@ int main() {
         check(server.send(client.session_id(), ChannelId::WorldSync, chunk) == SendStatus::Ok,
               "server queues delayed pre-resync delta after replacement snapshot");
     bool delayed_delta_delivered = false;
-    RegionReplicationReceiveStatus delayed_delta_status =
-        RegionReplicationReceiveStatus::PendingOrRejected;
+    ReplicationReceiveStatus delayed_delta_status =
+        ReplicationReceiveStatus::PendingOrRejected;
     check(pump_until(server, client, [&] {
         std::vector<ChannelMessage> delivered;
         client.drain_delivered(delivered);
@@ -190,7 +190,7 @@ int main() {
         }
         return delayed_delta_delivered;
     }), "client receives delayed pre-resync delta");
-    check(delayed_delta_status == RegionReplicationReceiveStatus::PendingOrRejected &&
+    check(delayed_delta_status == ReplicationReceiveStatus::PendingOrRejected &&
           receiver.last_applied_sequence() == replacement_sequence &&
           applied_batches == 3 &&
           client_world.at(entity_id.value).state.position.x == 25.0,
