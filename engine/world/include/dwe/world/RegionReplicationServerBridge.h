@@ -64,6 +64,7 @@ inline RegionReplicationPublishResult queue_region_replication_batch(
             }
 
             if (!outbox.enqueue_batch(client, priority, std::move(envelopes))) {
+                region_replication.discard_uncommitted(client, result.batch);
                 result.send.status = dwe::network::SendStatus::QueueFull;
                 return false;
             }
