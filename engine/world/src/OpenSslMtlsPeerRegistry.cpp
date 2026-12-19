@@ -104,6 +104,9 @@ bool extract_single_uri_san(X509* certificate, std::string& uri) {
         if (length <= 0 || !data) return false;
         candidate.assign(reinterpret_cast<const char*>(data), static_cast<std::size_t>(length));
         if (candidate.find('\0') != std::string::npos) return false;
+        if (std::any_of(candidate.begin(), candidate.end(), [](unsigned char ch) {
+                return ch <= 0x20 || ch >= 0x7f;
+            })) return false;
     }
     if (uri_count != 1 || candidate.empty()) return false;
     uri = std::move(candidate);
