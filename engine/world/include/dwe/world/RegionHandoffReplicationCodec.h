@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace dwe::world {
@@ -90,6 +91,8 @@ public:
             batch.despawns.size() > limits.max_despawns ||
             batch.entities.size() > std::numeric_limits<std::uint32_t>::max() ||
             batch.despawns.size() > std::numeric_limits<std::uint32_t>::max() ||
+            batch.despawns.size() > std::numeric_limits<std::size_t>::max() -
+                                        batch.entities.size() ||
             limits.max_payload_bytes < 16)
             return std::nullopt;
 
@@ -149,7 +152,9 @@ public:
         if (!get_u16(bytes, pos, reserved) || !get_u32(bytes, pos, entity_count) ||
             !get_u32(bytes, pos, despawn_count) || magic != kMagic || version != kVersion ||
             reserved8 != 0 || reserved != 0 || entity_count > limits.max_entities ||
-            despawn_count > limits.max_despawns) return false;
+            despawn_count > limits.max_despawns ||
+            despawn_count > std::numeric_limits<std::size_t>::max() - entity_count)
+            return false;
 
         constexpr std::size_t entity_bytes = 8 + 2 + 1 + 8 + 8 * 6;
         constexpr std::size_t despawn_bytes = 8;
