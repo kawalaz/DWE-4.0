@@ -270,8 +270,11 @@ private:
     std::unordered_map<std::uint64_t, dwe::core::SessionId> desired_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> authenticated_sessions_;
     std::unordered_map<std::uint64_t, dwe::core::SessionId> retiring_sessions_;
-    // Bounded by desired_peers_; stores exact pre-rotation sessions, never just ServerIDs.
+    // Bounded by desired_peers_; stores exact pre-rotation outbound sessions.
     std::unordered_map<std::uint64_t, PendingTlsRetirement> pending_tls_retirements_;
+    // Authenticated inbound sessions are keyed by exact session ID and bounded by max_peers.
+    std::unordered_map<dwe::core::SessionId, ServerID> inbound_sessions_;
+    std::unordered_map<dwe::core::SessionId, PendingTlsRetirement> pending_inbound_tls_retirements_;
     // Worker-owned diagnostics are bounded by the desired-peer limit.
     std::unordered_map<std::uint64_t, PeerDiagnostics> peer_diagnostics_;
     OutboundPeerReconnectPolicy reconnect_policy_;
