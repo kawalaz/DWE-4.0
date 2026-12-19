@@ -163,6 +163,10 @@ ControlPlaneServiceHealth ControlPlaneService::health() const {
     snapshot.pending_event_bytes = pending_event_bytes_;
     snapshot.desired_peers = published_desired_peers_;
     snapshot.active_desired_peers = published_active_desired_peers_;
+    snapshot.reconnect_attempts = published_reconnect_attempts_;
+    snapshot.successful_reauthentications = published_successful_reauthentications_;
+    snapshot.scheduled_retries = published_scheduled_retries_;
+    snapshot.peers_with_exhausted_retries = published_exhausted_retry_peers_;
     snapshot.failure_message = worker_failure_message_;
     const auto end = stopped_at_ != std::chrono::steady_clock::time_point{}
         ? stopped_at_ : std::chrono::steady_clock::now();
@@ -257,6 +261,16 @@ std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
 
 void ControlPlaneService::run() noexcept {
     bool worker_failed = false;
+    std::uint64_t reconnect_attempts = 0;
+    std::uint64_t successful_reauthentications = 0;
+    const auto publish_reconnect_health = [this, &reconnect_attempts,
+                                           &successful_reauthentications] {
+        std::lock_guard lock(mutex_);
+        published_reconnect_attempts_ = reconnect_attempts;
+        published_successful_reauthentications_ = successful_reauthentications;
+        published_scheduled_retries_ = reconnect_policy_.scheduled_retry_count();
+        published_exhausted_retry_peers_ = reconnect_policy_.exhausted_peer_count();
+    };
     try {
         for (;;) {
             std::deque<Command> commands;
@@ -429,8 +443,11 @@ void ControlPlaneService::run() noexcept {
                         desired_peers_.find(key) != desired_peers_.end()) {
                         active = desired_sessions_.emplace(key, event.session).first;
                     }
-                    if (active != desired_sessions_.end() && active->second == event.session)
+                    if (active != desired_sessions_.end() && active->second == event.session) {
+                        if (reconnect_policy_.retry_count(event.server) != 0)
+                            ++successful_reauthentications;
                         reconnect_policy_.mark_connected(event.server);
+                    }
                     continue;
                 }
                 if (active == desired_sessions_.end() || active->second != event.session)
@@ -453,6 +470,7 @@ void ControlPlaneService::run() noexcept {
                 if (desired_sessions_.find(key) != desired_sessions_.end()) continue;
                 const ServerID server{key};
                 if (!reconnect_policy_.take_due_retry(server, retry_now)) continue;
+                ++reconnect_attempts;
                 dwe::core::SessionId session = 0;
                 std::string error;
                 bool retryable = false;
@@ -465,6 +483,8 @@ void ControlPlaneService::run() noexcept {
                     reconnect_policy_.forget(server);
                 }
             }
+
+            publish_reconnect_health();
 
             if (!batch.empty()) {
                 std::vector<ControlPlaneServiceEvent> converted_batch;
@@ -528,6 +548,10 @@ void ControlPlaneService::run() noexcept {
         std::lock_guard lock(mutex_);
         published_desired_peers_ = 0;
         published_active_desired_peers_ = 0;
+        published_reconnect_attempts_ = reconnect_attempts;
+        published_successful_reauthentications_ = successful_reauthentications;
+        published_scheduled_retries_ = 0;
+        published_exhausted_retry_peers_ = 0;
         stopped_at_ = std::chrono::steady_clock::now();
         if (worker_failed)
             worker_failure_message_ =
