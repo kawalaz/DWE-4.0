@@ -35,6 +35,7 @@ bool is_would_block(int value) noexcept { return value == WSAEWOULDBLOCK; }
 bool is_connect_pending(int value) noexcept {
     return value == WSAEINPROGRESS || value == WSAEWOULDBLOCK || value == WSAEALREADY;
 }
+bool is_interrupted(int) noexcept { return false; }
 #else
 using NativeSocket = int;
 constexpr NativeSocket kInvalidSocket = -1;
@@ -42,8 +43,9 @@ NativeSocket native(int value) noexcept { return value; }
 int last_error() noexcept { return errno; }
 bool is_would_block(int value) noexcept { return value == EAGAIN || value == EWOULDBLOCK; }
 bool is_connect_pending(int value) noexcept {
-    return value == EINPROGRESS || value == EALREADY || is_would_block(value);
+    return value == EINPROGRESS || value == EALREADY || is_would_block(value) || value == EINTR;
 }
+bool is_interrupted(int value) noexcept { return value == EINTR; }
 #endif
 
 void set_error(std::string* out, const char* message) {
@@ -212,8 +214,11 @@ TcpSocketStatus TcpSocket::accept(TcpSocket& peer, std::string* peer_address,
 #else
     socklen_t length = sizeof(address);
 #endif
-    const auto accepted = ::accept(native(socket_),
-                                   reinterpret_cast<sockaddr*>(&address), &length);
+    NativeSocket accepted = kInvalidSocket;
+    do {
+        accepted = ::accept(native(socket_),
+                            reinterpret_cast<sockaddr*>(&address), &length);
+    } while (accepted == kInvalidSocket && is_interrupted(last_error()));
     if (accepted == kInvalidSocket) {
         const int code = last_error();
         if (native_error) *native_error = code;
@@ -283,8 +288,11 @@ TcpSocketStatus TcpSocket::connect(const std::string& host, std::uint16_t port,
     hints.ai_protocol = IPPROTO_TCP;
     addrinfo* addresses = nullptr;
     const std::string service = std::to_string(port);
-    if (getaddrinfo(host.c_str(), service.c_str(), &hints, &addresses) != 0 || !addresses)
+    const int resolve_result = getaddrinfo(host.c_str(), service.c_str(), &hints, &addresses);
+    if (resolve_result != 0 || !addresses) {
+        if (native_error) *native_error = resolve_result;
         return TcpSocketStatus::Error;
+    }
 
     TcpSocketStatus result = TcpSocketStatus::Error;
     for (auto* item = addresses; item; item = item->ai_next) {
@@ -338,6 +346,7 @@ TcpSocketStatus TcpSocket::finish_connect(int* native_error) {
     int code = 0;
     if (!socket_error_is_pending(native(socket_), code)) {
         if (native_error) *native_error = last_error();
+        close();
         return TcpSocketStatus::Error;
     }
     if (code == 0) {
@@ -350,11 +359,13 @@ TcpSocketStatus TcpSocket::finish_connect(int* native_error) {
         return TcpSocketStatus::InProgress;
     }
     if (native_error) *native_error = code;
+    close();
     return TcpSocketStatus::Error;
 }
 
 TcpIoResult TcpSocket::send(std::span<const std::uint8_t> bytes) {
     if (!is_open()) return {TcpSocketStatus::Error, 0, 0};
+    if (connecting_) return {TcpSocketStatus::InProgress, 0, 0};
     if (bytes.empty()) return {TcpSocketStatus::Ok, 0, 0};
 #ifdef _WIN32
     const int count = ::send(native(socket_), reinterpret_cast<const char*>(bytes.data()),
@@ -364,9 +375,12 @@ TcpIoResult TcpSocket::send(std::span<const std::uint8_t> bytes) {
         return {is_would_block(code) ? TcpSocketStatus::WouldBlock : TcpSocketStatus::Error, 0, code};
     }
 #else
-    const auto count = ::send(native(socket_), bytes.data(),
-                              std::min<std::size_t>(bytes.size(), static_cast<std::size_t>(SSIZE_MAX)),
-                              MSG_NOSIGNAL);
+    ssize_t count = -1;
+    do {
+        count = ::send(native(socket_), bytes.data(),
+                       std::min<std::size_t>(bytes.size(), static_cast<std::size_t>(SSIZE_MAX)),
+                       MSG_NOSIGNAL);
+    } while (count < 0 && is_interrupted(last_error()));
     if (count < 0) {
         const int code = last_error();
         return {is_would_block(code) ? TcpSocketStatus::WouldBlock : TcpSocketStatus::Error, 0, code};
@@ -378,6 +392,7 @@ TcpIoResult TcpSocket::send(std::span<const std::uint8_t> bytes) {
 
 TcpIoResult TcpSocket::receive(std::span<std::uint8_t> bytes) {
     if (!is_open()) return {TcpSocketStatus::Error, 0, 0};
+    if (connecting_) return {TcpSocketStatus::InProgress, 0, 0};
     if (bytes.empty()) return {TcpSocketStatus::Ok, 0, 0};
 #ifdef _WIN32
     const int count = ::recv(native(socket_), reinterpret_cast<char*>(bytes.data()),
@@ -387,8 +402,11 @@ TcpIoResult TcpSocket::receive(std::span<std::uint8_t> bytes) {
         return {is_would_block(code) ? TcpSocketStatus::WouldBlock : TcpSocketStatus::Error, 0, code};
     }
 #else
-    const auto count = ::recv(native(socket_), bytes.data(),
-                              std::min<std::size_t>(bytes.size(), static_cast<std::size_t>(SSIZE_MAX)), 0);
+    ssize_t count = -1;
+    do {
+        count = ::recv(native(socket_), bytes.data(),
+                       std::min<std::size_t>(bytes.size(), static_cast<std::size_t>(SSIZE_MAX)), 0);
+    } while (count < 0 && is_interrupted(last_error()));
     if (count < 0) {
         const int code = last_error();
         return {is_would_block(code) ? TcpSocketStatus::WouldBlock : TcpSocketStatus::Error, 0, code};
