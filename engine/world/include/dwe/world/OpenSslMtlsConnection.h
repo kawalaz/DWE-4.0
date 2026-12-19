@@ -20,6 +20,8 @@ struct MtlsIoResult {
     std::size_t bytes{0};
     int ssl_error{0};
     int native_error{0};
+    unsigned long openssl_error{0};
+    long certificate_verify_result{X509_V_OK};
 };
 
 // Owns one already-connected non-blocking TCP socket and its SSL session.
