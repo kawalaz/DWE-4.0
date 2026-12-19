@@ -18,6 +18,9 @@ struct OpenSslMtlsConfig {
     std::string certificate_chain_file;
     std::string private_key_file;
     std::string trust_bundle_file;
+    // Optional PEM CRL bundle. When set, every certificate in the verified chain
+    // must pass CRL checking; a missing/unavailable CRL fails verification closed.
+    std::string revocation_list_file;
     int minimum_tls_version{TLS1_2_VERSION};
     int verify_depth{6};
 };
