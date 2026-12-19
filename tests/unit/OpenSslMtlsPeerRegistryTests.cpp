@@ -560,6 +560,7 @@ int main() {
                 check(service_manager->listen("127.0.0.1", 0, 16, &service_error) &&
                       service_manager->listening_port() != 0,
                       "configure service listener before starting its I/O thread");
+                const auto service_port = service_manager->listening_port();
 
                 ControlPlaneService service(std::move(service_manager));
                 check(service.start(), "start supervised control-plane service");
@@ -569,16 +570,90 @@ int main() {
                     service_identities, service_plane_limits);
                 dwe::core::SessionId client_session = 0;
                 check(client_manager.connect_peer(
-                          "127.0.0.1", service_registry.size() == 9999 ? 0 :
-                              service_plane_limits.max_peers, ServerID{10},
-                          "localhost", &client_session, &service_error) == false,
-                      "reject an invalid service endpoint without affecting the worker");
+                          "127.0.0.1", service_port, ServerID{10},
+                          "localhost", &client_session, &service_error) &&
+                      client_session != 0,
+                      "dial the service listener using outbound mTLS");
 
-                // Obtain the listener port from a separately retained listener owner:
-                // the service manager intentionally has no public mutable manager access.
+                std::vector<ControlPlaneEvent> client_events;
+                bool client_authenticated = false;
+                bool service_authenticated = false;
+                dwe::core::SessionId service_session = 0;
+                for (int attempt = 0; attempt < 10000 &&
+                     (!client_authenticated || !service_authenticated); ++attempt) {
+                    client_events.clear();
+                    client_manager.poll(client_events);
+                    for (const auto& event : client_events) {
+                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
+                            event.session == client_session &&
+                            event.server == ServerID{10})
+                            client_authenticated = true;
+                    }
+                    const auto service_events = service.drain_events(128);
+                    for (const auto& event : service_events) {
+                        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated &&
+                            event.server == ServerID{10}) {
+                            service_authenticated = true;
+                            service_session = event.session;
+                        }
+                    }
+                    if (!client_authenticated || !service_authenticated)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(client_authenticated && service_authenticated &&
+                      service_session != 0 && service_registry.size() == 1,
+                      "service worker authenticates and registers the remote mTLS peer");
+
+                const ServerControlFrame client_frame{
+                    ServerControlFrameKind::Status, {0x51, 0x52, 0x53}};
+                check(client_manager.queue(client_session, client_frame),
+                      "queue client frame for supervised service");
+                bool service_received = false;
+                for (int attempt = 0; attempt < 4000 && !service_received; ++attempt) {
+                    client_events.clear();
+                    client_manager.poll(client_events);
+                    const auto service_events = service.drain_events(128);
+                    for (const auto& event : service_events) {
+                        if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
+                            event.session == service_session &&
+                            event.server == ServerID{10} &&
+                            event.frame.kind == client_frame.kind &&
+                            event.frame.payload == client_frame.payload)
+                            service_received = true;
+                    }
+                    if (!service_received)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(service_received,
+                      "service forwards authenticated inbound DWSC frames to its event queue");
+
+                const ServerControlFrame service_frame{
+                    ServerControlFrameKind::Heartbeat, {0x61, 0x62}};
+                check(service.queue(service_session, service_frame),
+                      "accept outbound frame command on supervised service");
+                bool client_received = false;
+                for (int attempt = 0; attempt < 4000 && !client_received; ++attempt) {
+                    client_events.clear();
+                    client_manager.poll(client_events);
+                    for (const auto& event : client_events) {
+                        if (event.kind == ControlPlaneEventKind::FrameReceived &&
+                            event.session == client_session &&
+                            event.server == ServerID{10} &&
+                            event.frame.kind == service_frame.kind &&
+                            event.frame.payload == service_frame.payload)
+                            client_received = true;
+                    }
+                    (void)service.drain_events(128);
+                    if (!client_received)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                check(client_received,
+                      "service sends queued DWSC frames over the authenticated mTLS session");
+
+                client_manager.close();
                 service.stop();
                 check(!service.running() && service_registry.size() == 0,
-                      "service shutdown closes its listener and leaves no peer identities");
+                      "service shutdown joins its worker and clears peer identities");
             }
 
             // Exercise a manager-initiated non-blocking TCP dial followed by client-side mTLS.
