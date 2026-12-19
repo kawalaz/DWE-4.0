@@ -45,9 +45,9 @@ struct ControlPlanePollResult {
     std::size_t rejected{0};
 };
 
-// Server-side TCP listener and bounded multi-peer mTLS control-plane owner.
+// Bounded multi-peer mTLS control-plane owner with optional inbound listener and outbound dialing.
 // All methods are serialized on one dedicated control-plane I/O thread; never call
-// poll/queue/close from the world simulation thread. The SSL_CTX, registry and
+// poll/queue/close from the world simulation thread. Both SSL_CTX pointers, registry and
 // identity map are caller-owned and must outlive this object.
 class OpenSslMtlsControlPlane {
 public:
