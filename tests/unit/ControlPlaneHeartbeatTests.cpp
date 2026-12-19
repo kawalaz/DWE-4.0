@@ -51,6 +51,8 @@ int main() {
     dwe::world::ServerControlFrame pong;
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::PongRequired,
           "incoming ping requests a pong");
+    check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::Invalid,
+          "replayed ping sequence is rejected");
     check(pong.kind == dwe::world::ServerControlFrameKind::Heartbeat &&
           pong.payload.size() == 9 && pong.payload[0] == 1,
           "pong has bounded fixed-size payload");
