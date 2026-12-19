@@ -503,3 +503,13 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added policy unit coverage for the finite default retry budget.
 - `ControlPlaneServiceLimits::max_desired_peer_bytes` defaults to 1 MiB and bounds retained endpoint host/name capacities plus map-entry storage, independently of the transient command queue.
 - Added service unit coverage for rejection when desired endpoint memory exceeds that budget.
+
+
+### Explicit desired-peer removal (2026-12-19)
+- Added `OpenSslMtlsControlPlane::close_peer(session)` for administrative session closure without reporting an unexpected disconnect.
+- Added bounded `RemovePeerCommand` and asynchronous `ControlPlaneService::remove_peer(ServerID)`.
+- Successful removal deletes the retained desired endpoint, updates endpoint-byte accounting, forgets reconnect/backoff state, closes the active session if present, and emits `PeerRemoved`. Unknown peers emit `CommandRejected`; an empty ServerID is rejected before queueing.
+- Removal cancels both active sessions and pending scheduled retries, without shutting down the whole control-plane service.
+- Added service unit coverage for invalid/unknown peer removal and loopback mTLS integration coverage for closing an authenticated peer, registry cleanup, and absence of automatic reauthentication after removal.
+- Updated architecture docs to clarify that reconnect policy belongs to the service; the host remains responsible for event consumption, operational health monitoring, config reload, and coordinated shutdown.
+- Exact-head CI is pending; no local build was run.
