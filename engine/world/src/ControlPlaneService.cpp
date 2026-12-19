@@ -19,7 +19,7 @@ bool ControlPlaneService::start() {
     std::lock_guard lock(mutex_);
     const auto poll_events = plane_limits_.max_events_per_poll;
     const auto peers = plane_limits_.max_peers;
-    if (started_ || stopping_ || stopped_ || !control_plane_ ||
+    if (started_ || stopping_ || stopped_ || worker_exited_ || !control_plane_ ||
         service_limits_.command_capacity == 0 ||
         service_limits_.poll_interval.count() <= 0 ||
         peers > (std::numeric_limits<std::size_t>::max() - poll_events) / 2) {
@@ -46,27 +46,32 @@ void ControlPlaneService::stop() noexcept {
     std::lock_guard stop_lock(stop_mutex_);
     {
         std::lock_guard lock(mutex_);
-        if (!started_) return;
-        stopping_ = true;
+        if (stopped_) {
+            // Still join below if the worker exited independently.
+        } else {
+            stopping_ = true;
+        }
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
-    std::lock_guard lock(mutex_);
-    started_ = false;
-    stopping_ = false;
-    stopped_ = true;
-    commands_.clear();
+    {
+        std::lock_guard lock(mutex_);
+        started_ = false;
+        stopping_ = false;
+        stopped_ = true;
+        commands_.clear();
+    }
 }
 
 bool ControlPlaneService::running() const noexcept {
     std::lock_guard lock(mutex_);
-    return started_ && !stopping_;
+    return started_ && !stopping_ && !worker_exited_;
 }
 
 bool ControlPlaneService::push_command(Command command) {
     {
         std::lock_guard lock(mutex_);
-        if (!started_ || stopping_ ||
+        if (!started_ || stopping_ || stopped_ || worker_exited_ ||
             commands_.size() >= service_limits_.command_capacity) return false;
         commands_.push_back(std::move(command));
     }
@@ -102,6 +107,7 @@ std::vector<ControlPlaneServiceEvent> ControlPlaneService::drain_events(
 }
 
 void ControlPlaneService::run() noexcept {
+    bool worker_failed = false;
     try {
         for (;;) {
             std::deque<Command> commands;
@@ -177,15 +183,26 @@ void ControlPlaneService::run() noexcept {
             }
         }
     } catch (...) {
-        // Keep the noexcept worker boundary: a failed manager operation terminates
-        // the service rather than allowing an exception to escape the thread entry.
+        worker_failed = true;
     }
 
     try {
         control_plane_->close();
     } catch (...) {
-        // Destruction must not propagate from the worker thread.
+        worker_failed = true;
     }
+
+    {
+        std::lock_guard lock(mutex_);
+        if (worker_failed && events_.size() < service_limits_.event_capacity) {
+            ControlPlaneServiceEvent failure;
+            failure.kind = ControlPlaneServiceEventKind::WorkerFailed;
+            failure.message = "control-plane I/O worker stopped after an internal exception";
+            events_.push_back(std::move(failure));
+        }
+        worker_exited_ = true;
+    }
+    wake_.notify_all();
 }
 
 } // namespace dwe::world
