@@ -597,7 +597,8 @@ int main() {
                 for (int attempt = 0; attempt < 10000 &&
                      (!client_authenticated || !service_authenticated); ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
+                    client_manager.poll(client_events);
+                    answer_service_heartbeats();
                     for (const auto& event : client_events) {
                         if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
                             event.session == client_session &&
@@ -626,7 +627,8 @@ int main() {
                 bool service_received = false;
                 for (int attempt = 0; attempt < 4000 && !service_received; ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
+                    client_manager.poll(client_events);
+                    answer_service_heartbeats();
                     const auto service_events = service.drain_events(128);
                     for (const auto& event : service_events) {
                         if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
@@ -649,7 +651,8 @@ int main() {
                 bool client_received = false;
                 for (int attempt = 0; attempt < 4000 && !client_received; ++attempt) {
                     client_events.clear();
-                    client_manager.poll(client_events);\n                    answer_service_heartbeats();
+                    client_manager.poll(client_events);
+                    answer_service_heartbeats();
                     for (const auto& event : client_events) {
                         if (event.kind == ControlPlaneEventKind::FrameReceived &&
                             event.session == client_session &&
