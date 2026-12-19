@@ -545,3 +545,10 @@ This section supersedes earlier current-state snapshots above. Historical sectio
 - Added policy gauge tests and service health zero/terminal-state assertions. Architecture docs now define metric semantics.
 - CI for the health snapshot implementation/test/docs commits failed only in the mTLS OpenSSL job because of the `started_` lifecycle mismatch; GCC, Clang, MSVC and ASAN passed. The lifecycle correction is committed as `745dc...`. The reconnect-metrics implementation and tests/docs follow in commits `e9706eab`, `19ba29a9`, `ed90f34c`, `557592cb`, `2caf8430`, and `fe7c28cd`.
 - Exact-head CI for the correction and reconnect metrics is pending. No local build was run. No PR or merge was created; master was not changed.
+
+
+### Reconnect metrics integration verification coverage (2026-12-19)
+- Added explicit `<cstddef>` include for reconnect policy gauge return types.
+- Extended the real loopback mTLS reconnect integration test: after authenticated disconnect it asserts one currently scheduled retry and zero dispatched retry attempts; after redial/reauthentication it asserts one retry dial, one successful reauthentication, and zero scheduled/exhausted peers.
+- Commits: `da34f2e06b8350472b89da7d31626725d7b3aac6`, `e5151c7e002752f912a3cf8239937104ca121dd8`.
+- CI for these changes and the exact branch HEAD still needs verification. No local build was run. No PR or merge was created; master was not changed.
