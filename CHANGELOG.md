@@ -1,3 +1,9 @@
+## 0.5.9 - Fair Multi-client Dispatch
+
+- Added a stable round-robin `ReplicationOutbox::dispatch_all` scheduler with per-client and total packet budgets.
+- A transport rejection stops only the affected client's turn; other clients continue to receive dispatch opportunities.
+- Added regression coverage for slow-client isolation, retained failed packets and round-robin service order.
+
 ## 0.5.8 - Per-client Backpressure and Outbox Telemetry
 
 - Connected `ReplicationOutbox` enqueue, successful dispatch, and rejected-send retry events to optional per-client `ReplicationLoadMetrics` telemetry.
