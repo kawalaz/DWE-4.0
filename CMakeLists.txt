@@ -75,6 +75,7 @@ if(DWE_WITH_MTLS)
     find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS SSL Crypto)
     add_library(dwe_mtls
         engine/world/src/OpenSslMtlsPeerRegistry.cpp
+        engine/world/src/OpenSslMtlsConnection.cpp
     )
     target_include_directories(dwe_mtls PUBLIC engine/world/include)
     target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto)
