@@ -2,12 +2,15 @@
 #include "dwe/world/OpenSslMtlsConnection.h"
 #include "dwe/world/ServerControlFrame.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <openssl/ec.h>
 #include <openssl/pem.h>
