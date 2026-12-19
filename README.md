@@ -237,7 +237,7 @@ not. See `docs/decisions/ADR-0004-gns-adapter.md`.
 
 ## Per-client backpressure telemetry (0.5.8)
 
-`ReplicationOutbox::configure` accepts an optional `ReplicationLoadMetrics*`. With it attached, queue admission, accepted transport dispatch and rejected-send retries update that client's backlog and retry counters. A failed send keeps the packet queued and does not consume byte tokens. The outbox keeps client queues and rate budgets independent; the host schedules each client's dispatch separately. This does not yet provide automatic throttling decisions from the slow-client classifier or WAN congestion control.
+`ReplicationOutbox::configure` accepts an optional `ReplicationLoadMetrics*`. With it attached, queue admission, accepted transport dispatch and rejected-send retries update that client's backlog and retry counters. A failed send keeps the packet queued and does not consume byte tokens. The outbox keeps client queues and rate budgets independent; the host schedules each client's dispatch separately. Enable `set_slow_client_backpressure` to defer new Normal/Low batches for a slow client while preserving Critical/High admission. The caller must retry deferred batches. This is not WAN congestion control.
 
 ## Next
 
