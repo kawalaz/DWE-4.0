@@ -93,7 +93,7 @@ bool ControlPlaneService::push_command(Command command) {
 
         std::lock_guard lock(mutex_);
         if (!started_ || stopping_ || stopped_ || worker_exited_ ||
-            commands_.size() >= service_limits_.command_capacity ||
+            pending_command_count_ >= service_limits_.command_capacity ||
             bytes > service_limits_.max_command_bytes ||
             pending_command_bytes_ > service_limits_.max_command_bytes - bytes)
             return false;
