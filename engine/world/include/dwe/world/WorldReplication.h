@@ -42,7 +42,8 @@ private:
  std::int64_t to_cell(double value)const{
   if(!std::isfinite(value))throw std::invalid_argument("world position must be finite");
   const long double cell=std::floor(static_cast<long double>(value)/static_cast<long double>(size_));
-  if(cell<static_cast<long double>(std::numeric_limits<std::int64_t>::min())||cell>static_cast<long double>(std::numeric_limits<std::int64_t>::max()))
+  const long double signed_limit=std::ldexp(1.0L,63);
+  if(cell < -signed_limit || cell >= signed_limit)
    throw std::out_of_range("world position exceeds cell coordinate range");
   return static_cast<std::int64_t>(cell);
  }
