@@ -936,3 +936,33 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
   was run.
 - Branch: `feature/mtls-control-plane-service`. No PR or merge was created and
   `master` remains untouched.
+
+## 2026-12-19 update — region replication client dispatcher
+
+- Added `RegionReplicationClientDispatcher.h`, a host-facing adapter that drains
+  `ClientConnection::drain_delivered()`, routes `WorldSync` through the region/epoch
+  receiver, applies complete batches via the caller's atomic callback, and queues
+  application ACK and resync messages on `Control`.
+- Non-WorldSync messages are returned in `unhandled_messages` so the dispatcher does
+  not silently consume gameplay or other application traffic.
+- ACK/resync messages refused by the client send queue remain pending for retry;
+  `flush_pending_control()` retries them. Host should call `expire()` regularly.
+- Added `tests/integration/RegionReplicationClientDispatcherTests.cpp` for authenticated
+  loopback UDP coverage of snapshot application, ACK delivery, initial-delta resync,
+  wrong-region rejection and authority epoch reset. Registered it in root CMake as
+  `dwe_region_replication_client_dispatcher_tests`.
+- Documented dispatch ownership and concurrency in
+  `docs/architecture/world-replication.md`: `dispatch()`, `update_authority()` and
+  `expire()` must run on one serialized client/world consumer thread. Trusted authority
+  state remains the host's responsibility; batches must be applied atomically.
+- This adapter does not own the connection, subscribe to leases, or automatically hook
+  a production game host. Non-WorldSync messages must still be handled by the host.
+- Commits in this step: `f9e33667d75b1606e6fd6fbe4e7fe23e80e9e44d` (dispatcher),
+  `41c4734ae832cb91c8b8da094a31230a16f708d7` (integration test),
+  `621f09cf8f833969df143269282df2cfdf989913` (CMake),
+  `ce53d4f57a46745a5fcadaa78c16fdb6947eacfd` and
+  `1b507d0ba18cf206f80c5e205a3b95b108945e3d` (explicit includes), and
+  `6de3da7ee8bffbf0ea47370f3d0a67898d60d9f1` (architecture documentation).
+- Exact-head CI is pending; no local build was run. Branch remains
+  `feature/mtls-control-plane-service`; no PR or merge was created and `master`
+  remains untouched.
