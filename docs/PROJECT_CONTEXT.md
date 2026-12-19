@@ -797,3 +797,6 @@ Design constraints:
 - Adds helpers to encode/decode the DWHT `FinalDelta` payload, including its 64-bit sequence prefix, so a host can construct a `ReplicationBatch` for `RegionHandoffCoordinator::apply_final_delta`.
 - Extended dispatcher unit tests with round-trip, malformed/trailing data, duplicate collision and non-finite state cases.
 - Still not wired into the coordinator; no authority or world mutation occurs in the codec. Next: use the codec from a host-owned per-transfer state machine and connect callbacks to the coordinator after defining cross-process authority fencing and target staging contracts.
+
+
+- Final-delta payload helper now enforces the actual DWHT single-frame budget and rejects oversized encoded batches instead of allowing a later transport encode failure. The raw delta codec can serialize larger bounded batches, but fragmented final-delta delivery is not implemented; snapshot chunking must not be mistaken for delta fragmentation.
