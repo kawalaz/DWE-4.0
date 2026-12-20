@@ -486,6 +486,12 @@ int main() {
     const auto admission_deadline =
         PlayerReconnectWorldThreadAdmission::Clock::now() + 30s;
 
+    check(world_admission.admit(
+              reconnect_request,
+              PlayerReconnectWorldThreadAdmission::Clock::now() - 1ms) ==
+              PlayerReconnectAdmissionStatus::Expired,
+          "world-thread admission rejects expired queued work");
+
     auto stale_epoch_request = reconnect_request;
     stale_epoch_request.request_id = 7000;
     stale_epoch_request.ownership_epoch = reconnect_plan.ownership_epoch - 1;
@@ -508,6 +514,9 @@ int main() {
           "world-thread handler provisions and admits the fresh authenticated gameplay session");
     check(world_admission.active_count() == 1,
           "successful reconnect is tracked as active on the world thread");
+    check(world_admission.admit(reconnect_request, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::AlreadyActive,
+          "duplicate world-thread admission cannot create a second active player session");
 
     ReplicationClientReceiver reconnect_receiver(reconnect_client.session_id());
     std::unordered_map<std::uint64_t, ReplicatedEntity> reconnected_world;
