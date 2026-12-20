@@ -241,6 +241,7 @@ int main() {
         gameplay_server, replication_manager, entity_registry, spatial_grid);
     dwe::world::RegionReplicationInterestRegistry interests;
     constexpr dwe::world::ClientID gameplay_client_id{501};
+    int retired_bindings = 0;
     dwe::world::PlayerReconnectWorldThreadAdmission world_admission(
         {2}, resolver, admission, replication, interests,
         [&](const PlayerReconnectControlMessage& queued_request,
@@ -252,7 +253,7 @@ int main() {
                        {0, 0, 0}, 500};
             return dwe::world::PlayerReconnectProvisionStatus::Ready;
         },
-        [](const dwe::world::PlayerReconnectGameplayBinding&) {},
+        [&](const dwe::world::PlayerReconnectGameplayBinding&) { ++retired_bindings; },
         verifier, [] { return std::uint64_t{1005}; });
     const auto admission_result = world_admission.admit(
         world_queue.front(), credential_queue.front(),
@@ -284,20 +285,43 @@ int main() {
     check(wire_frames.size() == 1,
           "target response is captured separately from the origin's outbound request queue");
 
-    check(world_admission.remove(request.player),
+    check(world_admission.remove(request.player) && retired_bindings == 1,
           "world-thread cleanup retires the admitted gameplay binding");
 
+    // Queue a valid request first, then revoke its issuer before the world
+    // thread consumes it. Dispatcher verification alone must not authorize admission.
     auto revoked_request = request;
     revoked_request.request_id = 7002;
     check(origin.send_request(77, revoked_request),
-          "origin can produce a second signed request before key revocation");
+          "origin signs a second request before key revocation");
     received.frame = wire_frames.back();
+    check(receiver.consume(received) == PlayerReconnectDispatchResult::RequestQueued &&
+          world_queue.size() == 2 && credential_queue.size() == 2,
+          "target dispatcher queues the second valid signed request");
+
     check(verifier.revoke(ServerID{44}, "issuer-key"),
-          "target revokes the issuer key");
-    const auto queued_before_revocation = world_queue.size();
+          "target revokes the issuer key after dispatcher queueing");
+    const auto revoked_admission = world_admission.admit(
+        world_queue.back(), credential_queue.back(),
+        PlayerReconnectWorldThreadAdmission::Clock::now() +
+            std::chrono::seconds(5));
+    check(revoked_admission ==
+              PlayerReconnectAdmissionStatus::CredentialRejected &&
+          replication.client_count() == 0 &&
+          interests.client_count(RegionID{20}) == 0 &&
+          world_admission.active_count() == 0,
+          "world thread re-verifies and rejects a queued credential revoked after dispatch");
+    check(retired_bindings == 2,
+          "world thread retires the provisioned gameplay binding when re-verification fails");
+
+    auto post_revocation_request = request;
+    post_revocation_request.request_id = 7003;
+    check(origin.send_request(77, post_revocation_request),
+          "origin can still produce a signed request after local key revocation");
+    received.frame = wire_frames.back();
     check(receiver.consume(received) == PlayerReconnectDispatchResult::RequestRejected &&
-          world_queue.size() == queued_before_revocation,
-          "target dispatcher rejects credentials signed by a revoked key");
+          world_queue.size() == 2 && credential_queue.size() == 2,
+          "target dispatcher rejects new credentials signed by the revoked key");
     gameplay_client.disconnect();
     const auto gameplay_close_deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(2);

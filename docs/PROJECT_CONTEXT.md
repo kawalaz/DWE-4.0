@@ -1480,3 +1480,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The integration now exercises origin-side signing, authenticated control-peer binding, v2 frame transport/decode, dispatcher signature verification and queue admission, then world-thread re-verification and authority-guarded gameplay admission with a distinct authenticated gameplay session.
 - It verifies modified signatures are rejected before dispatcher queueing and that revoking the issuer key prevents a subsequent signed request from entering the queue.
 - The target is registered only under `DWE_WITH_MTLS` and links `dwe_mtls`; existing non-OpenSSL builds remain unchanged. The fixture still uses the established loopback gameplay transport and host provisioning callback, so it does not claim to implement production key distribution or the host's real account/session service.
+
+
+### OpenSSL two-server reconnect revocation-race coverage — 2026-12-20
+- Extended the real-Ed25519 two-server integration test to queue a valid DWRC v2 request at the target dispatcher, revoke the issuer key after enqueue, and then attempt world-thread admission with the queued immutable request/credential.
+- The world-thread re-verification must return `CredentialRejected`, retire the provisioned gameplay binding, and leave replication, region-interest and active-player registries empty.
+- A subsequent request signed by the now-revoked key is also rejected by the dispatcher before it can enter the queue. This explicitly tests revocation between the dispatcher and world-thread trust boundaries, not only revocation before dispatch.
+- The DWRC v2 codec places the 64-byte signature at the end of the frame; the existing `payload.back() ^= 0x01` mutation therefore changes a signature byte and exercises real signature rejection.
+- Exact-head CI is required before this coverage is considered verified. No local build was run. No PR or merge; `master` remains untouched.
