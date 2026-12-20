@@ -504,7 +504,14 @@ int main() {
 
     const auto reconnect_ack = reconnect_receiver.acknowledgement();
     check(reconnect_ack.has_value(), "reconnected client exposes fresh snapshot ACK");
-    const auto reconnect_ack_wire = ReplicationControlCodec::encode(*reconnect_ack);
+    // The host binds the receiver to the authoritative reconnect plan. The
+    // unscoped receiver emits a sequence-only ACK, so stamp the trusted current
+    // region/epoch before encoding the region-scoped DWRA v2 control.
+    auto scoped_reconnect_ack = *reconnect_ack;
+    scoped_reconnect_ack.region = reconnect_plan.region;
+    scoped_reconnect_ack.ownership_epoch = reconnect_plan.ownership_epoch;
+    const auto reconnect_ack_wire =
+        ReplicationControlCodec::encode(scoped_reconnect_ack);
     check(reconnect_client.send(ChannelId::Control, reconnect_ack_wire) == SendStatus::Ok,
           "reconnected client queues fresh snapshot ACK");
     check(pump_until(server, reconnect_client, [&] {
