@@ -1608,3 +1608,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The client now proves a real mTLS-authenticated peer and encrypted request/response exchange, rotates its client TLS context, waits through a short configured grace period, and requires `PeerRetirementStarted` to identify the exact authenticated session and expected remote `ServerID{10}`.
 - The target remains a separate OS process, so the regression exercises the real socket/TLS handshake and service worker/event-queue boundary.
 - The test validates retirement initiation propagation; reconnect-after-rotation and inbound/server-context rotation remain separate follow-up coverage.
+
+
+### TLS rotation reconnect integration regression (2026-12-20)
+- Expanded the separate-process OpenSSL mTLS test to keep the target listener alive across the first authenticated peer's graceful retirement.
+- The service-side client now verifies that rotation emits the exact old-session `PeerRetirementStarted`, the old session is retired, and the desired peer automatically reconnects as a distinct authenticated session.
+- The replacement session must successfully exchange a second application status frame with the separate server process. The server requires two authenticated sessions, two ping frames, and clean disconnect of both sessions.
+- This covers outbound client-context rotation and automatic reauthentication. Inbound server-context rotation remains separate coverage.

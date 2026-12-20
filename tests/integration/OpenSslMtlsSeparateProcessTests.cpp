@@ -133,29 +133,34 @@ int run_server(const char* ca, const char* cert, const char* key,
         port_out << manager.listening_port() << std::endl;
     }
 
-    bool got_ping = false;
-    bool queued_pong = false;
-    bool disconnected = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while (std::chrono::steady_clock::now() < deadline && !disconnected) {
+    std::size_t authenticated_sessions = 0;
+    std::size_t received_pings = 0;
+    std::size_t disconnected_sessions = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    while (std::chrono::steady_clock::now() < deadline &&
+           disconnected_sessions < 2) {
         std::vector<ControlPlaneEvent> events;
         manager.poll(events);
         for (const auto& event : events) {
-            if (event.kind == ControlPlaneEventKind::PeerAuthenticated &&
-                event.server != ServerID{11}) return 14;
+            if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
+                if (event.server != ServerID{11}) return 14;
+                ++authenticated_sessions;
+            }
             if (event.kind == ControlPlaneEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x49, 0x4e, 0x47}) {
-                got_ping = true;
-                queued_pong = manager.queue(event.session, {
-                    ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}});
-                if (!queued_pong) return 15;
+                ++received_pings;
+                if (!manager.queue(event.session, {
+                        ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
+                    return 15;
             }
-            if (event.kind == ControlPlaneEventKind::PeerDisconnected) disconnected = true;
+            if (event.kind == ControlPlaneEventKind::PeerDisconnected)
+                ++disconnected_sessions;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return got_ping && queued_pong && disconnected && registry.size() == 0 ? 0 : 16;
+    return authenticated_sessions >= 2 && received_pings >= 2 &&
+        disconnected_sessions >= 2 && registry.size() == 0 ? 0 : 16;
 }
 
 int run_client(const char* ca, const char* cert, const char* key,
@@ -205,15 +210,18 @@ int run_client(const char* ca, const char* cert, const char* key,
         return 24;
     }
 
-    dwe::core::SessionId session = 0;
-    bool authenticated = false;
-    bool sent_ping = false;
-    bool got_pong = false;
+    dwe::core::SessionId first_session = 0;
+    dwe::core::SessionId replacement_session = 0;
+    bool first_authenticated = false;
+    bool replacement_authenticated = false;
+    bool first_ping_sent = false;
+    bool replacement_ping_sent = false;
+    std::size_t pong_count = 0;
+    bool rotation_requested = false;
     bool rotation_completed = false;
-    bool retirement_started = false;
     bool retirement_event_exact = false;
-    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while (std::chrono::steady_clock::now() < stop && !retirement_started) {
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
+    while (std::chrono::steady_clock::now() < stop && !replacement_authenticated) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerConnectFailed) {
                 service.stop();
@@ -224,36 +232,42 @@ int run_client(const char* ca, const char* cert, const char* key,
                     service.stop();
                     return 26;
                 }
-                session = event.session;
-                authenticated = session != 0 &&
-                    service.authenticated_peer(session).has_value();
+                if (!first_authenticated) {
+                    first_session = event.session;
+                    first_authenticated = first_session != 0 &&
+                        service.authenticated_peer(first_session).has_value();
+                } else if (event.session != first_session) {
+                    replacement_session = event.session;
+                    replacement_authenticated = replacement_session != 0 &&
+                        service.authenticated_peer(replacement_session).has_value();
+                }
             }
             if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
-                event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47}) {
-                got_pong = true;
-            }
+                event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47})
+                ++pong_count;
+
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
                 event.message.find("scheduled graceful retirement of 1 authenticated outbound") !=
                     std::string::npos)
                 rotation_completed = true;
+
             if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
-                retirement_started = true;
-                retirement_event_exact = event.session == session &&
-                    event.server == ServerID{10} && session != 0;
+                retirement_event_exact = event.session == first_session &&
+                    event.server == ServerID{10} && first_session != 0;
             }
         }
 
-        if (authenticated && !sent_ping) {
-            sent_ping = service.queue(session, {
+        if (first_authenticated && !first_ping_sent) {
+            first_ping_sent = service.queue(first_session, {
                 ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
-            if (!sent_ping) {
+            if (!first_ping_sent) {
                 service.stop();
                 return 27;
             }
         }
 
-        if (got_pong && !rotation_completed) {
+        if (pong_count >= 1 && !rotation_requested) {
             SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
             if (!replacement || !configure_client(replacement)) {
                 SSL_CTX_free(replacement);
@@ -266,16 +280,26 @@ int run_client(const char* ca, const char* cert, const char* key,
                 service.stop();
                 return 29;
             }
-            // Prevent repeated rotation requests while waiting for the worker event.
-            rotation_completed = false;
-            got_pong = false;
+            rotation_requested = true;
+        }
+
+        if (replacement_authenticated && !replacement_ping_sent) {
+            replacement_ping_sent = service.queue(replacement_session, {
+                ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
+            if (!replacement_ping_sent) {
+                service.stop();
+                return 30;
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
+    const bool success = first_authenticated && first_ping_sent &&
+        pong_count >= 1 && rotation_requested && rotation_completed &&
+        retirement_event_exact && replacement_authenticated &&
+        replacement_session != first_session && replacement_ping_sent;
     service.stop();
-    return authenticated && sent_ping && rotation_completed &&
-        retirement_started && retirement_event_exact ? 0 : 30;
+    return success ? 0 : 31;
 }
 
 #if defined(_WIN32)
