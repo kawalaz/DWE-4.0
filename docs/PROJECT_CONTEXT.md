@@ -1490,6 +1490,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-head CI is required before this coverage is considered verified. No local build was run. No PR or merge; `master` remains untouched.
 
 
+### Reconnect dispatcher cross-thread state synchronization — 2026-12-20
+- Added a dispatcher state mutex covering peer bindings, replay-deduplication records, expiry, response validation, and public counters.
+- consume, respond, and explicit expire now serialize access to shared state. This closes the data race between control-plane event consumption and world-thread response handling.
+- Dispatcher callbacks must not synchronously re-enter the dispatcher; enqueue remains limited to immutable work handoff and world-thread admission still re-resolves authority.
+- Added a concurrent unit stress case that races duplicate request consumption against world-thread response validation. The test transport callback is separately synchronized in the fixture.
+- Exact-head CI is required; no local build was run. No PR or merge; master remains untouched.
+
+
 ### Multi-requester reconnect dispatch isolation — 2026-12-20
 - Extended the dispatcher test fixture with a second authenticated requester server and a separate player assignment.
 - Interleaved requests are consumed on the dispatcher's documented single serialized consumer: the same `request_id` from a different authenticated requester is independently admitted, while replay protection remains scoped to `(authenticated requester, request_id)`.

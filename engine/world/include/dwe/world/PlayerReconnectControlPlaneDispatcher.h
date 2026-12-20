@@ -12,6 +12,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
@@ -43,10 +44,11 @@ enum class PlayerReconnectRejectReason : std::uint8_t {
     Expired = 7
 };
 
-// Consumes immutable control-plane events on one serialized consumer thread.
-// The callback MUST enqueue the immutable request/plan for later world-thread work;
-// it must not create sessions or mutate world state here. The world-thread handler
-// must re-run PlayerReconnectResolver immediately before admitting a new player session.
+// Serializes dispatcher state across the control-plane consumer and world-thread
+// response path. Callbacks must not re-enter this dispatcher.
+// The enqueue callback MUST enqueue immutable work for later world-thread processing;
+// it must not create sessions or mutate world state here. The world-thread handler must
+// re-run PlayerReconnectResolver immediately before admitting a new player session.
 class PlayerReconnectControlPlaneDispatcher {
 public:
     using QueueFn = std::function<bool(
@@ -76,7 +78,8 @@ public:
     PlayerReconnectDispatchResult consume(
         const ControlPlaneServiceEvent& event,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-        expire(now);
+        std::lock_guard lock(state_mutex_);
+        expire_locked(now);
         switch (event.kind) {
         case ControlPlaneServiceEventKind::PeerAuthenticated:
             return bind(event.session, event.server);
@@ -98,6 +101,7 @@ public:
                  const PlayerReconnectControlMessage& request,
                  PlayerReconnectControlKind response,
                  std::uint8_t reason = 0) const {
+        std::lock_guard lock(state_mutex_);
         if (request.kind != PlayerReconnectControlKind::Request ||
             (response != PlayerReconnectControlKind::Accepted &&
              response != PlayerReconnectControlKind::Rejected &&
@@ -122,6 +126,21 @@ public:
 
     std::size_t expire(
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        std::lock_guard lock(state_mutex_);
+        return expire_locked(now);
+    }
+
+    std::size_t bound_peers() const {
+        std::lock_guard lock(state_mutex_);
+        return peers_.size();
+    }
+    std::size_t remembered_requests() const {
+        std::lock_guard lock(state_mutex_);
+        return seen_requests_.size();
+    }
+
+private:
+    std::size_t expire_locked(std::chrono::steady_clock::time_point now) {
         std::size_t removed = 0;
         for (auto it = seen_requests_.begin(); it != seen_requests_.end();) {
             if (now < it->second.expires) { ++it; continue; }
@@ -131,10 +150,6 @@ public:
         return removed;
     }
 
-    std::size_t bound_peers() const noexcept { return peers_.size(); }
-    std::size_t remembered_requests() const noexcept { return seen_requests_.size(); }
-
-private:
     using RequestKey = std::pair<std::uint64_t, std::uint64_t>;
 
     struct SeenRequest {
@@ -270,6 +285,7 @@ private:
         return PlayerReconnectDispatchResult::RequestQueued;
     }
 
+    mutable std::mutex state_mutex_;
     ServerID local_server_{};
     PlayerReconnectControlPlaneAdapter adapter_;
     const IAuthenticatedServerTransport& identity_source_;

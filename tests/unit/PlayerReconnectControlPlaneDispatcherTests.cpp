@@ -1,6 +1,9 @@
 #include "dwe/world/PlayerReconnectControlPlaneDispatcher.h"
 
+#include <atomic>
 #include <iostream>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -74,6 +77,7 @@ int main() {
     TestPeers identities;
     identities.peers.emplace(77, AuthenticatedServerPeer{77, {1}});
     std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> outbound;
+    std::mutex outbound_mutex;
     std::vector<PlayerReconnectControlMessage> queued;
     std::vector<SignedPlayerReconnectCredential> queued_credentials;
     TestCredentialVerifier credential_verifier;
@@ -82,6 +86,7 @@ int main() {
     PlayerReconnectControlPlaneDispatcher dispatcher(
         {2}, identities,
         [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            std::lock_guard lock(outbound_mutex);
             outbound.emplace_back(session, std::move(frame));
             return true;
         },
@@ -254,6 +259,36 @@ int main() {
               PlayerReconnectDispatchResult::RequestQueued && queued.size() == 4 &&
           queued.back().requester == ServerID{3} && queued.back().player == 9003,
           "different authenticated servers may independently use the same request ID");
+
+    // Exercise the real cross-thread boundary: duplicate control-plane receives and
+    // world-thread responses concurrently inspect/update dispatcher state.
+    auto concurrent_request = second_server_request;
+    concurrent_request.request_id = 777;
+    received.frame = make_v2_frame(concurrent_request);
+    check(dispatcher.consume(received, now + std::chrono::seconds(35)) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "seed request for concurrent response/duplicate test");
+    std::atomic<bool> start{false};
+    std::atomic<int> concurrent_failures{0};
+    std::thread response_thread([&] {
+        while (!start.load(std::memory_order_acquire)) {}
+        for (int i = 0; i < 256; ++i)
+            if (!dispatcher.respond(79, concurrent_request,
+                                    PlayerReconnectControlKind::Accepted))
+                concurrent_failures.fetch_add(1, std::memory_order_relaxed);
+    });
+    std::thread duplicate_thread([&] {
+        while (!start.load(std::memory_order_acquire)) {}
+        for (int i = 0; i < 256; ++i)
+            if (dispatcher.consume(received, now + std::chrono::seconds(35)) !=
+                PlayerReconnectDispatchResult::DuplicateRejected)
+                concurrent_failures.fetch_add(1, std::memory_order_relaxed);
+    });
+    start.store(true, std::memory_order_release);
+    response_thread.join();
+    duplicate_thread.join();
+    check(concurrent_failures.load(std::memory_order_relaxed) == 0,
+          "concurrent response and duplicate operations remain consistent");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";
