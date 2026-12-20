@@ -78,7 +78,7 @@ int main() {
               "reject malformed key identifier");
 
         malformed = *wire;
-        malformed[69] ^= 1;
+        malformed[85] ^= 1;
         check(!PlayerReconnectControlCodecV2::decode(malformed, decoded),
               "reject credential whose player claim differs from request");
     }
