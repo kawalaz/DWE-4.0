@@ -537,6 +537,11 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             [](const ControlPlanePeerHealth& value) { return value.server == ServerID{10}; });
         retry_reset = peer10_health != peer_health.end() &&
             peer10_health->retry_attempts == 0;
+        const bool transport_loss_accounted = peer10_health != peer_health.end() &&
+            peer10_health->disconnect_count == 1 &&
+            peer10_health->last_failure == ControlPlanePeerFailureKind::TransportClosed &&
+            service_health.reconnect_attempts >= 1 &&
+            service_health.successful_reauthentications >= 1;
         const bool complete = rotation_requested &&
             rotation_completed_events == (reconnect_one_peer ? 0u : 1u) &&
             peers[0].original_authenticated && peers[1].original_authenticated &&
@@ -554,7 +559,8 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peers[0].retirement_started == (reconnect_one_peer ? 0u : 1u) &&
             peers[1].retirement_started == (reconnect_one_peer ? 0u : 1u) &&
             (!reconnect_one_peer ||
-             (failed_peer_disconnected && !stable_peer_disconnected && retry_reset)) &&
+             (failed_peer_disconnected && !stable_peer_disconnected && retry_reset &&
+              transport_loss_accounted)) &&
             service_health.desired_peers == 2 &&
             service_health.active_desired_peers == 2 &&
             retirement_preceded_reauthentication;
@@ -572,6 +578,9 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
               << " peer12_reauth=" << peers[1].replacement_authenticated
               << " peer10_retirements=" << peers[0].retirement_started
               << " peer12_retirements=" << peers[1].retirement_started
+              << " transport_loss_accounted=" << transport_loss_accounted
+              << " reconnect_attempts=" << service_health.reconnect_attempts
+              << " successful_reauthentications=" << service_health.successful_reauthentications
               << " stable_peer_disconnected=" << stable_peer_disconnected
               << " failed_peer_disconnected=" << failed_peer_disconnected
               << " retry_reset=" << retry_reset

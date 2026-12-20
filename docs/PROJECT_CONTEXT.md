@@ -1722,3 +1722,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added service unit coverage for invalid empty ServerID and worker-side rejection when the requested inbound peer has no authenticated session. The separate-process test continues to cover the successful forced-close/reconnect path.
 - Asserted that the worker-side abort rejection increments `command_execution_rejections` exactly once, tying the event-level failure to the public service health snapshot.
 - Exact-head CI for the preceding abrupt transport-loss implementation (`202daef`) passed all six required jobs, including Linux/Windows mTLS and GCC/ASAN/Clang/MSVC. This follow-up commit requires a fresh CI run.
+
+
+### Abrupt transport-loss health assertions (2026-12-20)
+- Strengthened the separate-process unexpected inbound transport-loss reconnect scenario: in addition to replacement authentication and stable-peer isolation, it now requires exactly one disconnect for the affected outbound peer, `TransportClosed` as its last failure classification, and nonzero cumulative reconnect/successful-reauthentication counters.
+- Failure diagnostics now print the accounting result and cumulative reconnect metrics. This ties the externally observed socket-loss path to the service's published operational health snapshot.
+- Fresh exact-HEAD CI is required; no local build was run. No PR/merge; `master` remains untouched.
