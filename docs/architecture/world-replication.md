@@ -598,3 +598,26 @@ sequence-only control; the host must stamp the resolved region/epoch before enco
 the DWRA v2 ACK (or use `RegionReplicationClientReceiver` where region envelopes are
 part of the transport). An unscoped ACK is intentionally rejected after
 `set_client_scope()` has bound the delivery tracker to an authority epoch.
+
+
+## Authenticated remote-owner player reconnect control protocol
+
+`PlayerReconnectControlPlaneAdapter` adds a fixed-size DWRC v1 protocol carried by
+`ServerControlFrameKind::Reconnect` over the authenticated mTLS control-plane stream.
+A reconnect request contains a stable authenticated `PlayerId`, request ID, assigned
+region, requesting server, current target owner and ownership epoch. Responses use the
+same identity and routing fence with bounded accepted/rejected/retry kinds and reason
+codes. The adapter checks every send and receive against the live
+`IAuthenticatedServerTransport` identity: outbound requester/local and target/peer
+must match, while inbound requester/peer and target/local must match. A stale or
+mismatched session identity fails closed.
+
+The codec is deliberately transport-only. It does not authenticate a player on behalf
+of the receiving server, mutate region assignments, establish a player session, or
+proxy gameplay traffic. The receiving host must independently verify the player's
+identity and assignment, re-read the current region owner/epoch from its authoritative
+routing store, deduplicate request IDs per authenticated requester, enforce bounded
+request lifetime/capacity, and enqueue the decision on its serialized world thread.
+The origin must treat queue admission as delivery intent only, not as remote acceptance.
+A complete client-session tunnel/proxy and automatic redirect/forwarding path are not
+implemented by this protocol milestone.
