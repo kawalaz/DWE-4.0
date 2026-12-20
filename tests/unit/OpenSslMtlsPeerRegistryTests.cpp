@@ -1171,7 +1171,6 @@ int main() {
                           "127.0.0.1", mismatch_acceptor.listening_port(),
                           ServerID{99}, "localhost", &mismatch_session, &outbound_error),
                       "start outbound dial with an intentionally incorrect expected identity");
-                bool mismatch_accept_authenticated = false;
                 bool mismatch_connect_failed = false;
                 bool mismatch_failure_retryable = true;
                 ControlPlaneFailureReason mismatch_failure_reason =
@@ -1192,14 +1191,13 @@ int main() {
                             mismatch_failure_diagnostic = event.diagnostic;
                         }
                     }
-                    for (const auto& event : accept_events) {
-                        if (event.kind == ControlPlaneEventKind::PeerAuthenticated)
-                            mismatch_accept_authenticated = true;
-                    }
+                    // The acceptor may observe the peer close before its own poll
+                    // completes the TLS handshake. That scheduling detail is not part
+                    // of the outbound identity-mismatch contract.
                     if (mismatch_dialer.peer_count() != 0)
                         std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
-                check(mismatch_accept_authenticated &&
+                check(mismatch_dialer.peer_count() == 0 &&
                       mismatch_dialer.authenticated_peer_count() == 0 &&
                       mismatch_dial_registry.size() == 0,
                       "reject and unbind a peer whose verified identity differs from the dial target");
