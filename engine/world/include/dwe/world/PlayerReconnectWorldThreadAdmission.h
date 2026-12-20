@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
+#include "dwe/world/PlayerReconnectCredential.h"
 #include "dwe/world/PlayerReconnectResolver.h"
 #include "dwe/world/RegionReplicationInterestRegistry.h"
 #include "dwe/world/ReplicationSessionCoordinator.h"
@@ -42,7 +43,8 @@ enum class PlayerReconnectAdmissionStatus : std::uint8_t {
     SnapshotPreparationFailed,
     AuthorityLost,
     AlreadyActive,
-    CapacityRejected
+    CapacityRejected,
+    CredentialRejected
 };
 
 struct PlayerReconnectWorldAdmissionLimits {
@@ -69,21 +71,31 @@ public:
         ReplicationSessionCoordinator& replication,
         RegionReplicationInterestRegistry& interests,
         ProvisionFn provision, RetireFn retire,
+        const IPlayerReconnectCredentialVerifier& credential_verifier,
+        std::function<std::uint64_t()> unix_clock,
+        PlayerReconnectCredentialPolicy credential_policy = {},
         PlayerReconnectWorldAdmissionLimits limits = {})
         : local_server_(local_server), resolver_(resolver), admission_(admission),
           replication_(replication), interests_(interests),
           provision_(std::move(provision)), retire_(std::move(retire)),
-          limits_(limits) {
-        if (!local_server_ || !provision_ || !retire_ ||
+          credential_verifier_(credential_verifier), unix_clock_(std::move(unix_clock)),
+          credential_policy_(credential_policy), limits_(limits) {
+        if (!local_server_ || !provision_ || !retire_ || !unix_clock_ ||
             limits_.max_active_players == 0)
             throw std::invalid_argument("invalid player reconnect world admission configuration");
     }
 
     PlayerReconnectAdmissionStatus admit(
         const PlayerReconnectControlMessage& request,
+        const SignedPlayerReconnectCredential& credential,
         Clock::time_point deadline,
         Clock::time_point now = Clock::now()) {
         if (now >= deadline) return PlayerReconnectAdmissionStatus::Expired;
+        const auto credential_status = verify_credential(request, credential);
+        if (credential_status == PlayerReconnectCredentialStatus::Expired)
+            return PlayerReconnectAdmissionStatus::Expired;
+        if (credential_status != PlayerReconnectCredentialStatus::Valid)
+            return PlayerReconnectAdmissionStatus::CredentialRejected;
         if (request.kind != PlayerReconnectControlKind::Request ||
             !request.request_id || !request.player || !request.region ||
             !request.requester || request.requester == local_server_ ||
@@ -106,7 +118,7 @@ public:
         admission_.commit_if_authoritative(
             request.region, local_server_, request.ownership_epoch,
             [&](RegionID, ServerID, std::uint64_t) {
-                result = admit_under_current_lease(request, deadline, now);
+                result = admit_under_current_lease(request, credential, deadline, now);
                 return result == PlayerReconnectAdmissionStatus::Accepted;
             });
         return result;
@@ -129,8 +141,16 @@ public:
     std::size_t active_count() const noexcept { return active_.size(); }
 
 private:
+    PlayerReconnectCredentialStatus verify_credential(
+        const PlayerReconnectControlMessage& request,
+        const SignedPlayerReconnectCredential& credential) const {
+        return verify_player_reconnect_credential(
+            credential, request, unix_clock_(), credential_verifier_, credential_policy_);
+    }
+
     PlayerReconnectAdmissionStatus admit_under_current_lease(
         const PlayerReconnectControlMessage& request,
+        const SignedPlayerReconnectCredential& credential,
         Clock::time_point deadline, Clock::time_point now) {
         if (now >= deadline) return PlayerReconnectAdmissionStatus::Expired;
         if (active_.contains(request.player))
@@ -147,6 +167,15 @@ private:
         if (Clock::now() >= deadline) {
             retire_(binding);
             return PlayerReconnectAdmissionStatus::Expired;
+        }
+        // Re-verify after provisioning: the credential may have expired while the
+        // host identity/session service was creating the fresh gameplay binding.
+        const auto post_provision_credential = verify_credential(request, credential);
+        if (post_provision_credential != PlayerReconnectCredentialStatus::Valid) {
+            retire_(binding);
+            return post_provision_credential == PlayerReconnectCredentialStatus::Expired
+                ? PlayerReconnectAdmissionStatus::Expired
+                : PlayerReconnectAdmissionStatus::CredentialRejected;
         }
         // Provisioning may involve a host identity/session service. Re-read the route
         // and lease after that boundary before registering any replication state.
@@ -215,6 +244,9 @@ private:
     RegionReplicationInterestRegistry& interests_;
     ProvisionFn provision_;
     RetireFn retire_;
+    const IPlayerReconnectCredentialVerifier& credential_verifier_;
+    std::function<std::uint64_t()> unix_clock_;
+    PlayerReconnectCredentialPolicy credential_policy_;
     PlayerReconnectWorldAdmissionLimits limits_;
     std::map<dwe::network::PlayerId, PlayerReconnectGameplayBinding> active_;
 };
