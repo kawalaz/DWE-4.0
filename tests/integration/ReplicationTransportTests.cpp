@@ -391,6 +391,110 @@ int main() {
               client_world.at(entity_id.value).state.position.x == 35.0,
           "successor delta advances state only after epoch-2 snapshot ACK");
 
+
+    // Reconnect the same stable player identity over a fresh authenticated transport
+    // session. The old session's queued application controls and world packets must
+    // not cross the new ClientID/session boundary.
+    const auto retired_session_id = client.session_id();
+    const auto stale_world_packet = delayed_chunks.front();
+    check(client.disconnect(), "retire old authenticated transport session");
+    check(pump_until(server, client, [&] {
+        return client.state() == ClientState::Closed;
+    }, 2000ms), "old transport session reaches closed state");
+    check(coordinator.remove_client(client_id),
+          "remove old replication delivery and ACK state");
+    check(interested_clients.unbind(client_id),
+          "remove old ephemeral region interest binding");
+
+    InMemoryPlayerRegionAssignmentStore player_assignments;
+    check(player_assignments.assign(9001, migrated_region),
+          "persist stable player-to-region assignment for reconnect");
+    RegionRoutingBootstrap reconnect_bootstrap(migration);
+    reconnect_bootstrap.start();
+    while (reconnect_bootstrap.status().state ==
+           RegionRoutingBootstrapState::Reconciling)
+        reconnect_bootstrap.advance();
+    RegionRoutingAdmissionGate reconnect_admission(reconnect_bootstrap, migration);
+    PlayerReconnectResolver reconnect_resolver(
+        player_assignments, reconnect_bootstrap, migration, reconnect_admission);
+    const auto reconnect_plan = reconnect_resolver.resolve(9001, {2});
+    check(reconnect_plan.status == PlayerReconnectStatus::LocalAuthority &&
+              reconnect_plan.region == migrated_region &&
+              reconnect_plan.owner == ServerID{2} &&
+              reconnect_plan.ownership_epoch == 2,
+          "stable PlayerId resolves to the current local owner and epoch");
+
+    UdpTransport reconnect_transport;
+    check(reconnect_transport.open(0, &error),
+          "fresh reconnect transport opens");
+    ClientConnection reconnect_client(reconnect_transport, client_config);
+    reconnect_client.connect();
+    check(pump_until(server, reconnect_client, [&] {
+        return reconnect_client.connected();
+    }), "same player establishes a fresh authenticated transport session");
+    if (!reconnect_client.connected()) return EXIT_FAILURE;
+
+    constexpr ClientID reconnected_client_id{78};
+    check(reconnect_client.session_id() != retired_session_id,
+          "reconnect receives a fresh transport SessionId");
+    check(coordinator.add_client(reconnected_client_id,
+                                reconnect_client.session_id(), {0, 0, 0}, 500),
+          "register fresh ClientID against new authenticated session");
+    check(interested_clients.bind(reconnected_client_id, reconnect_plan.region),
+          "bind fresh ClientID into region interest registry");
+    check(coordinator.set_client_scope(reconnected_client_id,
+                                       reconnect_plan.region,
+                                       reconnect_plan.ownership_epoch),
+          "set current region and ownership epoch before reconnect snapshot");
+
+    ReplicationClientReceiver reconnect_receiver(reconnect_client.session_id());
+    std::unordered_map<std::uint64_t, ReplicatedEntity> reconnected_world;
+    const auto apply_reconnect = [&](const ReplicationBatch& batch) {
+        if (batch.kind == ReplicationKind::Snapshot) reconnected_world.clear();
+        for (const auto& entity : batch.entities)
+            reconnected_world[entity.id.value] = entity;
+        for (const auto id : batch.despawns) reconnected_world.erase(id.value);
+        return true;
+    };
+    check(coordinator.send_snapshot(reconnected_client_id).complete(),
+          "new session receives a fresh full snapshot");
+    check(pump_until(server, reconnect_client, [&] {
+        std::vector<ChannelMessage> delivered;
+        reconnect_client.drain_delivered(delivered);
+        for (const auto& message : delivered)
+            reconnect_receiver.accept(message, apply_reconnect);
+        return reconnect_receiver.initialized();
+    }), "reconnected client applies fresh snapshot");
+    check(reconnected_world.contains(entity_id.value) &&
+              reconnected_world.at(entity_id.value).state.position.x == 35.0,
+          "reconnect snapshot restores current authoritative world state");
+
+    const ChannelMessage stale_old_ack{
+        retired_session_id, ChannelId::Control, snapshot_ack_wire};
+    check(coordinator.handle_message(stale_old_ack) ==
+              ReplicationControlStatus::Rejected,
+          "delayed ACK from retired session cannot acknowledge new client");
+    const ChannelMessage stale_old_packet{
+        retired_session_id, ChannelId::WorldSync, stale_world_packet};
+    check(reconnect_receiver.accept(stale_old_packet, apply_reconnect) ==
+              ReplicationReceiveStatus::IgnoredWrongSession,
+          "queued old-session world packet is rejected by new receiver");
+    check(!interested_clients.region_for(client_id, migrated_region),
+          "retired ClientID has no remaining region interest binding");
+
+    const auto reconnect_ack = reconnect_receiver.acknowledgement();
+    check(reconnect_ack.has_value(), "reconnected client exposes fresh snapshot ACK");
+    const auto reconnect_ack_wire = ReplicationControlCodec::encode(*reconnect_ack);
+    check(reconnect_client.send(ChannelId::Control, reconnect_ack_wire) == SendStatus::Ok,
+          "reconnected client queues fresh snapshot ACK");
+    check(pump_until(server, reconnect_client, [&] {
+        return !coordinator.snapshot_required(reconnected_client_id) &&
+               !coordinator.has_unacknowledged(reconnected_client_id);
+    }), "new session's own snapshot ACK releases replication");
+
+    reconnect_client.disconnect();
+    pump_until(server, reconnect_client,
+               [&] { return reconnect_client.state() == ClientState::Closed; }, 2000ms);
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);
 
