@@ -29,10 +29,12 @@ int failures = 0;
 
 class ReconnectTestCredentialVerifier final : public IPlayerReconnectCredentialVerifier {
 public:
+    bool revoked{false};
     PlayerReconnectCredentialStatus verify_signature(
         ServerID issuer, std::string_view key_id,
         std::span<const std::uint8_t> bytes,
         std::span<const std::uint8_t, 64> signature) const override {
+        if (revoked) return PlayerReconnectCredentialStatus::UnknownOrRevokedKey;
         if (issuer != ServerID{44} || key_id != "issuer-key" || bytes.empty())
             return PlayerReconnectCredentialStatus::UnknownOrRevokedKey;
         for (const auto value : signature)
@@ -475,12 +477,14 @@ int main() {
           "reconnect receives a fresh transport SessionId");
 
     ReconnectTestCredentialVerifier reconnect_credential_verifier;
+    std::uint64_t reconnect_unix_now = 1010;
     PlayerReconnectWorldThreadAdmission world_admission(
         {2}, reconnect_resolver, reconnect_admission, coordinator, interested_clients,
         [&](const PlayerReconnectControlMessage& request,
             PlayerReconnectGameplayBinding& binding) {
             // The control-plane peer authenticates the requesting server only. This
             // host callback independently checks the fresh gameplay session's PlayerId.
+            if (request.request_id == 7003) reconnect_unix_now = 1020;
             if (!reconnect_client.connected() ||
                 reconnect_client.player_id() != request.player)
                 return PlayerReconnectProvisionStatus::Unauthorized;
@@ -489,7 +493,7 @@ int main() {
             return PlayerReconnectProvisionStatus::Ready;
         },
         [](const PlayerReconnectGameplayBinding&) {},
-        reconnect_credential_verifier, [] { return std::uint64_t{1010}; });
+        reconnect_credential_verifier, [&] { return reconnect_unix_now; });
 
     PlayerReconnectControlMessage reconnect_request;
     reconnect_request.kind = PlayerReconnectControlKind::Request;
@@ -510,6 +514,22 @@ int main() {
         return credential;
     };
     const auto reconnect_credential = make_credential(reconnect_request);
+
+    auto invalid_signature = reconnect_credential;
+    invalid_signature.signature[0] = 0;
+    check(world_admission.admit(reconnect_request, invalid_signature, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::CredentialRejected,
+          "world-thread admission rejects an invalid credential signature");
+    reconnect_credential_verifier.revoked = true;
+    check(world_admission.admit(reconnect_request, reconnect_credential, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::CredentialRejected,
+          "world-thread admission rejects a revoked issuer key");
+    reconnect_credential_verifier.revoked = false;
+    reconnect_unix_now = 1020;
+    check(world_admission.admit(reconnect_request, reconnect_credential, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::Expired,
+          "world-thread admission rejects a credential expired while queued");
+    reconnect_unix_now = 1010;
 
     check(world_admission.admit(
               reconnect_request, reconnect_credential,
@@ -535,6 +555,18 @@ int main() {
     check(coordinator.client_count() == 0 &&
               interested_clients.client_count(migrated_region) == 0,
           "rejected requests do not create replication or interest state");
+
+    auto expires_during_provision = reconnect_request;
+    expires_during_provision.request_id = 7003;
+    check(world_admission.admit(expires_during_provision,
+                                make_credential(expires_during_provision),
+                                admission_deadline) ==
+              PlayerReconnectAdmissionStatus::Expired,
+          "world-thread admission retires a provisioned binding if its credential expires during provisioning");
+    reconnect_unix_now = 1010;
+    check(coordinator.client_count() == 0 &&
+              interested_clients.client_count(migrated_region) == 0,
+          "credential expiry during provisioning leaves no replication or interest state");
 
     check(world_admission.admit(reconnect_request, reconnect_credential, admission_deadline) ==
               PlayerReconnectAdmissionStatus::Accepted,
