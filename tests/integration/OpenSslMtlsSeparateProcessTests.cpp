@@ -220,6 +220,8 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool rotation_requested = false;
     bool rotation_completed = false;
     bool retirement_event_exact = false;
+    bool retirement_preceded_reauthentication = false;
+    bool old_session_unbound_at_retirement = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
     while (std::chrono::steady_clock::now() < stop && !replacement_authenticated) {
         for (const auto& event : service.drain_events(32)) {
@@ -237,6 +239,7 @@ int run_client(const char* ca, const char* cert, const char* key,
                     first_authenticated = first_session != 0 &&
                         service.authenticated_peer(first_session).has_value();
                 } else if (event.session != first_session) {
+                    retirement_preceded_reauthentication = retirement_event_exact;
                     replacement_session = event.session;
                     replacement_authenticated = replacement_session != 0 &&
                         service.authenticated_peer(replacement_session).has_value();
@@ -255,6 +258,9 @@ int run_client(const char* ca, const char* cert, const char* key,
             if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
                 retirement_event_exact = event.session == first_session &&
                     event.server == ServerID{10} && first_session != 0;
+                if (retirement_event_exact)
+                    old_session_unbound_at_retirement =
+                        !service.authenticated_peer(first_session).has_value();
             }
         }
 
@@ -296,7 +302,8 @@ int run_client(const char* ca, const char* cert, const char* key,
 
     const bool success = first_authenticated && first_ping_sent &&
         pong_count >= 1 && rotation_requested && rotation_completed &&
-        retirement_event_exact && replacement_authenticated &&
+        retirement_event_exact && retirement_preceded_reauthentication &&
+        old_session_unbound_at_retirement && replacement_authenticated &&
         replacement_session != first_session && replacement_ping_sent;
     service.stop();
     return success ? 0 : 31;

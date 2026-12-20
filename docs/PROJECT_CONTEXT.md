@@ -1615,3 +1615,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The service-side client now verifies that rotation emits the exact old-session `PeerRetirementStarted`, the old session is retired, and the desired peer automatically reconnects as a distinct authenticated session.
 - The replacement session must successfully exchange a second application status frame with the separate server process. The server requires two authenticated sessions, two ping frames, and clean disconnect of both sessions.
 - This covers outbound client-context rotation and automatic reauthentication. Inbound server-context rotation remains separate coverage.
+
+
+### TLS rotation lifecycle ordering assertion (2026-12-20)
+- Tightened the separate-process authenticated mTLS rotation regression: it now requires the exact old-session `PeerRetirementStarted` event to be observed before the replacement session's `PeerAuthenticated` event.
+- At retirement-event handling time, the test also queries the service and requires the old session to be absent from authenticated-peer lookup. This guards against reconnect succeeding while stale authenticated state remains visible.
+- The test still requires the replacement session to be distinct and to complete an application-frame exchange. This remains outbound/client-context rotation coverage; inbound/server-context rotation is not claimed.
+- No local build or test was run. Exact-head CI is required; no PR/merge and `master` remains untouched.
