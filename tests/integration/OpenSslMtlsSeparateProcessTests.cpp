@@ -15,7 +15,12 @@
 #include <thread>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -212,11 +217,105 @@ int run_client(const char* ca, const char* cert, const char* key,
     return authenticated && sent_ping && got_pong ? 0 : 27;
 }
 
-#if !defined(_WIN32)
-pid_t spawn(const std::filesystem::path& executable,
-            const std::vector<std::string>& arguments) {
+#if defined(_WIN32)
+struct ChildProcess {
+    HANDLE process = nullptr;
+    bool valid() const { return process != nullptr; }
+};
+using ProcessExitCode = DWORD;
+
+std::wstring widen_argument(const std::string& value) {
+    if (value.empty()) return {};
+    const int count = MultiByteToWideChar(CP_ACP, 0, value.data(),
+        static_cast<int>(value.size()), nullptr, 0);
+    if (count <= 0) return {};
+    std::wstring result(static_cast<std::size_t>(count), L'\\0');
+    if (MultiByteToWideChar(CP_ACP, 0, value.data(),
+            static_cast<int>(value.size()), result.data(), count) != count)
+        return {};
+    return result;
+}
+
+std::wstring quote_windows_argument(const std::wstring& value) {
+    std::wstring quoted = L"\"";
+    std::size_t backslashes = 0;
+    for (const wchar_t ch : value) {
+        if (ch == L'\\\\') {
+            ++backslashes;
+        } else if (ch == L'\"') {
+            quoted.append(backslashes * 2 + 1, L'\\\\');
+            quoted.push_back(L'\"');
+            backslashes = 0;
+        } else {
+            quoted.append(backslashes, L'\\\\');
+            backslashes = 0;
+            quoted.push_back(ch);
+        }
+    }
+    quoted.append(backslashes * 2, L'\\\\');
+    quoted.push_back(L'\"');
+    return quoted;
+}
+
+ChildProcess spawn(const std::filesystem::path& executable,
+                   const std::vector<std::string>& arguments) {
+    const std::wstring executable_w = executable.wstring();
+    std::wstring command = quote_windows_argument(executable_w);
+    for (const auto& argument : arguments) {
+        const std::wstring wide = widen_argument(argument);
+        if (wide.empty() && !argument.empty()) return {};
+        command.push_back(L' ');
+        command += quote_windows_argument(wide);
+    }
+
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable_w.c_str(), mutable_command.data(),
+            nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+            &startup, &process))
+        return {};
+    CloseHandle(process.hThread);
+    return {process.hProcess};
+}
+
+bool wait_for_process(ChildProcess& child, std::chrono::milliseconds timeout,
+                      ProcessExitCode& status) {
+    if (!child.valid()) return false;
+    const auto bounded = static_cast<DWORD>(
+        std::min<std::int64_t>(timeout.count(), MAXDWORD - 1));
+    const DWORD result = WaitForSingleObject(child.process, bounded);
+    if (result == WAIT_OBJECT_0) {
+        const bool read_status = GetExitCodeProcess(child.process, &status) != FALSE;
+        CloseHandle(child.process);
+        child.process = nullptr;
+        return read_status;
+    }
+    if (result == WAIT_TIMEOUT) {
+        TerminateProcess(child.process, 1);
+        WaitForSingleObject(child.process, INFINITE);
+        GetExitCodeProcess(child.process, &status);
+        CloseHandle(child.process);
+        child.process = nullptr;
+        return false;
+    }
+    return false;
+}
+
+bool process_succeeded(ProcessExitCode status) { return status == 0; }
+#else
+struct ChildProcess {
+    pid_t pid = -1;
+    bool valid() const { return pid > 0; }
+};
+using ProcessExitCode = int;
+
+ChildProcess spawn(const std::filesystem::path& executable,
+                   const std::vector<std::string>& arguments) {
     const pid_t pid = fork();
-    if (pid != 0) return pid;
+    if (pid != 0) return {pid};
 
     std::vector<char*> child_argv;
     child_argv.reserve(arguments.size() + 2);
@@ -228,40 +327,48 @@ pid_t spawn(const std::filesystem::path& executable,
     _exit(127);
 }
 
-bool wait_for_process(pid_t pid, std::chrono::milliseconds timeout, int& status) {
-    if (pid <= 0) return false;
+bool wait_for_process(ChildProcess& child, std::chrono::milliseconds timeout,
+                      ProcessExitCode& status) {
+    if (!child.valid()) return false;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline) {
-        const pid_t result = waitpid(pid, &status, WNOHANG);
-        if (result == pid) return true;
+        const pid_t result = waitpid(child.pid, &status, WNOHANG);
+        if (result == child.pid) { child.pid = -1; return true; }
         if (result < 0) {
             if (errno == EINTR) continue;
+            child.pid = -1;
             return false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     // Never leave a hung child or zombie behind when the integration test times out.
-    if (kill(pid, SIGTERM) != 0 && errno != ESRCH) return false;
+    if (kill(child.pid, SIGTERM) != 0 && errno != ESRCH) return false;
     const auto terminate_deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < terminate_deadline) {
-        const pid_t result = waitpid(pid, &status, WNOHANG);
-        if (result == pid) return false;
+        const pid_t result = waitpid(child.pid, &status, WNOHANG);
+        if (result == child.pid) { child.pid = -1; return false; }
         if (result < 0) {
             if (errno == EINTR) continue;
+            child.pid = -1;
             return errno == ECHILD;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    if (kill(pid, SIGKILL) != 0 && errno != ESRCH) return false;
+    if (kill(child.pid, SIGKILL) != 0 && errno != ESRCH) return false;
     while (true) {
-        const pid_t result = waitpid(pid, &status, 0);
-        if (result == pid) return false;
+        const pid_t result = waitpid(child.pid, &status, 0);
+        if (result == child.pid) { child.pid = -1; return false; }
         if (result < 0 && errno == EINTR) continue;
+        child.pid = -1;
         return result < 0 && errno == ECHILD;
     }
+}
+
+bool process_succeeded(ProcessExitCode status) {
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 #endif
 } // namespace
@@ -272,10 +379,6 @@ int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--client")
         return run_client(argv[2], argv[3], argv[4], argv[5]);
 
-#if defined(_WIN32)
-    std::cout << "mTLS separate-process test skipped on Windows\n";
-    return 0;
-#else
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
@@ -315,27 +418,27 @@ int main(int argc, char** argv) {
 
     if (files_ok) {
         const auto executable = std::filesystem::absolute(argv[0]);
-        const pid_t server_pid = spawn(executable, {
+        ChildProcess server_process = spawn(executable, {
             "--server", ca_path.string(), server_cert.string(), server_key.string(),
             port_file.string()});
-        check(server_pid > 0, "spawn independent target server process");
-        if (server_pid > 0) {
-            const pid_t client_pid = spawn(executable, {
+        check(server_process.valid(), "spawn independent target server process");
+        if (server_process.valid()) {
+            ChildProcess client_process = spawn(executable, {
                 "--client", ca_path.string(), client_cert.string(), client_key.string(),
                 port_file.string()});
-            check(client_pid > 0, "spawn independent requesting server process");
+            check(client_process.valid(), "spawn independent requesting server process");
 
-            int client_status = 0;
-            int server_status = 0;
-            const bool client_finished = client_pid > 0 &&
-                wait_for_process(client_pid, std::chrono::seconds(20), client_status);
-            if (client_pid > 0)
-                check(client_finished && WIFEXITED(client_status) && WEXITSTATUS(client_status) == 0,
+            ProcessExitCode client_status = 0;
+            ProcessExitCode server_status = 0;
+            const bool client_finished = client_process.valid() &&
+                wait_for_process(client_process, std::chrono::seconds(20), client_status);
+            if (client_process.valid() || client_finished)
+                check(client_finished && process_succeeded(client_status),
                       "requesting process authenticates target and receives encrypted response");
 
             const bool server_finished = wait_for_process(
-                server_pid, std::chrono::seconds(20), server_status);
-            check(server_finished && WIFEXITED(server_status) && WEXITSTATUS(server_status) == 0,
+                server_process, std::chrono::seconds(20), server_status);
+            check(server_finished && process_succeeded(server_status),
                   "target process authenticates requester, handles frame, and cleans up");
         }
     }
@@ -351,5 +454,4 @@ int main(int argc, char** argv) {
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "OpenSSL mTLS separate-process integration: PASS\n";
     return failures ? 1 : 0;
-#endif
 }
