@@ -1639,3 +1639,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This tests multi-peer inbound rotation across actual process boundaries on the Linux and Windows OpenSSL jobs. Exact-head workflow run `50660779924` for commit `b4fbfa1734688ae14fa4170b179942f1345594ef` passed all six required jobs (Linux/Windows mTLS, GCC, GCC ASAN, Clang and MSVC); the manual/experimental GNS job was skipped.
 - Follow-up hardening: count retirement lifecycle events per exact old session and application pings per session, requiring exactly one retirement event for each old session and one exchange on each old and replacement session. This prevents a duplicate lifecycle event or one peer doing all the exchanges from being hidden by aggregate counts.
 - No local build was run. No PR or merge was created; `master` remains untouched.
+
+### Inbound multi-peer TLS rotation exact-count verification (2026-12-20)
+- Exact-head workflow run `50661668786` for commit `d83922d317b2597b24779a530ef866e1229b662a` completed successfully on all six required jobs: Linux mTLS/OpenSSL, Windows mTLS/OpenSSL, Linux GCC, Linux GCC ASAN, Linux Clang, and Windows MSVC. The manual/experimental GNS job was skipped.
+- The integration regression now requires exactly one `PeerRetirementStarted` event for each original authenticated session, exactly one application ping on each original and replacement session, exactly four total pings across the two peers and their replacements, and exactly two authenticated replacement peers remaining in the registry.
+- This validates inbound/server TLS context rotation with two independent client processes and exact per-session lifecycle/exchange accounting on both Linux and Windows.
+- No local build was run. No PR or merge was created; `master` remains untouched.
+
+### Next mTLS integration milestone
+- Add separate-process integration coverage for simultaneous client-context rotation across multiple authenticated outbound peers. Keep this distinct from the already verified inbound/server-context rotation scenario so failures identify which side's TLS context lifecycle is affected.
+- Require per-peer retirement events, distinct replacement sessions, successful application exchanges before and after rotation, exact peer registry membership, and bounded cleanup on both Linux and Windows.
+- Do not broaden to larger peer counts until the two-peer outbound scenario is stable under exact-head CI.
