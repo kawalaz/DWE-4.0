@@ -1235,3 +1235,27 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Resolver is read-only. Host remains responsible for creating the new authenticated session, binding its fresh ephemeral ClientID in the interest registry, setting the replication scope to the returned region/epoch, and sending a fresh snapshot only for a local-authority plan.
 - Added unit tests for bootstrap gating, local/remote routing, offline owner, migration, invalid/anonymous identity and missing assignment. Registered in CMake.
 - This is not a production reconnect dispatcher and does not add a durable backend. No local build was run; exact-HEAD CI required. Branch remains `feature/mtls-control-plane-service`; no PR/merge and `master` untouched.
+
+
+## 2026-12-20 update — authenticated player reconnect loopback integration
+
+- Extended `tests/integration/ReplicationTransportTests.cpp` to cover a full reconnect
+  on the authenticated loopback UDP path. The fixture now uses short-lived single-use
+  TokenAuthenticator credentials for the same stable PlayerId across two transport
+  sessions (separate token IDs).
+- The test retires the old transport session, removes its ReplicationSessionCoordinator
+  delivery/ACK state and RegionReplicationInterestRegistry binding, resolves the stable
+  PlayerId through InMemoryPlayerRegionAssignmentStore and the current routing bootstrap,
+  then creates a fresh SessionId and ClientID, binds the current region/ownership epoch,
+  and requires a fresh snapshot plus its own application ACK before deltas resume.
+- Added negative assertions: an old-session application ACK is rejected by the server
+  coordinator, an old-session WorldSync packet is rejected by the new receiver, and the
+  retired ClientID has no remaining interest binding.
+- Architecture documentation updated in `docs/architecture/world-replication.md`.
+- Commits: `9e884b8e` (initial reconnect integration), `3830bf06` (architecture docs),
+  `d9af34cb` (fix test API usage), `b2ef0af6` (authenticate stable PlayerId in fixture).
+- Exact-HEAD CI is pending; no local build was run. The fixture is in-process and uses
+  the bounded in-memory assignment store; it does not prove durable restart recovery,
+  production disconnect supervision, cross-process authority consistency, or automatic
+  remote-owner forwarding. Branch remains `feature/mtls-control-plane-service`; no PR,
+  merge, or master update.
