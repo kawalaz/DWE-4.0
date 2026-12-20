@@ -668,13 +668,16 @@ backends plus idempotent world-thread admission.
 the control-plane dispatcher has placed an immutable request into the host queue. It
 does not trust the resolver plan captured by the control-plane consumer: it resolves
 the stable PlayerId again, requires the current local owner and exact region/epoch,
-checks the request deadline, and re-checks the live serving lease through
-`RegionRoutingAdmissionGate` immediately before provisioning the gameplay session.
+checks the request deadline, re-checks the live serving lease through
+`RegionRoutingAdmissionGate` immediately before provisioning, then resolves the
+route and lease again after the host identity/session boundary and before registering
+replication state.
 
 The host-supplied provision callback is a mandatory security boundary. It must
 independently validate the delegated end-player identity/authorization and return a
 fresh authenticated gameplay `SessionId`, a unique `ClientID`, the player's current
-replication position and a finite positive view distance. The server-to-server mTLS
+replication position and a finite positive view distance. If it returns Unauthorized or Unavailable it must leave no gameplay
+session or admission side effects behind. The server-to-server mTLS
 control session is never a gameplay session and must not be registered with
 `ReplicationSessionCoordinator`. A provisioner that cannot establish the player
 identity or gameplay session must reject or defer admission; it must not infer player
