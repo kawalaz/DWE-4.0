@@ -1694,3 +1694,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - If the client cannot be spawned, times out, or exits unsuccessfully, both target-server children are promptly reaped through the existing bounded termination helper instead of each consuming a 30-second wait.
 - This changes only test failure-path cleanup; the TLS protocol assertions and successful-path timeouts remain unchanged.
 - Exact-head CI is required. No local build was run. No PR or merge; master remains untouched.
+
+### Isolated desired-peer reconnect with a surviving mTLS peer (2026-12-20)
+- Added a separate-process loopback mTLS scenario with one client ControlPlaneService managing two desired outbound peers.
+- After both peers authenticate and complete an application-frame exchange, the client explicitly retires only ServerID 10. The service must emit the exact retirement-start event, close that TLS session, automatically redial the retained desired endpoint, and authenticate a distinct replacement session.
+- ServerID 12 is hosted by a stable target process that expects exactly one authenticated session and one application exchange. The client asserts that this peer never disconnects or reauthenticates while ServerID 10 reconnects.
+- The client checks that both desired bindings remain registered and active after recovery and that ServerID 10 retry counter resets after successful reauthentication. The ServerID 10 target requires both old and replacement sessions to exchange application frames and disconnect cleanly.
+- This is controlled graceful-retirement/reconnect coverage through the real socket/TLS/service-worker path; it is not claimed as an unannounced remote crash or packet-loss test. Exact-head Linux/Windows mTLS CI is required. No local build was run; no PR/merge and master remains untouched.
