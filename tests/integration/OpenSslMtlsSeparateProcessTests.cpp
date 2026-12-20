@@ -160,7 +160,6 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
     bool rotation_requested = false;
-    bool abrupt_disconnect_requested = false;
     std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     const auto contains_session = [](const auto& sessions, dwe::core::SessionId session) {
@@ -195,7 +194,6 @@ int run_server(const char* ca, const char* cert, const char* key,
             !contains_session(aborted_sessions, session)) {
             if (!service.abort_inbound_peer(ServerID{11})) return false;
             aborted_sessions.push_back(session);
-            abrupt_disconnect_requested = true;
         }
         if (rotate_server_context && !rotation_requested) {
             SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
@@ -243,7 +241,11 @@ int run_server(const char* ca, const char* cert, const char* key,
                     }
                     if ((rotate_server_context &&
                          !contains_session(retirement_started_sessions, original->second)) ||
-                        (!rotate_server_context &&
+                        (!rotate_server_context && abort_first_peer &&
+                         !aborted_sessions.empty() &&
+                         !contains_session(disconnected_original_sessions,
+                                           aborted_sessions.back())) ||
+                        (!rotate_server_context && !abort_first_peer &&
                          !contains_session(disconnected_original_sessions, original->second)))
                         retirement_preceded_reauthentication = false;
                     if (replacement == replacement_sessions.end())
@@ -322,8 +324,10 @@ int run_server(const char* ca, const char* cert, const char* key,
             count_for_session(ping_counts, replacement.second) == 1;
 
     const bool success = original_sessions.size() == client_count &&
-        replacement_sessions.size() == (expect_replacement ? client_count : 0) &&
-        received_pings == (expect_replacement ? client_count * 2 : client_count) &&
+        replacement_sessions.size() == (abort_first_peer ? abort_reconnects :
+            (expect_replacement ? client_count : 0)) &&
+        received_pings == (expect_replacement ? client_count +
+            (abort_first_peer ? abort_reconnects : client_count) : client_count) &&
         every_peer_exchanged_once_per_session &&
         every_old_session_retired_exactly_once &&
         (!rotate_server_context ||
