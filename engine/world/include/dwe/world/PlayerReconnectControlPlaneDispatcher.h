@@ -1,0 +1,250 @@
+#pragma once
+
+#include "dwe/world/ControlPlaneService.h"
+#include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
+#include "dwe/world/PlayerReconnectResolver.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+namespace dwe::world {
+
+struct PlayerReconnectDispatcherLimits {
+    std::size_t max_peers{256};
+    std::size_t max_pending_requests{4096};
+    std::chrono::milliseconds request_deduplication_ttl{30000};
+};
+
+enum class PlayerReconnectDispatchResult : std::uint8_t {
+    Ignored,
+    PeerBound,
+    PeerUnbound,
+    RequestQueued,
+    DuplicateRejected,
+    RequestRejected,
+    CapacityRejected
+};
+
+enum class PlayerReconnectRejectReason : std::uint8_t {
+    InvalidAssignment = 1,
+    StaleRoute = 2,
+    NotCurrentOwner = 3,
+    RegionTransition = 4,
+    QueueFull = 5,
+    Replay = 6,
+    Expired = 7
+};
+
+// Consumes immutable control-plane events on one serialized consumer thread.
+// The callback MUST enqueue the immutable request/plan for later world-thread work;
+// it must not create sessions or mutate world state here. The world-thread handler
+// must re-run PlayerReconnectResolver immediately before admitting a new player session.
+class PlayerReconnectControlPlaneDispatcher {
+public:
+    using QueueFn = std::function<bool(
+        dwe::core::SessionId, ServerID, const PlayerReconnectControlMessage&,
+        const PlayerReconnectPlan&)>;
+
+    PlayerReconnectControlPlaneDispatcher(
+        ServerID local_server, const IAuthenticatedServerTransport& identity_source,
+        PlayerReconnectControlPlaneAdapter::QueueFn send, 
+        const PlayerReconnectResolver& resolver, QueueFn enqueue,
+        PlayerReconnectDispatcherLimits limits = {})
+        : local_server_(local_server),
+          adapter_(local_server, identity_source, std::move(send)),
+          identity_source_(identity_source), resolver_(resolver),
+          enqueue_(std::move(enqueue)), limits_(limits) {
+        if (!local_server_ || !enqueue_ || limits_.max_peers == 0 ||
+            limits_.max_pending_requests == 0 ||
+            limits_.request_deduplication_ttl.count() <= 0)
+            throw std::invalid_argument("invalid player reconnect dispatcher configuration");
+    }
+
+    PlayerReconnectDispatchResult consume(
+        const ControlPlaneServiceEvent& event,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        expire(now);
+        switch (event.kind) {
+        case ControlPlaneServiceEventKind::PeerAuthenticated:
+            return bind(event.session, event.server);
+        case ControlPlaneServiceEventKind::PeerDisconnected:
+        case ControlPlaneServiceEventKind::PeerConnectFailed:
+        case ControlPlaneServiceEventKind::PeerRemoved:
+        case ControlPlaneServiceEventKind::PeerRetired:
+            return unbind(event.session);
+        case ControlPlaneServiceEventKind::FrameReceived:
+            return receive(event.session, event.frame, now);
+        default:
+            return PlayerReconnectDispatchResult::Ignored;
+        }
+    }
+
+    // Called only after the world-thread handler has made the final admission decision.
+    // Accepted means a player session was actually admitted, not merely queued here.
+    bool respond(dwe::core::SessionId session,
+                 const PlayerReconnectControlMessage& request,
+                 PlayerReconnectControlKind response,
+                 std::uint8_t reason = 0) const {
+        if (request.kind != PlayerReconnectControlKind::Request ||
+            (response != PlayerReconnectControlKind::Accepted &&
+             response != PlayerReconnectControlKind::Rejected &&
+             response != PlayerReconnectControlKind::Retry) ||
+            reason > 7 ||
+            (response == PlayerReconnectControlKind::Accepted && reason != 0))
+            return false;
+        PlayerReconnectControlMessage message = request;
+        message.kind = response;
+        message.reason = reason;
+        return adapter_.send(session, message);
+    }
+
+    std::size_t expire(
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        std::size_t removed = 0;
+        for (auto it = seen_requests_.begin(); it != seen_requests_.end();) {
+            if (now < it->second.expires) { ++it; continue; }
+            it = seen_requests_.erase(it);
+            ++removed;
+        }
+        return removed;
+    }
+
+    std::size_t bound_peers() const noexcept { return peers_.size(); }
+    std::size_t remembered_requests() const noexcept { return seen_requests_.size(); }
+
+private:
+    using RequestKey = std::pair<std::uint64_t, std::uint64_t>;
+
+    struct SeenRequest {
+        dwe::network::PlayerId player{0};
+        RegionID region{};
+        std::uint64_t epoch{0};
+        std::chrono::steady_clock::time_point expires{};
+    };
+
+    PlayerReconnectDispatchResult bind(dwe::core::SessionId session, ServerID event_server) {
+        if (!session || !event_server) return PlayerReconnectDispatchResult::RequestRejected;
+        const auto peer = identity_source_.authenticated_peer(session);
+        if (!peer || peer->session != session || peer->server != event_server ||
+            !peer->server || peer->server == local_server_)
+            return PlayerReconnectDispatchResult::RequestRejected;
+        const auto existing = peers_.find(session);
+        if (existing != peers_.end())
+            return existing->second == event_server
+                ? PlayerReconnectDispatchResult::PeerBound
+                : PlayerReconnectDispatchResult::RequestRejected;
+        if (peers_.size() >= limits_.max_peers)
+            return PlayerReconnectDispatchResult::CapacityRejected;
+        peers_.emplace(session, event_server);
+        return PlayerReconnectDispatchResult::PeerBound;
+    }
+
+    PlayerReconnectDispatchResult unbind(dwe::core::SessionId session) {
+        const auto found = peers_.find(session);
+        if (found == peers_.end()) return PlayerReconnectDispatchResult::Ignored;
+        const auto server = found->second;
+        peers_.erase(found);
+        for (auto it = seen_requests_.begin(); it != seen_requests_.end();) {
+            it = it->first.first == server ? seen_requests_.erase(it) : std::next(it);
+        }
+        return PlayerReconnectDispatchResult::PeerUnbound;
+    }
+
+    PlayerReconnectDispatchResult reject(
+        dwe::core::SessionId session, const PlayerReconnectControlMessage& request,
+        PlayerReconnectControlKind kind, PlayerReconnectRejectReason reason,
+        PlayerReconnectDispatchResult result) const {
+        (void)adapter_.send(session, response_message(request, kind,
+            static_cast<std::uint8_t>(reason)));
+        return result;
+    }
+
+    static PlayerReconnectControlMessage response_message(
+        const PlayerReconnectControlMessage& request,
+        PlayerReconnectControlKind kind, std::uint8_t reason) {
+        auto response = request;
+        response.kind = kind;
+        response.reason = reason;
+        return response;
+    }
+
+    PlayerReconnectDispatchResult receive(
+        dwe::core::SessionId session, const ServerControlFrame& frame,
+        std::chrono::steady_clock::time_point now) {
+        if (frame.kind != ServerControlFrameKind::Reconnect)
+            return PlayerReconnectDispatchResult::Ignored;
+        const auto bound = peers_.find(session);
+        if (bound == peers_.end())
+            return PlayerReconnectDispatchResult::RequestRejected;
+
+        PlayerReconnectControlMessage request;
+        if (!adapter_.receive(session, frame, request) ||
+            request.kind != PlayerReconnectControlKind::Request ||
+            request.requester != bound->second || request.target != local_server_)
+            return PlayerReconnectDispatchResult::RequestRejected;
+
+        const RequestKey key{request.requester.value, request.request_id};
+        if (seen_requests_.contains(key))
+            return reject(session, request, PlayerReconnectControlKind::Rejected,
+                          PlayerReconnectRejectReason::Replay,
+                          PlayerReconnectDispatchResult::DuplicateRejected);
+        if (seen_requests_.size() >= limits_.max_pending_requests)
+            return reject(session, request, PlayerReconnectControlKind::Retry,
+                          PlayerReconnectRejectReason::QueueFull,
+                          PlayerReconnectDispatchResult::CapacityRejected);
+
+        const auto plan = resolver_.resolve(request.player, local_server_);
+        if (plan.status == PlayerReconnectStatus::RegionMigrating ||
+            plan.status == PlayerReconnectStatus::RegionUnavailable ||
+            plan.status == PlayerReconnectStatus::RoutingNotReady ||
+            plan.status == PlayerReconnectStatus::RouteMissing)
+            return reject(session, request, PlayerReconnectControlKind::Retry,
+                          PlayerReconnectRejectReason::RegionTransition,
+                          PlayerReconnectDispatchResult::RequestRejected);
+
+        if (plan.status == PlayerReconnectStatus::AssignmentMissing ||
+            plan.status == PlayerReconnectStatus::InvalidPlayer)
+            return reject(session, request, PlayerReconnectControlKind::Rejected,
+                          PlayerReconnectRejectReason::InvalidAssignment,
+                          PlayerReconnectDispatchResult::RequestRejected);
+
+        if (plan.status != PlayerReconnectStatus::LocalAuthority ||
+            plan.owner != local_server_)
+            return reject(session, request, PlayerReconnectControlKind::Retry,
+                          PlayerReconnectRejectReason::NotCurrentOwner,
+                          PlayerReconnectDispatchResult::RequestRejected);
+
+        if (plan.region != request.region ||
+            plan.ownership_epoch != request.ownership_epoch)
+            return reject(session, request, PlayerReconnectControlKind::Retry,
+                          PlayerReconnectRejectReason::StaleRoute,
+                          PlayerReconnectDispatchResult::RequestRejected);
+
+        if (!enqueue_(session, request.requester, request, plan))
+            return reject(session, request, PlayerReconnectControlKind::Retry,
+                          PlayerReconnectRejectReason::QueueFull,
+                          PlayerReconnectDispatchResult::CapacityRejected);
+
+        seen_requests_.emplace(key, SeenRequest{
+            request.player, request.region, request.ownership_epoch,
+            now + limits_.request_deduplication_ttl});
+        return PlayerReconnectDispatchResult::RequestQueued;
+    }
+
+    ServerID local_server_{};
+    PlayerReconnectControlPlaneAdapter adapter_;
+    const IAuthenticatedServerTransport& identity_source_;
+    const PlayerReconnectResolver& resolver_;
+    QueueFn enqueue_;
+    PlayerReconnectDispatcherLimits limits_;
+    std::map<dwe::core::SessionId, ServerID> peers_;
+    std::map<RequestKey, SeenRequest> seen_requests_;
+};
+
+} // namespace dwe::world
