@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DWE_WITH_GNS "Build the EXPERIMENTAL GameNetworkingSockets transport adapter (needs the library)" OFF)
 option(DWE_WITH_MTLS "Build the optional OpenSSL mutual-TLS server identity adapter" OFF)
+option(DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS "Build the experimental process-to-process mTLS integration test" OFF)
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /EHsc)
@@ -113,10 +114,14 @@ if(DWE_WITH_MTLS)
     target_link_libraries(dwe_mtls_control_plane_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_control_plane_tests COMMAND dwe_mtls_control_plane_tests)
 
-    add_executable(dwe_mtls_separate_process_tests tests/integration/OpenSslMtlsSeparateProcessTests.cpp)
-    target_link_libraries(dwe_mtls_separate_process_tests PRIVATE dwe_mtls)
-    add_test(NAME dwe_mtls_separate_process_tests COMMAND dwe_mtls_separate_process_tests)
-    set_tests_properties(dwe_mtls_separate_process_tests PROPERTIES TIMEOUT 30)
+    # Experimental process launcher is opt-in until POSIX timeout/reaping and Windows support are complete.
+    if(DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS)
+        add_executable(dwe_mtls_separate_process_tests tests/integration/OpenSslMtlsSeparateProcessTests.cpp)
+        target_link_libraries(dwe_mtls_separate_process_tests PRIVATE dwe_mtls)
+        add_test(NAME dwe_mtls_separate_process_tests COMMAND dwe_mtls_separate_process_tests)
+        set_tests_properties(dwe_mtls_separate_process_tests PROPERTIES TIMEOUT 30)
+
+    endif()
 
     add_executable(dwe_mtls_reconnect_policy_tests tests/unit/OutboundPeerReconnectPolicyTests.cpp)
     target_link_libraries(dwe_mtls_reconnect_policy_tests PRIVATE dwe_world)
