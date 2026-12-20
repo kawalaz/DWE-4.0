@@ -354,6 +354,19 @@ int main() {
           dispatcher.bound_peers() == 1,
           "response send completes before peer lifecycle retirement commits");
 
+    // Rejection responses use the same lifecycle gate. A paused replay response
+    // must finish before the corresponding peer can be retired.
+    auto replay_on_79 = verification_race_request;
+    replay_on_79.request_id = 779;
+    received.session = 79;
+    received.frame = make_v2_frame(replay_on_79);
+    // Session 79 was retired above; a stale frame must not emit a rejection.
+    const auto outbound_before_stale_replay = outbound.size();
+    check(dispatcher.consume(received, now + std::chrono::seconds(35)) ==
+              PlayerReconnectDispatchResult::RequestRejected &&
+          outbound.size() == outbound_before_stale_replay,
+          "unbound session cannot trigger an outbound replay rejection");
+
     // Verifier callbacks run unlocked. Duplicate and disconnect races must not
     // bypass the reservation or enqueue work for a retired transport session.
     std::atomic<bool> verifier_reentered{false}, pause_verifier{false};

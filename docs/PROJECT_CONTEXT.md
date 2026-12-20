@@ -1577,3 +1577,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The lock order is always lifecycle gate before dispatcher state mutex. A response validates and snapshots under the state mutex, releases state while sending, but retains the lifecycle gate until the transport callback returns. Peer retirement acquires the same gate before touching dispatcher state, so it cannot overtake a response already committed for transmission.
 - The send callback may still perform read-only dispatcher queries because state_mutex_ is released during the callback. Callbacks must not synchronously dispatch lifecycle mutations.
 - Added deterministic concurrency coverage with a paused response send and concurrent disconnect. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.
+
+
+### Reconnect rejection response lifecycle validation — 2026-12-20
+- Extended peer-lifecycle ordering to rejection responses generated for replay and admission failures.
+- A rejection releases state_mutex_ before acquiring the lifecycle gate, preserving the global lock order; it then revalidates the session binding before sending. If disconnect wins first, the stale rejection is suppressed.
+- Added regression coverage proving an already retired session cannot trigger a replay rejection send. The send callback remains outside state_mutex_. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.

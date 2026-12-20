@@ -223,8 +223,18 @@ private:
         PlayerReconnectDispatchResult result) const {
         const auto message = response_message(request, kind,
             static_cast<std::uint8_t>(reason));
+        // Drop state_mutex_ before acquiring the lifecycle gate to preserve the
+        // global lock order (lifecycle gate -> state mutex). Revalidate after
+        // acquiring the gate: a disconnect may have won while we were unlocked.
         lock.unlock();
-        (void)adapter_.send(session, message);
+        std::unique_lock lifecycle_lock(peer_lifecycle_mutex_);
+        lock.lock();
+        const auto peer = peers_.find(session);
+        const bool still_bound = peer != peers_.end() &&
+                                 peer->second == request.requester;
+        lock.unlock();
+        if (still_bound)
+            (void)adapter_.send(session, message);
         lock.lock();
         return result;
     }
