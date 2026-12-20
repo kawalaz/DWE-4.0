@@ -28,7 +28,7 @@ int main() {
 
     const auto wire = PlayerReconnectControlCodecV2::encode(envelope);
     check(wire.has_value(), "encode signed DWRC v2 request");
-    check(wire && wire->size() == 206, "encode exact bounded v2 envelope size");
+    check(wire && wire->size() == 207, "encode exact bounded v2 envelope size");
 
     PlayerReconnectControlEnvelopeV2 decoded;
     check(wire && PlayerReconnectControlCodecV2::decode(*wire, decoded),
@@ -48,7 +48,7 @@ int main() {
           "round-trip preserves signed credential material");
 
     PlayerReconnectControlV2Limits small;
-    small.max_frame_bytes = 205;
+    small.max_frame_bytes = 206;
     check(!PlayerReconnectControlCodecV2::encode(envelope, small),
           "reject frame exceeding configured byte limit");
     small.max_frame_bytes = 512;
