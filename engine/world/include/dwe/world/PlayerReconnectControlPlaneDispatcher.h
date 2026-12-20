@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dwe/world/ControlPlaneService.h"
+#include "dwe/world/ControlPlaneServiceEvents.h"
 #include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
 #include "dwe/world/PlayerReconnectResolver.h"
 #include "dwe/world/PlayerReconnectControlPlaneV2.h"
