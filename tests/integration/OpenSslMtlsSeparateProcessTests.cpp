@@ -5,7 +5,9 @@
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cerrno>
 #include <csignal>
 #include <filesystem>
@@ -430,9 +432,10 @@ int main(int argc, char** argv) {
 
             ProcessExitCode client_status = 0;
             ProcessExitCode server_status = 0;
-            const bool client_finished = client_process.valid() &&
+            const bool client_spawned = client_process.valid();
+            const bool client_finished = client_spawned &&
                 wait_for_process(client_process, std::chrono::seconds(20), client_status);
-            if (client_process.valid() || client_finished)
+            if (client_spawned)
                 check(client_finished && process_succeeded(client_status),
                       "requesting process authenticates target and receives encrypted response");
 
