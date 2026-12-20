@@ -71,7 +71,9 @@ int main() {
     TestPeers identities;
     identities.peers.emplace(77, AuthenticatedServerPeer{77, {1}});
     std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> outbound;
-    std::vector<PlayerReconnectControlMessage> queued;\n    std::vector<SignedPlayerReconnectCredential> queued_credentials;\n    TestCredentialVerifier credential_verifier;
+    std::vector<PlayerReconnectControlMessage> queued;
+    std::vector<SignedPlayerReconnectCredential> queued_credentials;
+    TestCredentialVerifier credential_verifier;
     std::vector<PlayerReconnectPlan> plans;
     bool allow_enqueue = true;
     PlayerReconnectControlPlaneDispatcher dispatcher(
@@ -119,7 +121,9 @@ int main() {
     check(dispatcher.consume(received, now) ==
               PlayerReconnectDispatchResult::RequestQueued,
           "valid request for the current local owner enters the world queue");
-    check(queued.size() == 1 && queued_credentials.size() == 1 &&\n          queued_credentials.front().claims.issuer == ServerID{44} &&\n          plans.size() == 1 &&
+    check(queued.size() == 1 && queued_credentials.size() == 1 &&
+          queued_credentials.front().claims.issuer == ServerID{44} &&
+          plans.size() == 1 &&
           plans.front().status == PlayerReconnectStatus::LocalAuthority &&
           plans.front().region == RegionID{20} &&
           plans.front().ownership_epoch == 1,
