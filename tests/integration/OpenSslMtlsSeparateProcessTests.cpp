@@ -245,16 +245,16 @@ std::wstring quote_windows_argument(const std::wstring& value) {
         if (ch == L'\\') {
             ++backslashes;
         } else if (ch == L'\"') {
-            quoted.append(backslashes * 2 + 1, L'\\\\');
+            quoted.append(backslashes * 2 + 1, L'\\');
             quoted.push_back(L'\"');
             backslashes = 0;
         } else {
-            quoted.append(backslashes, L'\\\\');
+            quoted.append(backslashes, L'\\');
             backslashes = 0;
             quoted.push_back(ch);
         }
     }
-    quoted.append(backslashes * 2, L'\\\\');
+    quoted.append(backslashes * 2, L'\\');
     quoted.push_back(L'\"');
     return quoted;
 }
@@ -271,7 +271,7 @@ ChildProcess spawn(const std::filesystem::path& executable,
     }
 
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
-    mutable_command.push_back(L'\\0');
+    mutable_command.push_back(L'\0');
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
