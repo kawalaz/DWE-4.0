@@ -154,6 +154,9 @@ int main() {
     }
     check(abort_rejected,
           "reject inbound transport abort when no authenticated inbound session exists");
+    const auto abort_health = abort_validation.health();
+    check(abort_health.command_execution_rejections == 1,
+          "count rejected inbound transport-abort commands in service health");
     abort_validation.stop();
 
     dwe::world::ControlPlaneServiceLimits tiny_command_budget;

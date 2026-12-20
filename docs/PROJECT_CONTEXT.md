@@ -1720,4 +1720,5 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 ### Inbound transport-abort API validation (2026-12-20)
 - Documented the asynchronous contract of `abort_inbound_peer`: admission returns immediately; successful execution emits `PeerDisconnected` with `TransportClosed`, while an unknown/non-active inbound peer emits `CommandRejected`.
 - Added service unit coverage for invalid empty ServerID and worker-side rejection when the requested inbound peer has no authenticated session. The separate-process test continues to cover the successful forced-close/reconnect path.
+- Asserted that the worker-side abort rejection increments `command_execution_rejections` exactly once, tying the event-level failure to the public service health snapshot.
 - Exact-head CI for the preceding abrupt transport-loss implementation (`202daef`) passed all six required jobs, including Linux/Windows mTLS and GCC/ASAN/Clang/MSVC. This follow-up commit requires a fresh CI run.
