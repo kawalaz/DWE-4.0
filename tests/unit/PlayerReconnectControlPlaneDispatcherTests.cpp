@@ -18,6 +18,34 @@ public:
     std::unordered_map<dwe::core::SessionId, AuthenticatedServerPeer> peers;
 };
 
+class TestCredentialVerifier final : public IPlayerReconnectCredentialVerifier {
+public:
+    PlayerReconnectCredentialStatus verify_signature(
+        ServerID issuer, std::string_view key_id,
+        std::span<const std::uint8_t> bytes,
+        std::span<const std::uint8_t, 64> signature) const override {
+        if (issuer != ServerID{44} || key_id != "issuer-key" || bytes.empty())
+            return PlayerReconnectCredentialStatus::UnknownOrRevokedKey;
+        for (const auto value : signature)
+            if (value != 0xa5) return PlayerReconnectCredentialStatus::InvalidSignature;
+        return PlayerReconnectCredentialStatus::Valid;
+    }
+};
+
+static ServerControlFrame make_v2_frame(const PlayerReconnectControlMessage& request,
+                                        bool valid_signature = true) {
+    PlayerReconnectControlEnvelopeV2 envelope;
+    envelope.message = request;
+    envelope.credential.claims = {
+        ServerID{44}, "issuer-key", request.player, request.target, request.requester,
+        request.region, request.request_id, request.ownership_epoch, 1000, 1020
+    };
+    envelope.credential.signature.fill(valid_signature ? 0xa5 : 0x00);
+    const auto wire = PlayerReconnectControlCodecV2::encode(envelope);
+    return {ServerControlFrameKind::Reconnect,
+            wire.value_or(std::vector<std::uint8_t>{})};
+}
+
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
@@ -43,7 +71,7 @@ int main() {
     TestPeers identities;
     identities.peers.emplace(77, AuthenticatedServerPeer{77, {1}});
     std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> outbound;
-    std::vector<PlayerReconnectControlMessage> queued;
+    std::vector<PlayerReconnectControlMessage> queued;\n    std::vector<SignedPlayerReconnectCredential> queued_credentials;\n    TestCredentialVerifier credential_verifier;
     std::vector<PlayerReconnectPlan> plans;
     bool allow_enqueue = true;
     PlayerReconnectControlPlaneDispatcher dispatcher(
@@ -80,18 +108,32 @@ int main() {
     request.requester = {1};
     request.target = {2};
     request.ownership_epoch = 1;
-    const auto wire = PlayerReconnectControlCodec::encode(request);
-    ServerControlFrame frame{ServerControlFrameKind::Reconnect,
-                             wire.value_or(std::vector<std::uint8_t>{})};
+    ServerControlFrame frame = make_v2_frame(request);
     ControlPlaneServiceEvent received;
     received.kind = ControlPlaneServiceEventKind::FrameReceived;
     received.session = 77;
     received.frame = frame;
 
+    auto invalid_signature = request;
+    invalid_signature.request_id = 504;
+    received.frame = make_v2_frame(invalid_signature, false);
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(8)) ==
+              PlayerReconnectDispatchResult::RequestRejected && queued.size() == 1,
+          "invalid delegated signature is rejected before queue admission");
+
+    auto unsigned_v1 = request;
+    unsigned_v1.request_id = 505;
+    const auto legacy_wire = PlayerReconnectControlCodec::encode(unsigned_v1);
+    received.frame = {ServerControlFrameKind::Reconnect,
+                      legacy_wire.value_or(std::vector<std::uint8_t>{})};
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(9)) ==
+              PlayerReconnectDispatchResult::RequestRejected && queued.size() == 1,
+          "unsigned DWRC v1 is rejected without downgrade");
+
     check(dispatcher.consume(received, now) ==
               PlayerReconnectDispatchResult::RequestQueued,
           "valid request for the current local owner enters the world queue");
-    check(queued.size() == 1 && plans.size() == 1 &&
+    check(queued.size() == 1 && queued_credentials.size() == 1 &&\n          queued_credentials.front().claims.issuer == ServerID{44} &&\n          plans.size() == 1 &&
           plans.front().status == PlayerReconnectStatus::LocalAuthority &&
           plans.front().region == RegionID{20} &&
           plans.front().ownership_epoch == 1,
@@ -158,7 +200,7 @@ int main() {
               PlayerReconnectDispatchResult::PeerBound,
           "same authenticated server can reconnect on a new session");
     received.session = 78;
-    received.frame.payload = wire.value_or(std::vector<std::uint8_t>{});
+    received.frame = frame;
     check(dispatcher.consume(received, now + std::chrono::milliseconds(7)) ==
               PlayerReconnectDispatchResult::DuplicateRejected,
           "request replay remains blocked across a new transport session");
