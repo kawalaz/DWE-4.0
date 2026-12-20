@@ -50,7 +50,7 @@ class PlayerReconnectControlPlaneDispatcher {
 public:
     using QueueFn = std::function<bool(
         dwe::core::SessionId, ServerID, const PlayerReconnectControlMessage&,
-        const PlayerReconnectPlan&)>;
+        const PlayerReconnectPlan&, std::chrono::steady_clock::time_point)>;
 
     PlayerReconnectControlPlaneDispatcher(
         ServerID local_server, const IAuthenticatedServerTransport& identity_source,
@@ -212,7 +212,8 @@ private:
         if (plan.status == PlayerReconnectStatus::RegionMigrating ||
             plan.status == PlayerReconnectStatus::RegionUnavailable ||
             plan.status == PlayerReconnectStatus::RoutingNotReady ||
-            plan.status == PlayerReconnectStatus::RouteMissing)
+            plan.status == PlayerReconnectStatus::RouteMissing ||
+            plan.status == PlayerReconnectStatus::LocalAdmissionDenied)
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::RegionTransition,
                           PlayerReconnectDispatchResult::RequestRejected);
@@ -235,14 +236,15 @@ private:
                           PlayerReconnectRejectReason::StaleRoute,
                           PlayerReconnectDispatchResult::RequestRejected);
 
-        if (!enqueue_(session, request.requester, request, plan))
+        const auto deadline = now + limits_.request_deduplication_ttl;
+        if (!enqueue_(session, request.requester, request, plan, deadline))
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
         seen_requests_.emplace(key, SeenRequest{
             request.player, request.region, request.ownership_epoch,
-            now + limits_.request_deduplication_ttl});
+            deadline});
         return PlayerReconnectDispatchResult::RequestQueued;
     }
 
