@@ -2,6 +2,7 @@
 
 #include "dwe/world/PlayerReconnectCredential.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
