@@ -7,6 +7,7 @@
 #include "dwe/world/ReplicationSessionCoordinator.h"
 #include "dwe/world/RegionHandoffCoordinator.h"
 #include "dwe/world/RegionReplicationInterestRegistry.h"
+#include "dwe/world/PlayerReconnectResolver.h"
 
 #include <chrono>
 #include <cstdlib>
