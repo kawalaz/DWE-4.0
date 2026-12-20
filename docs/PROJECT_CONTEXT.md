@@ -1803,3 +1803,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - `complete_transfer` now verifies that every manifest-declared snapshot chunk was received and the exact declared byte count arrived before releasing quota and creating a replay tombstone.
 - Added regression coverage for premature completion rejection. The host must still call completion only after `RegionHandoffCoordinator` confirms commit/activation; transport completeness alone does not establish authority commit.
 - CI required for this exact commit; no local build/test was run.
+
+
+### Handoff inactivity deadline enforcement (2026-12-21)
+- The dispatcher now enforces an active transfer's deadline when processing later frames and when accepting host completion; periodic `expire()` is no longer the only enforcement point.
+- Late frames and completion after timeout are rejected while stale transfer state, quota reservations, and sequence entries are cleaned up. Unit regression coverage exercises both paths.
+- CI must validate this exact commit; no local build/test was run. No PR or merge; `master` remains untouched.

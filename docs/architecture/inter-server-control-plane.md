@@ -181,6 +181,11 @@ The dispatcher only forwards final-delta fragments after the snapshot manifest's
 - Unit coverage verifies immediate quota release, duplicate-completion rejection, and rejection of a delayed final-delta replay.
 
 
+### Enforce handoff inactivity deadlines at use sites
+- Active transfer deadlines are now checked when a new transfer frame arrives and when the host requests successful completion, not only when the host periodically calls `expire()`.
+- A frame arriving after the deadline is rejected, and the stale transfer plus its global/per-peer quota and sequence state are removed. A completion request after the deadline likewise fails and releases the stale reservation.
+- This prevents a delayed event-drain/expiry loop from allowing late traffic to revive an inactive transfer or mark it complete after its deadline. The host should still call `expire()` regularly for prompt cleanup when no further traffic arrives.
+
 ### Completion requires a fully received snapshot
 - The dispatcher now refuses host completion while any manifest-declared snapshot chunk is missing or the received byte total does not exactly match the reserved payload. This prevents a caller mistake from releasing quota and tombstoning a transfer before its snapshot transport is complete.
 - Added a unit assertion that premature completion is rejected; the successful completion test still verifies immediate quota release after the full snapshot and final-delta path.

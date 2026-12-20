@@ -115,6 +115,13 @@ public:
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
         const TransferKey key{session, transfer_id};
         const auto it = transfers_.find(key);
+        if (it != transfers_.end() && now >= it->second.deadline) {
+            release(session, it->second);
+            transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
+            return false;
+        }
         if (it == transfers_.end() ||
             completed_transfers_.size() >= limits_.max_control_sequence_entries ||
             it->second.received_chunk_bytes != it->second.declared_payload_bytes ||
@@ -294,6 +301,14 @@ private:
                 return RegionHandoffDispatchResult::Rejected;
             inbound_control_sequences_[key] = message.message_sequence;
             return RegionHandoffDispatchResult::MessageDispatched;
+        }
+
+        if (it != transfers_.end() && now >= it->second.deadline) {
+            release(session, it->second);
+            transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
+            return RegionHandoffDispatchResult::Rejected;
         }
 
         if (message.kind == RegionHandoffMessageKind::Manifest) {

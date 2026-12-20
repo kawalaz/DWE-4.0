@@ -348,6 +348,56 @@ int main() {
           dispatcher.bound_peers() == 0,
           "disconnect releases peer transfer state and all reserved quota");
 
+    // Transfer deadlines are hard inactivity bounds even if the host forgets
+    // to call expire() before another frame or completion arrives.
+    TestIdentitySource expiry_identities;
+    expiry_identities.peers.emplace(43, AuthenticatedServerPeer{43, {10}});
+    RegionHandoffControlPlaneDispatcher expiry_dispatcher(
+        {20}, expiry_identities,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage&) { return true; },
+        limits);
+    ControlPlaneServiceEvent expiry_event;
+    expiry_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    expiry_event.session = 43;
+    check(expiry_dispatcher.consume(expiry_event) == RegionHandoffDispatchResult::PeerBound,
+          "bind peer for hard transfer-deadline checks");
+    const auto transfer_start = std::chrono::steady_clock::now();
+    expiry_event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    expiry_event.frame = frame_for(manifest(99, 5));
+    check(expiry_dispatcher.consume(expiry_event, transfer_start) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "admit transfer for late-frame deadline check");
+    RegionHandoffWireMessage late_chunk;
+    late_chunk.kind = RegionHandoffMessageKind::SnapshotChunk;
+    late_chunk.transfer_id = 99;
+    late_chunk.sender = {10};
+    late_chunk.target = {20};
+    late_chunk.region = {7};
+    late_chunk.source_epoch = 3;
+    late_chunk.message_sequence = 2;
+    put_u32(late_chunk.payload, 0);
+    late_chunk.payload.insert(late_chunk.payload.end(), {1, 2, 3, 4, 5});
+    expiry_event.frame = frame_for(late_chunk);
+    const auto after_timeout = transfer_start + limits.transfer_timeout +
+                               std::chrono::milliseconds(1);
+    check(expiry_dispatcher.consume(expiry_event, after_timeout) ==
+              RegionHandoffDispatchResult::Rejected,
+          "reject late snapshot frame after transfer inactivity deadline");
+    check(expiry_dispatcher.active_transfers() == 0 &&
+          expiry_dispatcher.reserved_bytes() == 0,
+          "late frame expires transfer and releases reserved quota");
+
+    expiry_event.frame = frame_for(manifest(100, 5));
+    check(expiry_dispatcher.consume(expiry_event, transfer_start) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "admit second transfer for completion-deadline check");
+    check(!expiry_dispatcher.complete_transfer(43, 100, after_timeout),
+          "reject completion after transfer deadline");
+    check(expiry_dispatcher.active_transfers() == 0 &&
+          expiry_dispatcher.reserved_bytes() == 0,
+          "expired completion releases active transfer reservation");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff control-plane dispatcher tests: PASS\n";
     return failures ? 1 : 0;
