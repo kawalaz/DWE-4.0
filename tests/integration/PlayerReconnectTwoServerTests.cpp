@@ -95,9 +95,14 @@ int main() {
 
     std::vector<PlayerReconnectControlMessage> world_queue;
     std::vector<SignedPlayerReconnectCredential> credential_queue;
+    std::vector<ServerControlFrame> target_response_frames;
     PlayerReconnectControlPlaneDispatcher receiver(
         {2}, target_identity,
-        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            check(session == 88, "target queues response on authenticated source session");
+            target_response_frames.push_back(std::move(frame));
+            return true;
+        },
         resolver, verifier, [] { return std::uint64_t{1005}; },
         [&](dwe::core::SessionId session, ServerID requester,
             const PlayerReconnectControlMessage& message,
@@ -227,7 +232,20 @@ int main() {
 
     check(receiver.respond(88, request, PlayerReconnectControlKind::Accepted),
           "target emits acceptance only after successful world-thread admission");
-    check(wire_frames.size() == 1, "origin queue is independent from target response queue");
+    PlayerReconnectControlMessage accepted_response;
+    check(target_response_frames.size() == 1 &&
+          target_response_frames.front().kind == ServerControlFrameKind::Reconnect &&
+          PlayerReconnectControlCodec::decode(
+              target_response_frames.front().payload, accepted_response) &&
+          accepted_response.kind == PlayerReconnectControlKind::Accepted &&
+          accepted_response.request_id == request.request_id &&
+          accepted_response.player == request.player &&
+          accepted_response.requester == request.requester &&
+          accepted_response.target == request.target &&
+          accepted_response.ownership_epoch == request.ownership_epoch,
+          "origin receives a matching Accepted response after world-thread admission");
+    check(wire_frames.size() == 1,
+          "target response is captured separately from the origin's outbound request queue");
 
     check(world_admission.remove(request.player),
           "world-thread cleanup retires the admitted gameplay binding");
