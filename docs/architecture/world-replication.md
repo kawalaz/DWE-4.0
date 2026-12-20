@@ -567,3 +567,26 @@ start local replication. A migrating or unavailable plan must fail closed/retry.
 Unit coverage exercises bootstrap gating, local and remote authority, offline owner,
 migration, anonymous/invalid identity and missing player assignment. This is an
 orchestration decision helper, not a production reconnect dispatcher or durable store.
+
+
+## Authenticated player reconnect integration
+
+The replication transport integration test now exercises reconnect from the host's stable
+player identity through the live loopback transport. It retires the old authenticated
+session, removes its ReplicationSessionCoordinator delivery/ACK state and ephemeral
+region-interest binding, then resolves the same PlayerId through the assignment store
+and current routing bootstrap. The reconnect receives a fresh transport SessionId and
+ClientID, binds that identity to the resolved region and ownership epoch, and receives
+a new full snapshot before deltas can resume.
+
+The test also injects an old-session application ACK into the coordinator and an old
+WorldSync packet into the new receiver. The former is rejected because the retired
+session is no longer registered; the latter is rejected as a wrong-session packet.
+The new session's own snapshot ACK is required to release its delivery gate.
+
+This is an in-process loopback integration fixture using the bounded in-memory
+assignment store. It does not establish durable assignment recovery across process
+restart, production disconnect supervision, cross-process authority consistency, or
+automatic remote-owner forwarding. A production host must preserve authenticated
+PlayerId in its identity layer, retire old session state, and serialize reconnect
+orchestration with replication producers.
