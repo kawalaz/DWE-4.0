@@ -1355,3 +1355,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Important boundary: this is local-owner admission orchestration, not a complete cross-server reconnect. DWRC v1 currently carries PlayerId but no signed end-player credential or gameplay transport handoff. Production remote-owner reconnect still requires a trusted delegated identity assertion and real gameplay-session redirect/proxy path. Durable multi-process admission must atomically fence writes by ownership epoch.
 - Commits: `263d4dd7a64efaad95ed2972ad8a7f7886f15a8f` (handler), `ba0b2ae539b49d6cadd5545d2de7264d9f9d6630` (loopback integration), `a22f8fa7da8a6556ea0458695ab7ba5306496cf8` and `cafde6732af4a3dfdeccee99fb7f00c114e835ef` (hardening), `5a7ba2d1fbbef378c6f0ab214d7cb8fda3ffaa67` (expiry/duplicate tests), `3a8da1f89138f2f93d321a794d7c3a861c547db7` (architecture docs).
 - CI for the live branch tip must be checked before this milestone is called verified. No local build was run. No PR or merge was created; `master` remains untouched.
+
+
+### World-thread admission hardening and CI correction
+- CI for intermediate integration commit `ba0b2ae539b49d6cadd5545d2de7264d9f9d6630` exposed a missing direct include: `PlayerReconnectControlMessage` was not visible from the new world-thread admission header. Added the explicit `PlayerReconnectControlPlaneAdapter.h` include in `a22f8fa7da8a6556ea0458695ab7ba5306496cf8`. The intermediate failure is not the final branch result.
+- Added a second resolver + lease check after the host provision callback and before registering replication state. This narrows the window in which a slow identity/session provisioner could leave an old owner admitting a player after authority moved.
+- Specified that a provisioner returning Unauthorized/Unavailable must leave no gameplay session or admission side effects behind.
+- Additional hardening commits: `3166dd5ecb99546dc96e95939836dfe739f1243a`, `86b566e654bf67d1e4e5221e15e212988ba726ca`, `84493465d8931d1768fff2806f43acb320f3d633`.
+- CI for the live branch tip remains pending; re-check the exact HEAD workflow before calling this milestone verified.
