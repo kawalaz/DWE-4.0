@@ -1288,3 +1288,37 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 
 
 - Follow-up test-source correction: the new reconnect control-plane test's diagnostic newline literals were normalized to ordinary C++ `'\n'` / `"\n"` escapes in commit `f1ab0ba3840100b7390894c00d43a8dfe1f6ccfb`. CI for this exact test correction is queued; no local build was run.
+
+
+---
+
+## 2026-12-20 — Remote-owner player reconnect dispatcher
+
+### Verified preceding milestone
+- Branch: `feature/mtls-control-plane-service`.
+- Preceding HEAD: `251199b6f55aabf545d6e3b1edaa9321b0a6e5f8`.
+- Exact-head GitHub Actions CI run `50561545976` completed with conclusion `success`.
+- This is the verified CI result for the preceding reconnect wire-protocol milestone, not for the dispatcher changes below.
+
+### New receiver-side dispatcher implementation
+- Added `engine/world/include/dwe/world/PlayerReconnectControlPlaneDispatcher.h`.
+- Added `tests/unit/PlayerReconnectControlPlaneDispatcherTests.cpp`.
+- Registered `dwe_player_reconnect_control_plane_dispatcher_tests` under `DWE_WITH_MTLS` in root `CMakeLists.txt`.
+- Updated `PlayerReconnectControlPlaneAdapter` so Request frames flow requester -> owner and Accepted/Rejected/Retry responses flow owner -> requester while retaining the original requester/target tuple. Both send and receive validate the direction against the live authenticated mTLS peer identity.
+- Dispatcher behavior:
+  - consumes immutable `ControlPlaneServiceEvent` records on the serialized consumer thread;
+  - binds only exact authenticated `PeerAuthenticated` session/server pairs and enforces a peer cap;
+  - accepts only authenticated DWRC Request messages addressed to the local server;
+  - resolves the stable PlayerId through `PlayerReconnectResolver` and requires the local server to be the active owner with exact region and ownership epoch match;
+  - rejects stale route/epoch, invalid assignment, replay and unbound sessions; returns Retry for transient route or queue pressure;
+  - bounds dedup entries and TTL; replay keys are requester ServerID + request ID and survive transport-session replacement;
+  - leaves a queue-full request ID retryable;
+  - exposes `respond()` so the host can send Accepted only after actual world-thread session admission.
+- Critical threading/security contract:
+  - enqueue callback admission is not session acceptance; it must enqueue immutable work for the world thread.
+  - The world-thread handler must re-run the resolver immediately before admission and validate the player's authentication/authorization assertion through the host's trust mechanism.
+  - mTLS authenticates the requesting server, not the end player's credentials.
+  - No gameplay proxy, automatic redirect, durable shared assignment backend, or exactly-once session creation is implemented.
+- Documentation updated in `docs/architecture/world-replication.md`.
+- CI for the new dispatcher HEAD has not yet been verified. Re-check the exact branch HEAD and matching push workflow run; do not infer success from the previous run.
+- No local build was run. No PR or merge was created; `master` remains untouched.
