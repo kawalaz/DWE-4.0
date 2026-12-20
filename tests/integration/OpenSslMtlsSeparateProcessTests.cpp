@@ -151,6 +151,8 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<dwe::core::SessionId> retirement_started_sessions;
     std::vector<dwe::core::SessionId> disconnected_original_sessions;
     std::vector<dwe::core::SessionId> pending_ping_sessions;
+    std::vector<std::pair<dwe::core::SessionId, std::size_t>> ping_counts;
+    std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
     bool rotation_requested = false;
     bool rotation_completed = false;
@@ -162,8 +164,20 @@ int run_server(const char* ca, const char* cert, const char* key,
         return std::find_if(original_sessions.begin(), original_sessions.end(),
             [&](const auto& entry) { return entry.first == server; });
     };
+    const auto increment_count = [](auto& counts, dwe::core::SessionId session) {
+        const auto found = std::find_if(counts.begin(), counts.end(),
+            [&](const auto& entry) { return entry.first == session; });
+        if (found == counts.end()) counts.emplace_back(session, 1);
+        else ++found->second;
+    };
+    const auto count_for_session = [](const auto& counts, dwe::core::SessionId session) {
+        const auto found = std::find_if(counts.begin(), counts.end(),
+            [&](const auto& entry) { return entry.first == session; });
+        return found == counts.end() ? std::size_t{0} : found->second;
+    };
     const auto process_ping = [&](dwe::core::SessionId session) {
         ++received_pings;
+        increment_count(ping_counts, session);
         if (!service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
             return false;
@@ -246,9 +260,11 @@ int run_server(const char* ca, const char* cert, const char* key,
                     [&](const auto& entry) {
                         return entry.first == event.server && entry.second == event.session;
                     });
-                if (original != original_sessions.end() &&
-                    !contains_session(retirement_started_sessions, event.session))
-                    retirement_started_sessions.push_back(event.session);
+                if (original != original_sessions.end()) {
+                    increment_count(retirement_event_counts, event.session);
+                    if (!contains_session(retirement_started_sessions, event.session))
+                        retirement_started_sessions.push_back(event.session);
+                }
             }
 
             if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
@@ -261,9 +277,26 @@ int run_server(const char* ca, const char* cert, const char* key,
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
+    bool every_peer_exchanged_once_per_session = true;
+    bool every_old_session_retired_exactly_once = true;
+    for (const auto& original : original_sessions) {
+        every_peer_exchanged_once_per_session =
+            every_peer_exchanged_once_per_session &&
+            count_for_session(ping_counts, original.second) == 1;
+        every_old_session_retired_exactly_once =
+            every_old_session_retired_exactly_once &&
+            count_for_session(retirement_event_counts, original.second) == 1;
+    }
+    for (const auto& replacement : replacement_sessions)
+        every_peer_exchanged_once_per_session =
+            every_peer_exchanged_once_per_session &&
+            count_for_session(ping_counts, replacement.second) == 1;
+
     const bool success = original_sessions.size() == client_count &&
         replacement_sessions.size() == client_count &&
-        received_pings >= client_count * 2 &&
+        received_pings == client_count * 2 &&
+        every_peer_exchanged_once_per_session &&
+        every_old_session_retired_exactly_once &&
         retirement_started_sessions.size() == client_count &&
         disconnected_original_sessions.size() == client_count &&
         rotation_requested && rotation_completed &&
@@ -275,6 +308,8 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " pings=" << received_pings
                   << " retirement_started=" << retirement_started_sessions.size()
                   << " disconnected_original=" << disconnected_original_sessions.size()
+                  << " exact_retirement_events=" << every_old_session_retired_exactly_once
+                  << " per_session_exchange=" << every_peer_exchanged_once_per_session
                   << " rotation_requested=" << rotation_requested
                   << " rotation_completed=" << rotation_completed
                   << " retirement_preceded_reauthentication="
