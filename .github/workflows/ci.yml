@@ -57,11 +57,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure with OpenSSL mTLS
-        run: cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON
+        run: cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON -DDWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON
       - name: Build mTLS adapter
         run: cmake --build build-mtls --parallel
       - name: Test mTLS adapter
         run: ctest --test-dir build-mtls -R 'dwe_mtls.*_tests' --output-on-failure --timeout 60
+
+  mtls-windows:
+    name: mtls-openssl (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenSSL with vcpkg
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install openssl:x64-windows
+      - name: Configure with OpenSSL mTLS
+        shell: bash
+        run: |
+          cmake -S . -B build-mtls \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-windows \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDWE_WITH_MTLS=ON \
+            -DDWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON
+      - name: Build mTLS adapter
+        shell: bash
+        run: cmake --build build-mtls --config Release --parallel
+      - name: Test mTLS adapter
+        shell: bash
+        run: ctest --test-dir build-mtls -C Release -R 'dwe_mtls.*_tests' --output-on-failure --timeout 60
 
   # Optional and manual: compiles the experimental GameNetworkingSockets adapter and runs the transport contract test.
   # The adapter has never been built against the real library; a failure here is expected to need code changes.
