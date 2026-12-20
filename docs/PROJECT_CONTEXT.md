@@ -1259,3 +1259,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
   production disconnect supervision, cross-process authority consistency, or automatic
   remote-owner forwarding. Branch remains `feature/mtls-control-plane-service`; no PR,
   merge, or master update.
+
+
+## 2026-12-20 reconnect integration CI correction
+
+- Workflow #1061 for `27563ea9` failed at compile time in the integration test on Linux GCC/Clang, Linux OpenSSL mTLS, and Windows MSVC. The common root cause was missing declaration includes in `tests/integration/ReplicationTransportTests.cpp` for the assignment store, routing bootstrap/admission gate, and reconnect resolver.
+- Added `#include "dwe/world/PlayerReconnectResolver.h"`, which transitively provides the required assignment store and routing types. Commit: `5eb75589f673b4776a8a872c889d4c210f84ff60`.
+- Exact-HEAD CI for this correction has not yet been observed. Do not treat reconnect integration as passing until the new workflow is green.
