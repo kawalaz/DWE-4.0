@@ -1275,3 +1275,13 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated the host-side integration fixture to stamp the trusted `PlayerReconnectPlan` region/epoch onto the receiver's ACK before encoding it. This preserves the fail-closed server behavior; no production ACK validation was weakened.
 - Updated `docs/architecture/world-replication.md` with the host requirement. Fix commit: `521442442a2ab68d8b7ad239f4b0fe5df82834ce`; architecture documentation commit: `1b4c81b0e4c1f220ed7561efb1ec6f5158e4df3e`.
 - Exact-HEAD CI must pass before continuing feature work. No local build was run; no PR/merge and `master` remains untouched.
+
+
+## 2026-12-20 authenticated remote-owner reconnect protocol
+
+- Exact HEAD `24b9b98282aa8e45504c284fb2c40e125fec6369` passed CI workflow #1063 on Linux GCC, Linux Clang, Linux ASan, Windows MSVC and mTLS/OpenSSL before starting this milestone.
+- Added `PlayerReconnectControlPlaneAdapter.h`: fixed-size DWRC v1 messages (Request, Accepted, Rejected, Retry) carry request ID, stable PlayerId, assigned RegionID, authenticated requester/target ServerIDs and ownership epoch. Reason codes are bounded.
+- Added `ServerControlFrameKind::Reconnect` and live mTLS identity checks in the adapter. Outbound messages must identify the local server as requester and the authenticated peer as target; inbound messages must identify the authenticated peer as requester and the local server as target. Session mismatches and stale identities fail closed.
+- Added `PlayerReconnectControlPlaneTests.cpp` for codec round-trip, malformed/truncated frames, identity/routing forgery, stale session identity, and outer server-control frame integration. Registered the test in CMake.
+- This is a transport protocol and authenticated adapter only. It does not yet implement receiver-side PlayerId re-authentication/assignment and lease revalidation, request deduplication/expiry, a world-thread reconnect dispatcher, or gameplay session proxy/redirect. Control queue admission is not remote acceptance.
+- Commits: `39cad9cd` (protocol/adapter), `f2c6dc5c` (frame kind), `9c39bbc8` (tests), `f584b53a` (CMake), `3d3e12c9` (outer frame test), `ad203f2e` (architecture docs). Exact-HEAD CI is pending; no local build was run. Branch remains `feature/mtls-control-plane-service`; no PR/merge and `master` untouched.
