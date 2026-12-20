@@ -1757,3 +1757,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Strengthened the reconnect-policy regression so the twelve unlimited retries are not merely scheduled repeatedly: each retry is advanced to its due time and consumed exactly once before the next failure is scheduled.
 - The assertion now also requires no retry to remain queued after the sequence, while the retry counter reaches twelve and the unlimited policy never reports exhaustion. This models the service's schedule/consume lifecycle more faithfully without changing production behavior.
 - No local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Repeated outbound peer transport-loss integration scenario (2026-12-20)
+- Added a separate multi-process mTLS scenario in which the target for ServerID 10 aborts two successive authenticated inbound sessions. The outbound client must authenticate three distinct sessions, account for exactly two transport disconnects/reconnect attempts/successful reauthentications, and retire both prior sessions.
+- ServerID 12 runs as an independent target and must remain connected on its original session with zero disconnects or connect failures throughout the repeated reconnect sequence.
+- The server-side test records each aborted session and validates the expected replacement-session and application-frame lifecycle; the client validates exact health counters and that old sessions are no longer authenticated.
+- No local build/test was run. Exact-head Linux/Windows mTLS CI is required before considering this scenario verified. No PR/merge; master remains untouched.
