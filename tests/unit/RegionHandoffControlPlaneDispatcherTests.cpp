@@ -289,6 +289,16 @@ int main() {
     check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
           "accept final delta only after all snapshot bytes arrive");
     check(delivered.size() == 3, "dispatch manifest, chunk and final delta to host callback");
+    check(dispatcher.complete_transfer(42, 77),
+          "complete committed transfer and release its reservation immediately");
+    check(dispatcher.active_transfers() == 0 && dispatcher.reserved_bytes() == 0 &&
+          dispatcher.reserved_bytes_for(42) == 0,
+          "completed transfer releases global and per-peer quotas");
+    check(!dispatcher.complete_transfer(42, 77),
+          "reject duplicate completion for an unknown active transfer");
+    event.frame = frame_for(delta);
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
+          "reject delayed final-delta replay while completed-transfer tombstone is active");
 
     // ACK/NACK/STATUS are control-plane messages and do not require a receiving
     // snapshot transfer on this endpoint. Their sequence is replay-protected.

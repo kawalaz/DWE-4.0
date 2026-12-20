@@ -96,7 +96,32 @@ public:
             outbound_sequences_.erase(key);
             ++removed;
         }
+        for (auto it = completed_transfers_.begin(); it != completed_transfers_.end();) {
+            if (now < it->second) { ++it; continue; }
+            const auto key = it->first;
+            it = completed_transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
+        }
         return removed;
+    }
+
+    // The host calls this only after RegionHandoffCoordinator confirms that the
+    // transfer is committed/activated. Quota is released immediately, while a
+    // bounded tombstone rejects delayed or replayed frames until the transfer
+    // timeout elapses. Control-message sequence state is retained for that period.
+    bool complete_transfer(
+        dwe::core::SessionId session, std::uint64_t transfer_id,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        const TransferKey key{session, transfer_id};
+        const auto it = transfers_.find(key);
+        if (it == transfers_.end() ||
+            completed_transfers_.size() >= limits_.max_control_sequence_entries)
+            return false;
+        release(session, it->second);
+        transfers_.erase(it);
+        completed_transfers_.emplace(key, now + limits_.transfer_timeout);
+        return true;
     }
 
     // Send protocol control messages through the same authenticated, bounded mTLS queue.
@@ -186,6 +211,8 @@ private:
             it = it->first.first == session ? inbound_control_sequences_.erase(it) : std::next(it);
         for (auto it = outbound_sequences_.begin(); it != outbound_sequences_.end();)
             it = it->first.first == session ? outbound_sequences_.erase(it) : std::next(it);
+        for (auto it = completed_transfers_.begin(); it != completed_transfers_.end();)
+            it = it->first.first == session ? completed_transfers_.erase(it) : std::next(it);
         return was_bound ? RegionHandoffDispatchResult::PeerUnbound
                          : RegionHandoffDispatchResult::Ignored;
     }
@@ -244,6 +271,8 @@ private:
         if (!peer) return RegionHandoffDispatchResult::Rejected;
 
         const TransferKey key{session, message.transfer_id};
+        if (completed_transfers_.contains(key))
+            return RegionHandoffDispatchResult::Rejected;
         auto it = transfers_.find(key);
 
         if (message.kind == RegionHandoffMessageKind::Ack ||
@@ -356,6 +385,7 @@ private:
     std::map<TransferKey, Transfer> transfers_;
     std::map<TransferKey, std::uint64_t> inbound_control_sequences_;
     std::map<TransferKey, std::uint64_t> outbound_sequences_;
+    std::map<TransferKey, std::chrono::steady_clock::time_point> completed_transfers_;
     std::size_t reserved_bytes_{0};
     std::map<dwe::core::SessionId, std::size_t> peer_reserved_bytes_;
 };

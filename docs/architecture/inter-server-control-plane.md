@@ -172,3 +172,10 @@ The dispatcher only forwards final-delta fragments after the snapshot manifest's
 ### Authority-to-route recovery
 
 `WorldRegionDirectory::reconcile_authority` and `RegionMigrationCoordinator::reconcile_region` rebuild one process-local route from the authoritative lease store. Reconciliation accepts a newer epoch, clears stale migration markers for an equal matching owner/epoch, and rejects older epochs or same-epoch owner conflicts. Hosts should run reconciliation during startup/recovery and after control-plane resynchronization before routing gameplay or handoff traffic for that region. This repairs the local routing view after a crash between the authority compare-and-swap and route publication; it does not restore entity state, durable transfer progress, or make route propagation transactional. The lease backend must provide an authoritative read, and deployments still need a policy for unavailable owners and for reconciling all regions in bounded batches.
+
+
+### Explicit successful handoff completion and replay tombstones
+- Added `RegionHandoffControlPlaneDispatcher::complete_transfer(session, transfer_id)` for the host to call only after the handoff coordinator confirms commit/activation.
+- Successful completion releases global and per-peer snapshot reservations immediately instead of waiting for the transfer deadline. A bounded tombstone remains for one transfer timeout, rejects delayed/replayed frames for that transfer ID, and retains control-message sequence state during the tombstone window.
+- Tombstones are bounded by the configured control-sequence entry capacity and are cleared on peer teardown or expiry. This does not claim durable exactly-once delivery; the host remains responsible for calling completion only after its authoritative handoff succeeds.
+- Unit coverage verifies immediate quota release, duplicate-completion rejection, and rejection of a delayed final-delta replay.

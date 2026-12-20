@@ -1791,3 +1791,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This is diagnostic-only; it does not weaken the three-session/two-abort requirements or alter service behavior. The next Windows CI run will distinguish a server assertion exit (e.g. return 19) from a process wait/timeout failure.
 - No local build/test was run. No PR or merge; `master` remains untouched.
 
+
+
+### Successful handoff quota release (2026-12-21)
+- Added an explicit host-driven completion operation to the region handoff control-plane dispatcher. After the host's `RegionHandoffCoordinator` confirms commit/activation, it can release the snapshot's global and per-peer byte reservations immediately rather than waiting for the transfer timeout.
+- Completion leaves a bounded per-session/transfer tombstone for one timeout window, rejecting delayed/replayed frames while retaining inbound/outbound control sequence state. Tombstones are capped by the configured control-sequence capacity and cleared on peer teardown or expiry.
+- Added unit assertions for immediate quota release, duplicate completion rejection, and delayed final-delta replay rejection. Exact-head CI is required; no local build/test was run. No PR or merge; `master` remains untouched.
