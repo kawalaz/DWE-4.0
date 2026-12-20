@@ -1226,3 +1226,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Reconnect design: load the player's region assignment by stable PlayerId, then resolve current owner/epoch from `IRegionAuthorityStore`; never persist or trust a cached server owner/epoch in this assignment mapping. A production backend must transactionally maintain both player and region indexes.
 - Important limitation: the in-memory implementation is not durable and no production SQL/shared backend is included. This commit establishes the backend contract and deterministic reference behavior only; durable restart recovery still requires a real backend implementation.
 - No local build was run. Exact-head GitHub Actions CI is required. Branch remains `feature/mtls-control-plane-service`; no PR or merge; `master` untouched.
+
+
+## 2026-12-20 update — fail-closed player reconnect resolution
+
+- Added `PlayerReconnectResolver.h`: for an authenticated stable PlayerId it requires completed routing bootstrap, resolves the stored region assignment, reads the current directory route/owner/epoch, and returns a typed reconnect plan.
+- Distinguishes local authority, remote authority, migration in progress, offline/unavailable owner, missing route/assignment, invalid identity and local admission denial. Remote plans expose the current owner/epoch; offline owners and migrating regions are not treated as usable targets.
+- Resolver is read-only. Host remains responsible for creating the new authenticated session, binding its fresh ephemeral ClientID in the interest registry, setting the replication scope to the returned region/epoch, and sending a fresh snapshot only for a local-authority plan.
+- Added unit tests for bootstrap gating, local/remote routing, offline owner, migration, invalid/anonymous identity and missing assignment. Registered in CMake.
+- This is not a production reconnect dispatcher and does not add a durable backend. No local build was run; exact-HEAD CI required. Branch remains `feature/mtls-control-plane-service`; no PR/merge and `master` untouched.
