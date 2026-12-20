@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
 #include "dwe/world/PlayerReconnectResolver.h"
 #include "dwe/world/RegionReplicationInterestRegistry.h"
 #include "dwe/world/ReplicationSessionCoordinator.h"
@@ -106,9 +107,8 @@ public:
                 result = admit_under_current_lease(request, deadline, now);
                 return result == PlayerReconnectAdmissionStatus::Accepted;
             });
-        if (!committed && result == PlayerReconnectAdmissionStatus::Accepted)
-            return PlayerReconnectAdmissionStatus::AuthorityLost;
-        return committed ? result : result;
+        (void)committed;
+        return result;
     }
 
     // Called by the host's normal authenticated gameplay disconnect path. All three
@@ -143,12 +143,18 @@ private:
             return PlayerReconnectAdmissionStatus::PlayerUnauthorized;
         if (provisioned != PlayerReconnectProvisionStatus::Ready)
             return PlayerReconnectAdmissionStatus::GameplaySessionUnavailable;
+        if (Clock::now() >= deadline) {
+            retire_(binding);
+            return PlayerReconnectAdmissionStatus::Expired;
+        }
         if (!binding.client || binding.session == 0 ||
             !std::isfinite(binding.position.x) ||
             !std::isfinite(binding.position.y) ||
             !std::isfinite(binding.position.z) ||
-            !std::isfinite(binding.view_distance) || binding.view_distance <= 0)
+            !std::isfinite(binding.view_distance) || binding.view_distance <= 0) {
+            retire_(binding);
             return PlayerReconnectAdmissionStatus::InvalidGameplayBinding;
+        }
 
         if (!replication_.add_client(binding.client, binding.session,
                                      binding.position, binding.view_distance)) {
@@ -170,7 +176,15 @@ private:
         // A partial transport send is still an admitted session: the coordinator
         // retains the exact snapshot batch for flush_pending(). A zero-chunk failure
         // means no usable snapshot batch could be prepared, so roll back admission.
-        const auto snapshot = replication_.send_snapshot(binding.client);
+        ReplicationSendResult snapshot;
+        try {
+            snapshot = replication_.send_snapshot(binding.client);
+        } catch (...) {
+            interests_.unbind(binding.client);
+            replication_.remove_client(binding.client);
+            retire_(binding);
+            return PlayerReconnectAdmissionStatus::SnapshotPreparationFailed;
+        }
         if (!snapshot.complete() && snapshot.total_chunks == 0) {
             interests_.unbind(binding.client);
             replication_.remove_client(binding.client);
