@@ -94,12 +94,18 @@ int main() {
     unlimited_limits.jitter_percent = 0;
     OutboundPeerReconnectPolicy unlimited(unlimited_limits);
     bool unlimited_scheduled = true;
-    for (int attempt = 0; attempt < 12; ++attempt)
-        unlimited_scheduled = unlimited_scheduled &&
-            unlimited.schedule_retry(first, now).has_value();
+    auto retry_time = now;
+    for (int attempt = 0; attempt < 12; ++attempt) {
+        const auto due_at = unlimited.schedule_retry(first, retry_time);
+        if (!due_at || !unlimited.take_due_retry(first, *due_at)) {
+            unlimited_scheduled = false;
+            break;
+        }
+        retry_time = *due_at;
+    }
     check(unlimited_scheduled && unlimited.retry_count(first) == 12 &&
-          !unlimited.exhausted(first),
-          "zero retry limit keeps scheduling beyond the default finite retry budget");
+          !unlimited.exhausted(first) && unlimited.scheduled_retry_count() == 0,
+          "unlimited retries remain schedulable and consumable beyond the default finite budget");
 
     OutboundPeerReconnectLimits invalid_limits;
     invalid_limits.initial_delay = 0ms;

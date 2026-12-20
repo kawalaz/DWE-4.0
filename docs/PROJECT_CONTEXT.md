@@ -1751,3 +1751,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Hardened `OutboundPeerReconnectPolicy` unlimited-retry mode (`max_attempts == 0`) against wrapping its public 32-bit retry counter after long-running operation. The counter now saturates at its representable maximum while capped backoff scheduling continues.
 - Added deterministic policy coverage proving unlimited mode schedules beyond the default ten-attempt budget without reporting exhaustion.
 - This is a bounded-counter correctness hardening; no local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Exercise unlimited retries through due-retry consumption (2026-12-20)
+- Strengthened the reconnect-policy regression so the twelve unlimited retries are not merely scheduled repeatedly: each retry is advanced to its due time and consumed exactly once before the next failure is scheduled.
+- The assertion now also requires no retry to remain queued after the sequence, while the retry counter reaches twelve and the unlimited policy never reports exhaustion. This models the service's schedule/consume lifecycle more faithfully without changing production behavior.
+- No local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.
