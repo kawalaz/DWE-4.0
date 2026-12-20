@@ -702,3 +702,29 @@ requires a trusted delegated identity assertion and a real gameplay-session redi
 or proxy path; this helper does not implement that network path. A production
 multi-process authority backend must also enforce the ownership epoch atomically with
 the admission-side durable operation to close cross-process TOCTOU races.
+
+
+## Delegated player reconnect credential boundary
+
+`PlayerReconnectCredential.h` defines a short-lived, signed assertion for the end-player
+identity used during cross-server reconnect. Its canonical signing input is
+domain-separated and binds the issuer, key ID, stable PlayerId, target-server audience,
+region, reconnect request ID, ownership epoch, issue time and exclusive expiry time.
+The verifier applies a short maximum lifetime and bounded clock skew before asking the
+host's credential verifier to check the Ed25519-sized signature against its trusted key
+registry. Unknown or revoked keys and invalid signatures fail closed.
+
+This is deliberately separate from the DWRC v1 control frame and from the mTLS server
+identity. mTLS proves which server sent a request; it does not prove that the server is
+authorized to assert a particular end-player identity. The credential verifier is an
+injection seam, not a cryptographic implementation: the host must provide vetted
+Ed25519 verification, issuer-to-key authorization, key rotation/revocation and bounded
+local key lookup. No symmetric secret is shared among gameplay servers, and no raw
+player credential is placed into DWRC v1.
+
+The credential primitive is not yet carried by the reconnect wire protocol or enforced
+by the dispatcher/admission path. That integration requires a versioned DWRC protocol
+change and must preserve compatibility/fail-closed behavior; until then cross-server
+reconnect remains incomplete. The policy tests use a deterministic fake verifier and
+validate claim binding, expiry, clock skew, lifetime and rejection paths, not real
+cryptographic signature verification.
