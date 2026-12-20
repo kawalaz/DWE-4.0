@@ -1601,3 +1601,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The reconnect dispatcher therefore unbinds the old session at retirement initiation, rather than waiting for the asynchronous TLS close / `PeerRetired` event.
 - The queue-capacity reservation already accounts for up to three events per peer during a poll cycle; the new lifecycle events use that reserved capacity and mark the worker failed if its invariant is violated.
 - CI must validate this change on the exact branch HEAD. A live authenticated-peer rotation regression test remains a follow-up if the existing test harness can expose the service's inbound/outbound TLS lifecycle without introducing fragile timing.
+
+
+### Authenticated outbound TLS rotation integration regression (2026-12-20)
+- Extended the separate-process OpenSSL mTLS integration test to run the requesting process through `ControlPlaneService`, rather than calling the manager directly.
+- The client now proves a real mTLS-authenticated peer and encrypted request/response exchange, rotates its client TLS context, waits through a short configured grace period, and requires `PeerRetirementStarted` to identify the exact authenticated session and expected remote `ServerID{10}`.
+- The target remains a separate OS process, so the regression exercises the real socket/TLS handshake and service worker/event-queue boundary.
+- The test validates retirement initiation propagation; reconnect-after-rotation and inbound/server-context rotation remain separate follow-up coverage.

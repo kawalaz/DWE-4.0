@@ -1,4 +1,5 @@
 #include "dwe/world/OpenSslMtlsControlPlane.h"
+#include "dwe/world/ControlPlaneService.h"
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
 
 #include <openssl/ec.h>
@@ -158,7 +159,7 @@ int run_server(const char* ca, const char* cert, const char* key,
 }
 
 int run_client(const char* ca, const char* cert, const char* key,
-               const char* port_file) {
+                const char* port_file) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     std::uint16_t port = 0;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -172,51 +173,109 @@ int run_client(const char* ca, const char* cert, const char* key,
     }
     if (!port) return 20;
 
+    const auto configure_client = [&](SSL_CTX* context) {
+        OpenSslMtlsConfig config;
+        config.certificate_chain_file = cert;
+        config.private_key_file = key;
+        config.trust_bundle_file = ca;
+        std::string error;
+        return OpenSslMtlsPeerRegistry::configure_client_context(context, config, &error);
+    };
+
     SSL_CTX* context = SSL_CTX_new(TLS_client_method());
     if (!context) return 21;
-    OpenSslMtlsConfig config;
-    config.certificate_chain_file = cert;
-    config.private_key_file = key;
-    config.trust_bundle_file = ca;
-    std::string error;
-    if (!OpenSslMtlsPeerRegistry::configure_client_context(context, config, &error)) {
-        SSL_CTX_free(context); return 22;
+    if (!configure_client(context)) {
+        SSL_CTX_free(context);
+        return 22;
     }
+
     OpenSslMtlsPeerRegistry registry(4);
     const MtlsServerIdentityMap identities{{"spiffe://dwe/server/10", ServerID{10}}};
-    OpenSslMtlsControlPlane manager(nullptr, context, registry, identities, test_limits());
+    auto manager = std::make_unique<OpenSslMtlsControlPlane>(
+        nullptr, context, registry, identities, test_limits());
     SSL_CTX_free(context);
-    dwe::core::SessionId session = 0;
-    if (!manager.connect_peer("127.0.0.1", port, ServerID{10}, "localhost",
-                              &session, &error) || !session) return 23;
 
+    ControlPlaneServiceLimits service_limits;
+    service_limits.poll_interval = std::chrono::milliseconds(1);
+    service_limits.tls_rotation_grace_period = std::chrono::milliseconds(10);
+    ControlPlaneService service(std::move(manager), service_limits, test_limits());
+    if (!service.start()) return 23;
+    if (!service.connect_peer("127.0.0.1", port, ServerID{10}, "localhost")) {
+        service.stop();
+        return 24;
+    }
+
+    dwe::core::SessionId session = 0;
     bool authenticated = false;
     bool sent_ping = false;
     bool got_pong = false;
-    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (std::chrono::steady_clock::now() < stop && !got_pong) {
-        std::vector<ControlPlaneEvent> events;
-        manager.poll(events);
-        for (const auto& event : events) {
-            if (event.kind == ControlPlaneEventKind::PeerConnectFailed) return 24;
-            if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
-                if (event.server != ServerID{10}) return 25;
-                authenticated = true;
+    bool rotation_completed = false;
+    bool retirement_started = false;
+    bool retirement_event_exact = false;
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < stop && !retirement_started) {
+        for (const auto& event : service.drain_events(32)) {
+            if (event.kind == ControlPlaneServiceEventKind::PeerConnectFailed) {
+                service.stop();
+                return 25;
             }
-            if (event.kind == ControlPlaneEventKind::FrameReceived &&
+            if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                if (event.server != ServerID{10}) {
+                    service.stop();
+                    return 26;
+                }
+                session = event.session;
+                authenticated = session != 0 &&
+                    service.authenticated_peer(session).has_value();
+            }
+            if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47}) {
                 got_pong = true;
             }
+            if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                event.message.find("scheduled graceful retirement of 1 authenticated outbound") !=
+                    std::string::npos)
+                rotation_completed = true;
+            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
+                retirement_started = true;
+                retirement_event_exact = event.session == session &&
+                    event.server == ServerID{10} && session != 0;
+            }
         }
+
         if (authenticated && !sent_ping) {
-            sent_ping = manager.queue(session, {
+            sent_ping = service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
-            if (!sent_ping) return 26;
+            if (!sent_ping) {
+                service.stop();
+                return 27;
+            }
+        }
+
+        if (got_pong && !rotation_completed) {
+            SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
+            if (!replacement || !configure_client(replacement)) {
+                SSL_CTX_free(replacement);
+                service.stop();
+                return 28;
+            }
+            const bool accepted = service.rotate_tls_contexts(nullptr, replacement);
+            SSL_CTX_free(replacement);
+            if (!accepted) {
+                service.stop();
+                return 29;
+            }
+            // Prevent repeated rotation requests while waiting for the worker event.
+            rotation_completed = false;
+            got_pong = false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return authenticated && sent_ping && got_pong ? 0 : 27;
+
+    service.stop();
+    return authenticated && sent_ping && rotation_completed &&
+        retirement_started && retirement_event_exact ? 0 : 30;
 }
 
 #if defined(_WIN32)
