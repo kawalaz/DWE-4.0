@@ -4,6 +4,7 @@
 #include "dwe/world/ControlPlaneHeartbeat.h"
 #include "dwe/world/OutboundPeerReconnectPolicy.h"
 #include "dwe/world/AuthenticatedServerTransport.h"
+#include "dwe/world/ControlPlaneServiceEvents.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -36,33 +37,6 @@ struct ControlPlaneServiceLimits {
     std::chrono::milliseconds tls_rotation_grace_period{30000};
     ControlPlaneHeartbeatLimits heartbeat{};
     OutboundPeerReconnectLimits reconnect{};
-};
-
-enum class ControlPlaneServiceEventKind : std::uint8_t {
-    PeerAuthenticated,
-    FrameReceived,
-    PeerDisconnected,
-    PeerConnectFailed,
-    CommandRejected,
-    WorkerFailed,
-    PeerRemoved,
-    TlsContextsRotated,
-    PeerRetirementStarted,
-    PeerRetired
-};
-
-struct ControlPlaneServiceEvent {
-    ControlPlaneServiceEventKind kind{ControlPlaneServiceEventKind::CommandRejected};
-    dwe::core::SessionId session{0};
-    ServerID server{};
-    ServerControlFrame frame{};
-    std::string message;
-    bool retryable{false};
-    ControlPlaneFailureReason failure_reason{ControlPlaneFailureReason::None};
-    int ssl_error{0};
-    int native_error{0};
-    unsigned long openssl_error{0};
-    long certificate_verify_result{X509_V_OK};
 };
 
 // Point-in-time, thread-safe operational snapshot. Queue counts/bytes are retained
