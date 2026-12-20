@@ -34,12 +34,19 @@ struct PlayerReconnectPlan {
     }
 };
 
+class IPlayerReconnectResolver {
+public:
+    virtual ~IPlayerReconnectResolver() = default;
+    virtual PlayerReconnectPlan resolve(dwe::network::PlayerId player,
+                                        ServerID local_server) const = 0;
+};
+
 // Resolves a reconnect using stable authenticated identity and current routing state.
 // It does not create sessions, mutate interest registries, or send snapshots: the host
 // must first register the new authenticated transport session, then bind its fresh
 // ClientID to the returned region/epoch and request a new snapshot. This keeps old
 // session IDs, queued packets and ACK baselines out of the reconnect path.
-class PlayerReconnectResolver {
+class PlayerReconnectResolver final : public IPlayerReconnectResolver {
 public:
     PlayerReconnectResolver(const IPlayerRegionAssignmentStore& assignments,
                             const RegionRoutingBootstrap& bootstrap,
@@ -49,7 +56,7 @@ public:
           migration_(migration), admission_(admission) {}
 
     PlayerReconnectPlan resolve(dwe::network::PlayerId player,
-                                ServerID local_server) const {
+                                ServerID local_server) const override {
         PlayerReconnectPlan plan;
         plan.player = player;
         if (player == 0 || !local_server) {

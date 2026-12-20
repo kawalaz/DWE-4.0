@@ -44,8 +44,9 @@ enum class PlayerReconnectRejectReason : std::uint8_t {
     Expired = 7
 };
 
-// Serializes dispatcher state across the control-plane consumer and world-thread
-// response path. Callbacks must not re-enter this dispatcher.
+// Serializes dispatcher state across control-plane consumers and response handling.
+// External callbacks run without state_mutex_: read-only queries are allowed, but callbacks
+// must not recursively dispatch events or mutate this dispatcher.
 // The enqueue callback MUST enqueue immutable work for later world-thread processing;
 // it must not create sessions or mutate world state here. The world-thread handler must
 // re-run PlayerReconnectResolver immediately before admitting a new player session.
@@ -59,7 +60,7 @@ public:
     PlayerReconnectControlPlaneDispatcher(
         ServerID local_server, const IAuthenticatedServerTransport& identity_source,
         PlayerReconnectControlPlaneAdapter::QueueFn send,
-        const PlayerReconnectResolver& resolver,
+        const IPlayerReconnectResolver& resolver,
         const IPlayerReconnectCredentialVerifier& credential_verifier,
         std::function<std::uint64_t()> unix_clock, QueueFn enqueue,
         PlayerReconnectDispatcherLimits limits = {},
@@ -308,10 +309,30 @@ private:
         };
         PlayerReconnectPlan plan;
         try {
-            plan = resolver_.resolve(request.player, local_server_);
+            // Resolver dependencies are host-owned routing state and must remain serialized.
+            // This mutex serializes resolver calls from this dispatcher while allowing
+            // disconnect/expiry/read-only dispatcher operations to proceed independently.
+            lock.unlock();
+            {
+                std::lock_guard resolver_lock(resolver_mutex_);
+                plan = resolver_.resolve(request.player, local_server_);
+            }
+            lock.lock();
         } catch (...) {
+            if (!lock.owns_lock()) lock.lock();
             release_reservation();
             throw;
+        }
+
+        // A peer may disconnect or the reservation may expire while routing is resolved.
+        const auto resolved = in_flight_requests_.find(key);
+        const auto resolved_peer = peers_.find(session);
+        if (resolved == in_flight_requests_.end() ||
+            resolved->second.reservation != reservation ||
+            resolved->second.session != session || resolved->second.deadline <= now ||
+            resolved_peer == peers_.end() || resolved_peer->second != authenticated->server) {
+            release_reservation();
+            return PlayerReconnectDispatchResult::RequestRejected;
         }
         if (plan.status == PlayerReconnectStatus::RegionMigrating ||
             plan.status == PlayerReconnectStatus::RegionUnavailable ||
@@ -378,10 +399,13 @@ private:
     }
 
     mutable std::mutex state_mutex_;
+    // Routing stores are serialized by the host; this additionally serializes
+    // resolver calls originating from concurrent dispatcher consumers.
+    mutable std::mutex resolver_mutex_;
     ServerID local_server_{};
     PlayerReconnectControlPlaneAdapter adapter_;
     const IAuthenticatedServerTransport& identity_source_;
-    const PlayerReconnectResolver& resolver_;
+    const IPlayerReconnectResolver& resolver_;
     const IPlayerReconnectCredentialVerifier& credential_verifier_;
     std::function<std::uint64_t()> unix_clock_;
     QueueFn enqueue_;

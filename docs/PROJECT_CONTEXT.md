@@ -1555,3 +1555,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a deterministic paused-verifier test that advances expiry while verification is blocked, then confirms the stale verification result is rejected.
 - The expiry return count continues to report removed remembered replay records; in-flight reservation cleanup is intentionally not included in that count.
 - Resolver execution remains serialized with dispatcher state until its routing dependencies provide an explicit safe execution/snapshot contract. No local build was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Reconnect resolver callback isolation — 2026-12-20
+- Added `IPlayerReconnectResolver` so dispatcher resolver behavior can be independently exercised without coupling tests to concrete routing stores.
+- `PlayerReconnectControlPlaneDispatcher` now runs `resolve()` outside `state_mutex_`, under a dedicated resolver mutex that serializes concurrent resolver calls originating from this dispatcher. This keeps the routing resolver serialized while allowing disconnect, expiry, duplicate checks, and read-only dispatcher queries to proceed.
+- After resolver completion, dispatcher revalidates the in-flight reservation, owning session, deadline, and peer binding before interpreting the plan or enqueueing work. Disconnect/expiry therefore invalidates stale resolver results.
+- Added a paused/re-entrant resolver test: read-only counters are queried during resolution, duplicate request is rejected, disconnect succeeds, and the stale result cannot enqueue.
+- The resolver mutex does not replace the host's requirement to serialize all external operations on shared routing stores; host-side migration/bootstrap/assignment operations must continue to obey their documented owner-thread synchronization contract.
+- No local build was run. Exact-head CI is required; no PR/merge and master remains untouched.

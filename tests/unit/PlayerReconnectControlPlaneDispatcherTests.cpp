@@ -38,6 +38,16 @@ public:
     }
 };
 
+class TestReconnectResolver final : public IPlayerReconnectResolver {
+public:
+    mutable std::function<PlayerReconnectPlan(dwe::network::PlayerId, ServerID)> on_resolve;
+    PlayerReconnectPlan resolve(dwe::network::PlayerId player,
+                                ServerID local_server) const override {
+        if (on_resolve) return on_resolve(player, local_server);
+        return {PlayerReconnectStatus::LocalAuthority, player, {20}, local_server, 1};
+    }
+};
+
 static ServerControlFrame make_v2_frame(const PlayerReconnectControlMessage& request,
                                         bool valid_signature = true) {
     PlayerReconnectControlEnvelopeV2 envelope;
@@ -532,6 +542,76 @@ int main() {
               PlayerReconnectDispatchResult::PeerBound &&
           bounded_dispatcher.bound_peers() == 1,
           "a different authenticated peer can bind after slot release");
+
+    // Resolver callbacks run outside dispatcher state lock but are serialized with
+    // each other. Disconnect invalidates the reservation before the result is committed.
+    TestPeers resolver_identities;
+    resolver_identities.peers.emplace(90, AuthenticatedServerPeer{90, {1}});
+    TestReconnectResolver test_resolver;
+    TestCredentialVerifier resolver_verifier;
+    PlayerReconnectControlPlaneDispatcher* resolver_dispatcher_ptr = nullptr;
+    std::atomic<bool> resolver_reentered{false}, pause_resolver{false};
+    std::atomic<bool> resolver_entered{false}, release_resolver{false};
+    std::atomic<int> resolver_enqueues{0};
+    PlayerReconnectControlPlaneDispatcher resolver_dispatcher(
+        {2}, resolver_identities,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        test_resolver, resolver_verifier, [] { return std::uint64_t{1010}; },
+        [&](dwe::core::SessionId, ServerID,
+            const PlayerReconnectControlMessage&, SignedPlayerReconnectCredential,
+            const PlayerReconnectPlan&, std::chrono::steady_clock::time_point) {
+            resolver_enqueues.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        });
+    resolver_dispatcher_ptr = &resolver_dispatcher;
+    test_resolver.on_resolve = [&](dwe::network::PlayerId player, ServerID local_server) {
+        (void)resolver_dispatcher_ptr->bound_peers();
+        (void)resolver_dispatcher_ptr->remembered_requests();
+        resolver_reentered.store(true, std::memory_order_relaxed);
+        if (pause_resolver.load(std::memory_order_acquire)) {
+            resolver_entered.store(true, std::memory_order_release);
+            while (!release_resolver.load(std::memory_order_acquire))
+                std::this_thread::yield();
+        }
+        return PlayerReconnectPlan{
+            PlayerReconnectStatus::LocalAuthority, player, {20}, local_server, 1};
+    };
+    auto resolver_peer_up = authenticated;
+    resolver_peer_up.session = 90;
+    check(resolver_dispatcher.consume(resolver_peer_up, now) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "resolver test binds authenticated peer");
+    auto resolver_request = request;
+    resolver_request.request_id = 9901;
+    resolver_request.requester = {1};
+    resolver_request.target = {2};
+    received.session = 90;
+    received.frame = make_v2_frame(resolver_request);
+    pause_resolver.store(true, std::memory_order_release);
+    std::atomic<PlayerReconnectDispatchResult> resolver_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread resolver_thread([&] {
+        resolver_result.store(resolver_dispatcher.consume(received, now),
+                              std::memory_order_release);
+    });
+    while (!resolver_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    check(resolver_dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::DuplicateRejected,
+          "in-flight resolver reservation rejects a concurrent duplicate");
+    auto resolver_peer_down = resolver_peer_up;
+    resolver_peer_down.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    check(resolver_dispatcher.consume(resolver_peer_down, now) ==
+              PlayerReconnectDispatchResult::PeerUnbound,
+          "disconnect proceeds while resolver callback is paused");
+    release_resolver.store(true, std::memory_order_release);
+    resolver_thread.join();
+    pause_resolver.store(false, std::memory_order_release);
+    check(resolver_reentered.load(std::memory_order_relaxed) &&
+          resolver_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::RequestRejected &&
+          resolver_enqueues.load(std::memory_order_relaxed) == 0,
+          "resolver re-entry is safe and stale routing result cannot enqueue after disconnect");
 
 
     if (failures) std::cerr << failures << " failure(s)\n";
