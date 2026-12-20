@@ -728,3 +728,23 @@ change and must preserve compatibility/fail-closed behavior; until then cross-se
 reconnect remains incomplete. The policy tests use a deterministic fake verifier and
 validate claim binding, expiry, clock skew, lifetime and rejection paths, not real
 cryptographic signature verification.
+
+
+## DWRC v2 signed reconnect envelope
+
+`PlayerReconnectControlPlaneV2.h` adds an explicit v2 request envelope without changing
+the fixed-size DWRC v1 codec. V2 carries the delegated credential key ID, all signed
+claims and the 64-byte signature. The codec enforces a configurable total frame limit
+(default 512 bytes), a bounded key ID, exact lengths, request-only semantics, reserved
+field validation and equality between the routing request and the credential claims.
+The credential's signed fields include the issuer, stable PlayerId, target audience,
+authenticated requester, region, request ID, ownership epoch and validity interval.
+
+V2 is an opt-in codec, not yet a production reconnect rollout. The current dispatcher
+still consumes the v1 adapter path and does not yet invoke the credential verifier.
+Hosts must not treat a successfully decoded v2 envelope as authenticated until
+`verify_player_reconnect_credential` succeeds against a trusted key registry. V1 must
+remain explicitly disabled for production reconnect once the dispatcher is switched
+to mandatory credentials; no silent fallback/downgrade is permitted. Tests cover
+round-trip encoding, claim mismatch, malformed/truncated data and size bounds, but
+still use no real signing key or cryptographic implementation.
