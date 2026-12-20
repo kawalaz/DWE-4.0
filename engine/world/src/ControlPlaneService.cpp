@@ -610,6 +610,30 @@ void ControlPlaneService::run() noexcept {
             }
             if (!may_poll) continue;
 
+            // Publish retirement initiation through the same bounded event queue used by
+            // explicit RetirePeerCommand. The reconnect dispatcher must unbind the old
+            // authenticated session before its asynchronous TLS close completes.
+            const auto publish_rotation_retirement = [&](dwe::core::SessionId session,
+                                                          ServerID server) {
+                ControlPlaneServiceEvent event;
+                event.kind = ControlPlaneServiceEventKind::PeerRetirementStarted;
+                event.session = session;
+                event.server = server;
+                event.message = "TLS context rotation grace period elapsed; session retirement started";
+                bound_message(event.message);
+                const auto bytes = event_bytes(event);
+                std::lock_guard lock(mutex_);
+                if (events_.size() >= service_limits_.event_capacity ||
+                    bytes > service_limits_.max_event_bytes - pending_event_bytes_) {
+                    worker_failed = true;
+                    return;
+                }
+                pending_event_bytes_ += bytes;
+                events_.push_back(std::move(event));
+                event_queue_high_watermark_ = std::max(event_queue_high_watermark_, events_.size());
+                event_bytes_high_watermark_ = std::max(event_bytes_high_watermark_, pending_event_bytes_);
+            };
+
             // Retire only exact authenticated sessions captured after context rotation.
             // Inbound candidates are keyed by SessionId; outbound candidates also revalidate ServerID.
             const auto retirement_now = OutboundPeerReconnectPolicy::Clock::now();
@@ -632,6 +656,7 @@ void ControlPlaneService::run() noexcept {
                 if (control_plane_->retire_peer(session)) {
                     heartbeat_monitor.disconnected(session);
                     retiring_sessions_[key] = session;
+                    publish_rotation_retirement(session, ServerID{key});
                 }
                 it = pending_tls_retirements_.erase(it);
             }
@@ -651,6 +676,7 @@ void ControlPlaneService::run() noexcept {
                 if (control_plane_->retire_peer(session)) {
                     heartbeat_monitor.disconnected(session);
                     inbound_sessions_.erase(inbound);
+                    publish_rotation_retirement(session, it->second.server);
                 }
                 it = pending_inbound_tls_retirements_.erase(it);
             }

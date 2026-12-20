@@ -1593,3 +1593,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The dispatcher now serializes `PeerAuthenticated` with lifecycle mutations and treats `PeerRetirementStarted` as an immediate unbind, clearing in-flight reservations for that session. Later `PeerRetired`/disconnect notifications remain safe and idempotent.
 - Added a regression test proving that a retiring session is immediately rejected for reconnect work and a replacement authenticated session can bind independently.
 - No local build run; exact-head CI required. No PR/merge; `master` remains untouched.
+
+
+### TLS context rotation retirement event propagation (2026-12-20)
+- `ControlPlaneService` now emits `PeerRetirementStarted` when a session scheduled by TLS context rotation reaches its grace-period deadline and `retire_peer()` accepts the retirement.
+- This applies to both authenticated outbound desired peers and authenticated inbound peers. The event carries the exact session and server identity and is inserted into the existing bounded service event queue.
+- The reconnect dispatcher therefore unbinds the old session at retirement initiation, rather than waiting for the asynchronous TLS close / `PeerRetired` event.
+- The queue-capacity reservation already accounts for up to three events per peer during a poll cycle; the new lifecycle events use that reserved capacity and mark the worker failed if its invariant is violated.
+- CI must validate this change on the exact branch HEAD. A live authenticated-peer rotation regression test remains a follow-up if the existing test harness can expose the service's inbound/outbound TLS lifecycle without introducing fragile timing.
