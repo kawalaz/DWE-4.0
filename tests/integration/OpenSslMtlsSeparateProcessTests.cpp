@@ -413,6 +413,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     bool failed_peer_disconnected = false;
     bool retry_reset = false;
     bool transport_loss_accounted = false;
+    bool stable_peer_health_is_clean = false;
     std::uint64_t last_reconnect_attempts = 0;
     std::uint64_t last_successful_reauthentications = 0;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
@@ -550,7 +551,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peer10_health->last_failure == ControlPlanePeerFailureKind::TransportClosed &&
             last_reconnect_attempts == 1 &&
             last_successful_reauthentications == 1;
-        const bool stable_peer_health_is_clean = peer12_health != peer_health.end() &&
+        stable_peer_health_is_clean = peer12_health != peer_health.end() &&
             peer12_health->state == ControlPlanePeerState::Connected &&
             peer12_health->session == peers[1].original &&
             peer12_health->disconnect_count == 0 &&

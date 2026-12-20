@@ -1739,3 +1739,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Tightened the abrupt transport-loss integration regression to require exactly one retry dial and exactly one successful reauthentication, with zero connect failures for the affected desired peer. This prevents an unexpected extra retry/re-authentication from being hidden by nonzero counters.
 - The independent surviving peer must remain in the Connected state on its original session, with zero disconnects and zero connect failures; event-stream isolation alone is no longer the only proof that it stayed healthy.
 - This is test-only assertion hardening. Exact-head Linux/Windows mTLS CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Fix surviving-peer health diagnostic scope (2026-12-20)
+- Exact-head CI for `4658fd2` found that the newly added `stable_peer_health_is_clean` flag was local to the polling loop but also printed after the loop in timeout diagnostics; Linux and Windows mTLS builds failed at that reference.
+- Moved the flag to the enclosing client-test scope and update it from each health snapshot, matching the existing retained reconnect counters. The completion predicate continues to evaluate the current loop snapshot, and timeout output reports the last observed value.
+- No assertion was weakened. This is a compile-scope correction; exact-head CI must pass before this test hardening is considered verified. No local build/test was run; no PR/merge and master remains untouched.
