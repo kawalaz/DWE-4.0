@@ -209,7 +209,7 @@ int run_server(const char* ca, const char* cert, const char* key,
             disconnected_original_sessions.size() < client_count ||
             (rotate_server_context &&
              (retirement_started_sessions.size() < client_count || rotation_completed_events != 1)) ||
-            registry.size() != client_count)) {
+            registry.size() != (expect_replacement ? client_count : 0))) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                 if ((event.server != ServerID{11} && event.server != ServerID{12}) ||
@@ -315,7 +315,7 @@ int run_server(const char* ca, const char* cert, const char* key,
           rotation_requested && rotation_completed_events == 1)) &&
         retirement_preceded_reauthentication &&
         disconnected_original_sessions.size() == client_count &&
-        registry.size() == client_count;
+        registry.size() == (expect_replacement ? client_count : 0);
     if (!success) {
         std::cerr << "server multi-peer rotation diagnostics: original="
                   << original_sessions.size()
@@ -410,8 +410,23 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     while (std::chrono::steady_clock::now() < stop) {
         for (const auto& event : service.drain_events(64)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerConnectFailed) {
+                const auto health = service.health();
+                const auto peer_health = service.peer_health();
+                const auto failed_peer = std::find_if(peer_health.begin(), peer_health.end(),
+                    [&](const ControlPlanePeerHealth& value) {
+                        return value.server == event.server;
+                    });
                 std::cerr << "multi-peer client connect failed for ServerID "
-                          << event.server.value << ": " << event.message << '\n';
+                          << event.server.value << ": " << event.message
+                          << " desired=" << health.desired_peers
+                          << " active=" << health.active_desired_peers;
+                if (failed_peer != peer_health.end()) {
+                    std::cerr << " retries=" << failed_peer->retry_attempts
+                              << " disconnects=" << failed_peer->disconnect_count
+                              << " connect_failures=" << failed_peer->connect_failure_count
+                              << " last_failure=" << failed_peer->last_failure_message;
+                }
+                std::cerr << '\n';
                 service.stop();
                 return 45;
             }

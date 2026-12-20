@@ -1701,3 +1701,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - ServerID 12 is hosted by a stable target process that expects exactly one authenticated session and one application exchange. The client asserts that this peer never disconnects or reauthenticates while ServerID 10 reconnects.
 - The client checks that both desired bindings remain registered and active after recovery and that ServerID 10 retry counter resets after successful reauthentication. The ServerID 10 target requires both old and replacement sessions to exchange application frames and disconnect cleanly.
 - This is controlled graceful-retirement/reconnect coverage through the real socket/TLS/service-worker path; it is not claimed as an unannounced remote crash or packet-loss test. Exact-head Linux/Windows mTLS CI is required. No local build was run; no PR/merge and master remains untouched.
+
+
+### Multi-peer reconnect CI failure diagnostics (2026-12-20)
+- Exact-head CI for `753d064` compiled the mTLS targets on Linux and Windows, but the separate-process mTLS test failed on both OpenSSL platforms.
+- Corrected the stable-target server's expected final registry size: in the no-replacement scenario, the client closes its one stable session during normal shutdown, so the registry must be empty rather than retain one peer. The server loop now waits for that expected empty state instead of timing out.
+- Added bounded peer-health details to client connect-failure diagnostics (retry count, disconnect count, connect-failure count, and last failure message) so any remaining reconnect failure identifies the service state.
+- This is a test-harness correction/diagnostic change, not a claim that the reconnect regression now passes. Exact-head Linux/Windows mTLS CI is required. No local build was run; no PR/merge and `master` remains untouched.
