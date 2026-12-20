@@ -26,6 +26,41 @@
 using namespace dwe::world;
 
 namespace {
+using KeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+using BioPtr = std::unique_ptr<BIO, decltype(&BIO_free)>;
+
+KeyPtr make_ed25519_key() {
+    EVP_PKEY_CTX* raw = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
+    if (!raw) return {nullptr, EVP_PKEY_free};
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(
+        raw, EVP_PKEY_CTX_free);
+    EVP_PKEY* key = nullptr;
+    if (EVP_PKEY_keygen_init(context.get()) != 1 ||
+        EVP_PKEY_keygen(context.get(), &key) != 1)
+        return {nullptr, EVP_PKEY_free};
+    return {key, EVP_PKEY_free};
+}
+
+std::string private_key_pem(EVP_PKEY* key) {
+    BIO* raw = BIO_new(BIO_s_mem());
+    if (!raw) return {};
+    BioPtr bio(raw, BIO_free);
+    if (PEM_write_bio_PrivateKey(bio.get(), key, nullptr, nullptr, 0,
+                                 nullptr, nullptr) != 1) return {};
+    char* data = nullptr;
+    const auto size = BIO_get_mem_data(bio.get(), &data);
+    return size > 0 && data
+        ? std::string(data, static_cast<std::size_t>(size)) : std::string{};
+}
+
+std::array<std::uint8_t, 32> public_key_bytes(EVP_PKEY* key) {
+    std::array<std::uint8_t, 32> bytes{};
+    std::size_t size = bytes.size();
+    if (EVP_PKEY_get_raw_public_key(key, bytes.data(), &size) != 1 ||
+        size != bytes.size()) bytes.fill(0);
+    return bytes;
+}
+
 int failures = 0;
 void check(bool value, const char* message) {
     if (!value) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
