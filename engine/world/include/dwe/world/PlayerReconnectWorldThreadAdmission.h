@@ -146,6 +146,17 @@ private:
             retire_(binding);
             return PlayerReconnectAdmissionStatus::Expired;
         }
+        // Provisioning may involve a host identity/session service. Re-read the route
+        // and lease after that boundary before registering any replication state.
+        const auto latest_plan = resolver_.resolve(request.player, local_server_);
+        if (latest_plan.status != PlayerReconnectStatus::LocalAuthority ||
+            latest_plan.owner != local_server_ || latest_plan.region != request.region ||
+            latest_plan.ownership_epoch != request.ownership_epoch ||
+            !admission_.can_serve_region(request.region, local_server_,
+                                         request.ownership_epoch)) {
+            retire_(binding);
+            return PlayerReconnectAdmissionStatus::AuthorityLost;
+        }
         if (!binding.client || binding.session == 0 ||
             !std::isfinite(binding.position.x) ||
             !std::isfinite(binding.position.y) ||
