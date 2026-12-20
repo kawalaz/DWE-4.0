@@ -393,9 +393,9 @@ int main() {
           bounded_admissions.load(std::memory_order_relaxed) == 3,
           "capacity becomes available after TTL expiration");
 
-    auto disconnected = authenticated;
-    disconnected.kind = ControlPlaneServiceEventKind::PeerDisconnected;
-    check(bounded_dispatcher.consume(disconnected, now +
+    auto peer_disconnected_event = authenticated;
+    peer_disconnected_event.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    check(bounded_dispatcher.consume(peer_disconnected_event, now +
               std::chrono::milliseconds(1002)) ==
               PlayerReconnectDispatchResult::PeerUnbound &&
           bounded_dispatcher.bound_peers() == 0,
