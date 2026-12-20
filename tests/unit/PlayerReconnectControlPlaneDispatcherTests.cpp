@@ -80,13 +80,15 @@ int main() {
             outbound.emplace_back(session, std::move(frame));
             return true;
         },
-        resolver,
+        resolver, credential_verifier, [] { return std::uint64_t{1010}; },
         [&](dwe::core::SessionId, ServerID,
             const PlayerReconnectControlMessage& request,
+            SignedPlayerReconnectCredential credential,
             const PlayerReconnectPlan& plan,
             std::chrono::steady_clock::time_point) {
             if (!allow_enqueue) return false;
             queued.push_back(request);
+            queued_credentials.push_back(std::move(credential));
             plans.push_back(plan);
             return true;
         });
@@ -114,6 +116,15 @@ int main() {
     received.session = 77;
     received.frame = frame;
 
+    check(dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "valid request for the current local owner enters the world queue");
+    check(queued.size() == 1 && queued_credentials.size() == 1 &&\n          queued_credentials.front().claims.issuer == ServerID{44} &&\n          plans.size() == 1 &&
+          plans.front().status == PlayerReconnectStatus::LocalAuthority &&
+          plans.front().region == RegionID{20} &&
+          plans.front().ownership_epoch == 1,
+          "queued work carries a freshly resolved local-authority plan");
+
     auto invalid_signature = request;
     invalid_signature.request_id = 504;
     received.frame = make_v2_frame(invalid_signature, false);
@@ -129,15 +140,7 @@ int main() {
     check(dispatcher.consume(received, now + std::chrono::milliseconds(9)) ==
               PlayerReconnectDispatchResult::RequestRejected && queued.size() == 1,
           "unsigned DWRC v1 is rejected without downgrade");
-
-    check(dispatcher.consume(received, now) ==
-              PlayerReconnectDispatchResult::RequestQueued,
-          "valid request for the current local owner enters the world queue");
-    check(queued.size() == 1 && queued_credentials.size() == 1 &&\n          queued_credentials.front().claims.issuer == ServerID{44} &&\n          plans.size() == 1 &&
-          plans.front().status == PlayerReconnectStatus::LocalAuthority &&
-          plans.front().region == RegionID{20} &&
-          plans.front().ownership_epoch == 1,
-          "queued work carries a freshly resolved local-authority plan");
+    received.frame = frame;
 
     check(dispatcher.consume(received, now + std::chrono::milliseconds(1)) ==
               PlayerReconnectDispatchResult::DuplicateRejected,
@@ -165,8 +168,7 @@ int main() {
     auto stale = request;
     stale.request_id = 502;
     stale.ownership_epoch = 9;
-    const auto stale_wire = PlayerReconnectControlCodec::encode(stale);
-    received.frame.payload = stale_wire.value_or(std::vector<std::uint8_t>{});
+    received.frame = make_v2_frame(stale);
     check(dispatcher.consume(received, now + std::chrono::milliseconds(2)) ==
               PlayerReconnectDispatchResult::RequestRejected,
           "stale ownership epoch is not queued");
@@ -177,8 +179,7 @@ int main() {
 
     auto queue_full = request;
     queue_full.request_id = 503;
-    const auto queue_full_wire = PlayerReconnectControlCodec::encode(queue_full);
-    received.frame.payload = queue_full_wire.value_or(std::vector<std::uint8_t>{});
+    received.frame = make_v2_frame(queue_full);
     allow_enqueue = false;
     check(dispatcher.consume(received, now + std::chrono::milliseconds(3)) ==
               PlayerReconnectDispatchResult::CapacityRejected,
