@@ -1043,7 +1043,7 @@ int main(int argc, char** argv) {
             "--server-single", ca_path.string(), server_cert.string(),
             server_key.string(), first_peer_port_file.string()});
         ChildProcess second_peer_server = spawn(executable, {
-            "--server-stable", ca_path.string(), second_client_cert.string(),
+            "--server-single", ca_path.string(), second_client_cert.string(),
             second_client_key.string(), second_peer_port_file.string()});
         check(first_peer_server.valid(),
               "spawn first distinct outbound target server identity");
@@ -1051,7 +1051,7 @@ int main(int argc, char** argv) {
               "spawn second distinct outbound target server identity");
         if (first_peer_server.valid() && second_peer_server.valid()) {
             ChildProcess multi_peer_client = spawn(executable, {
-                "--client-multi-reconnect", ca_path.string(), client_cert.string(),
+                "--client-multi", ca_path.string(), client_cert.string(),
                 client_key.string(), first_peer_port_file.string(),
                 second_peer_port_file.string()});
             check(multi_peer_client.valid(),
@@ -1065,8 +1065,7 @@ int main(int argc, char** argv) {
                 process_succeeded(client_status);
             if (multi_peer_client.valid())
                 check(client_succeeded,
-                      "one ControlPlaneService reconnects one retired peer while the other remains active");
-
+                      "one ControlPlaneService rotates one client TLS context across both desired peers");
             if (client_succeeded) {
                 const bool first_server_finished = wait_for_process(
                     first_peer_server, std::chrono::seconds(30), first_server_status);
@@ -1077,8 +1076,6 @@ int main(int argc, char** argv) {
                 check(second_server_finished && process_succeeded(second_server_status),
                       "second target observes old and replacement sessions and cleans up");
             } else {
-                // A failed or missing client cannot satisfy either server. Reap both
-                // children immediately instead of waiting through their full timeout.
                 ProcessExitCode unused_status = 0;
                 if (first_peer_server.valid())
                     wait_for_process(first_peer_server, std::chrono::milliseconds(100),
@@ -1098,6 +1095,67 @@ int main(int argc, char** argv) {
         }
         std::filesystem::remove(first_peer_port_file, ignored);
         std::filesystem::remove(second_peer_port_file, ignored);
+
+        const auto reconnect_first_port_file =
+            temp / ("dwe-process-peer-10-reconnect-port-" + suffix + ".txt");
+        const auto reconnect_second_port_file =
+            temp / ("dwe-process-peer-12-reconnect-port-" + suffix + ".txt");
+        ChildProcess reconnect_first_server = spawn(executable, {
+            "--server-single", ca_path.string(), server_cert.string(),
+            server_key.string(), reconnect_first_port_file.string()});
+        ChildProcess stable_second_server = spawn(executable, {
+            "--server-stable", ca_path.string(), second_client_cert.string(),
+            second_client_key.string(), reconnect_second_port_file.string()});
+        check(reconnect_first_server.valid(),
+              "spawn reconnect target for ServerID 10");
+        check(stable_second_server.valid(),
+              "spawn stable target for ServerID 12");
+        if (reconnect_first_server.valid() && stable_second_server.valid()) {
+            ChildProcess reconnect_client = spawn(executable, {
+                "--client-multi-reconnect", ca_path.string(), client_cert.string(),
+                client_key.string(), reconnect_first_port_file.string(),
+                reconnect_second_port_file.string()});
+            check(reconnect_client.valid(),
+                  "spawn one service to reconnect one of two desired peers");
+            ProcessExitCode client_status = 0;
+            ProcessExitCode first_server_status = 0;
+            ProcessExitCode second_server_status = 0;
+            const bool client_finished = reconnect_client.valid() &&
+                wait_for_process(reconnect_client, std::chrono::seconds(30), client_status);
+            const bool client_succeeded = client_finished &&
+                process_succeeded(client_status);
+            if (reconnect_client.valid())
+                check(client_succeeded,
+                      "ServerID 10 reconnects while ServerID 12 keeps its original session");
+            if (client_succeeded) {
+                const bool first_server_finished = wait_for_process(
+                    reconnect_first_server, std::chrono::seconds(30), first_server_status);
+                const bool second_server_finished = wait_for_process(
+                    stable_second_server, std::chrono::seconds(30), second_server_status);
+                check(first_server_finished && process_succeeded(first_server_status),
+                      "ServerID 10 target observes old and replacement sessions");
+                check(second_server_finished && process_succeeded(second_server_status),
+                      "ServerID 12 target observes only its stable original session");
+            } else {
+                ProcessExitCode unused_status = 0;
+                if (reconnect_first_server.valid())
+                    wait_for_process(reconnect_first_server, std::chrono::milliseconds(100),
+                                     unused_status);
+                if (stable_second_server.valid())
+                    wait_for_process(stable_second_server, std::chrono::milliseconds(100),
+                                     unused_status);
+            }
+        } else {
+            ProcessExitCode unused_status = 0;
+            if (reconnect_first_server.valid())
+                wait_for_process(reconnect_first_server, std::chrono::milliseconds(100),
+                                 unused_status);
+            if (stable_second_server.valid())
+                wait_for_process(stable_second_server, std::chrono::milliseconds(100),
+                                 unused_status);
+        }
+        std::filesystem::remove(reconnect_first_port_file, ignored);
+        std::filesystem::remove(reconnect_second_port_file, ignored);
     }
     std::filesystem::remove(ca_path, ignored);
     std::filesystem::remove(server_cert, ignored);
