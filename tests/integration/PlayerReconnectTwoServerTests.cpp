@@ -1,6 +1,7 @@
 #include "dwe/world/PlayerReconnectControlPlaneDispatcher.h"
 #include "dwe/world/PlayerReconnectControlPlaneV2Adapter.h"
 
+#include <algorithm>
 #include <iostream>
 #include <unordered_map>
 #include <utility>
@@ -28,7 +29,7 @@ public:
     bool sign(const PlayerReconnectCredentialClaims& claims,
               std::span<std::uint8_t, 64> signature) const override {
         if (!player_reconnect_credential_signing_bytes(claims)) return false;
-        signature.fill(0xa5);
+        std::fill(signature.begin(), signature.end(), 0xa5);
         return true;
     }
 };
@@ -131,7 +132,6 @@ int main() {
 
     check(receiver.respond(88, request, PlayerReconnectControlKind::Accepted),
           "target emits acceptance only after host admission decision");
-    PlayerReconnectControlMessage response;
     check(wire_frames.size() == 1, "origin queue is independent from target response queue");
 
     if (failures) std::cerr << failures << " failure(s)\n";
