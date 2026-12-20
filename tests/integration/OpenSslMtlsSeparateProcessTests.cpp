@@ -160,6 +160,10 @@ int run_server(const char* ca, const char* cert, const char* key,
     const auto contains_session = [](const auto& sessions, dwe::core::SessionId session) {
         return std::find(sessions.begin(), sessions.end(), session) != sessions.end();
     };
+    const auto is_original_session = [&](dwe::core::SessionId session) {
+        return std::any_of(original_sessions.begin(), original_sessions.end(),
+            [&](const auto& entry) { return entry.second == session; });
+    };
     const auto original_for_server = [&](ServerID server) {
         return std::find_if(original_sessions.begin(), original_sessions.end(),
             [&](const auto& entry) { return entry.first == server; });
@@ -271,13 +275,9 @@ int run_server(const char* ca, const char* cert, const char* key,
 
             if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
                 event.kind == ControlPlaneServiceEventKind::PeerRetired) {
-                if ((!rotate_server_context ||
+                if (is_original_session(event.session) &&
+                    (!rotate_server_context ||
                      contains_session(retirement_started_sessions, event.session)) &&
-                    contains_session(
-                        std::vector<dwe::core::SessionId>{original_sessions[0].second,
-                                                          original_sessions.size() > 1
-                                                              ? original_sessions[1].second : 0},
-                        event.session) &&
                     !contains_session(disconnected_original_sessions, event.session))
                     disconnected_original_sessions.push_back(event.session);
             }
@@ -745,6 +745,54 @@ int main(int argc, char** argv) {
             check(server_finished && process_succeeded(server_status),
                   "target process retires both exact inbound sessions and cleans up");
         }
+
+        const auto outbound_port_file =
+            temp / ("dwe-process-outbound-port-" + suffix + ".txt");
+        ChildProcess outbound_server_process = spawn(executable, {
+            "--server-outbound", ca_path.string(), server_cert.string(),
+            server_key.string(), outbound_port_file.string()});
+        check(outbound_server_process.valid(),
+              "spawn target process for concurrent outbound client TLS rotation");
+        if (outbound_server_process.valid()) {
+            ChildProcess first_outbound_client = spawn(executable, {
+                "--client-outbound", ca_path.string(), client_cert.string(),
+                client_key.string(), outbound_port_file.string()});
+            ChildProcess second_outbound_client = spawn(executable, {
+                "--client-outbound", ca_path.string(), second_client_cert.string(),
+                second_client_key.string(), outbound_port_file.string()});
+            check(first_outbound_client.valid(),
+                  "spawn first outbound client-context rotation process");
+            check(second_outbound_client.valid(),
+                  "spawn second outbound client-context rotation process");
+
+            ProcessExitCode first_outbound_status = 0;
+            ProcessExitCode second_outbound_status = 0;
+            ProcessExitCode outbound_server_status = 0;
+            const bool first_outbound_spawned = first_outbound_client.valid();
+            const bool second_outbound_spawned = second_outbound_client.valid();
+            const bool first_outbound_finished = first_outbound_spawned &&
+                wait_for_process(first_outbound_client, std::chrono::seconds(25),
+                                 first_outbound_status);
+            const bool second_outbound_finished = second_outbound_spawned &&
+                wait_for_process(second_outbound_client, std::chrono::seconds(25),
+                                 second_outbound_status);
+            if (first_outbound_spawned)
+                check(first_outbound_finished &&
+                      process_succeeded(first_outbound_status),
+                      "first outbound peer rotates its client TLS context and reauthenticates");
+            if (second_outbound_spawned)
+                check(second_outbound_finished &&
+                      process_succeeded(second_outbound_status),
+                      "second outbound peer rotates its client TLS context and reauthenticates");
+
+            const bool outbound_server_finished = wait_for_process(
+                outbound_server_process, std::chrono::seconds(25),
+                outbound_server_status);
+            check(outbound_server_finished &&
+                  process_succeeded(outbound_server_status),
+                  "target observes both outbound peers reconnect and exchange application frames");
+        }
+        std::filesystem::remove(outbound_port_file, ignored);
     }
     std::error_code ignored;
     std::filesystem::remove(ca_path, ignored);
@@ -757,6 +805,6 @@ int main(int argc, char** argv) {
     std::filesystem::remove(port_file, ignored);
 
     if (failures) std::cerr << failures << " failure(s)\n";
-    else std::cout << "OpenSSL mTLS two-client separate-process integration: PASS\n";
+    else std::cout << "OpenSSL mTLS inbound and concurrent outbound two-client rotation: PASS\n";
     return failures ? 1 : 0;
 }
