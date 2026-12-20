@@ -21,7 +21,7 @@ public:
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
-        if (!ok) { std::cerr << "FAIL: " << message << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
     PlayerReconnectControlMessage request;
@@ -104,7 +104,7 @@ int main() {
           PlayerReconnectCredentialStatus::RequestMismatch,
           "bind credential to the reconnect idempotency key");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Player reconnect credential tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Player reconnect credential tests: PASS\n";
     return failures ? 1 : 0;
 }
