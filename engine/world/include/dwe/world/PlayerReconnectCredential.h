@@ -18,6 +18,7 @@ struct PlayerReconnectCredentialClaims {
     std::string_view key_id;
     dwe::network::PlayerId player{0};
     ServerID audience{};
+    ServerID requester{};
     RegionID region{};
     std::uint64_t request_id{0};
     std::uint64_t ownership_epoch{0};
@@ -72,7 +73,7 @@ inline std::optional<std::vector<std::uint8_t>> player_reconnect_credential_sign
     const PlayerReconnectCredentialClaims& claims,
     const PlayerReconnectCredentialPolicy& policy = {}) {
     using namespace player_reconnect_credential_detail;
-    if (!claims.issuer || !claims.player || !claims.audience || !claims.region ||
+    if (!claims.issuer || !claims.player || !claims.audience || !claims.requester || !claims.region ||
         !claims.request_id || !claims.ownership_epoch ||
         !claims.issued_at_unix || claims.expires_at_unix <= claims.issued_at_unix ||
         !valid_key_id(claims.key_id, policy.max_key_id_bytes))
@@ -87,6 +88,7 @@ inline std::optional<std::vector<std::uint8_t>> player_reconnect_credential_sign
     append_u64(bytes, claims.issuer.value);
     append_u64(bytes, claims.player);
     append_u64(bytes, claims.audience.value);
+    append_u64(bytes, claims.requester.value);
     append_u64(bytes, claims.region.value);
     append_u64(bytes, claims.request_id);
     append_u64(bytes, claims.ownership_epoch);
@@ -122,7 +124,7 @@ inline PlayerReconnectCredentialStatus verify_player_reconnect_credential(
 
     if (request.kind != PlayerReconnectControlKind::Request ||
         claims.player != request.player || claims.audience != request.target ||
-        claims.region != request.region || claims.request_id != request.request_id ||
+        claims.requester != request.requester || claims.region != request.region || claims.request_id != request.request_id ||
         claims.ownership_epoch != request.ownership_epoch)
         return PlayerReconnectCredentialStatus::RequestMismatch;
 
