@@ -521,3 +521,27 @@ This test now covers the handoff coordinator-to-session-coordinator seam togethe
 The registry enforces global client and per-region capacity limits, returns clients in stable numeric order, and removes empty region entries. `rebind_region()` copies a stable client list before invoking host callbacks, attempts every client even after one failure, and returns false if any binding failed. Retrying is safe when the callback uses the idempotent same-region/epoch operation. The callback remains synchronous and must execute on the host's serialized handoff/replication thread; session authentication and disconnect cleanup remain host responsibilities.
 
 The unit test covers capacity, duplicate and conflicting binds, explicit unbind/reassignment, stable enumeration, partial callback failure and retry. The loopback handoff integration fixture now uses this registry to enumerate the interested session before activating the target. This is a bounded in-memory host helper, not a distributed registry or durable subscription store.
+
+
+## Stable player-to-region assignment and reconnect lookup
+
+`PlayerRegionAssignmentStore.h` separates a player's durable region subscription from
+an ephemeral transport `ClientID` or `SessionId`. It keys assignments by the authenticated
+`dwe::network::PlayerId`, which is preserved by the network authentication layer across
+new transport sessions. A host can therefore resolve a reconnecting player's region before
+creating the new replication scope.
+
+The store contract supports idempotent assignment, compare-and-move using the expected
+previous region, compare-and-unassign, reverse lookup, and bounded ascending PlayerId
+keyset pagination for region membership. A durable backend must update the player index
+and reverse region index in one transaction. Reconnect handling must then resolve the
+current region owner and epoch from the authoritative `IRegionAuthorityStore`; this
+assignment store intentionally never caches server ownership or lease epochs.
+
+`InMemoryPlayerRegionAssignmentStore` is a bounded deterministic reference/test
+implementation only. It is process-local and does not survive restart or synchronize
+multiple servers. No production durable backend is included yet. A host must also
+rebuild its ephemeral `RegionReplicationInterestRegistry` and call
+`ReplicationSessionCoordinator::set_client_scope()` for the newly authenticated
+session before sending the fresh snapshot. The new session must not inherit the old
+session's queued packets or ACK baseline.
