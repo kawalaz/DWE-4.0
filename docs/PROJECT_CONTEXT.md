@@ -1547,3 +1547,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Verification failures and exceptions roll back only the matching reservation. Resolver evaluation remains serialized under the dispatcher lock because its routing/assignment dependencies require host-side serialized access; resolver exceptions also roll back. Enqueue remains outside the lock.
 - Added deterministic unit coverage for verifier callback re-entry, duplicate rejection during paused verification, disconnect during verification, and safe rebinding; the stale result must not reach the enqueue queue.
 - Exact-head CI is required; no local build was run. No PR or merge; master remains untouched.
+
+
+### Reconnect dispatcher in-flight TTL expiry — 2026-12-20
+- Extended dispatcher expiry to remove in-flight reconnect reservations whose deduplication deadline has elapsed, not only completed replay records.
+- A verifier callback that returns after its reservation was expired must fail the existing reservation revalidation and cannot proceed to routing resolution or enqueue. Expiring a request does not unbind its authenticated peer.
+- Added a deterministic paused-verifier test that advances expiry while verification is blocked, then confirms the stale verification result is rejected.
+- The expiry return count continues to report removed remembered replay records; in-flight reservation cleanup is intentionally not included in that count.
+- Resolver execution remains serialized with dispatcher state until its routing dependencies provide an explicit safe execution/snapshot contract. No local build was run; exact-head CI is required. No PR/merge; master remains untouched.

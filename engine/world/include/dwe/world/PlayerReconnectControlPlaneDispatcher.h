@@ -148,6 +148,13 @@ private:
             it = seen_requests_.erase(it);
             ++removed;
         }
+        // A reservation must not keep consuming bounded capacity after its TTL.
+        // The callback that owns it will observe the missing reservation when it
+        // returns and must discard its stale result.
+        for (auto it = in_flight_requests_.begin(); it != in_flight_requests_.end();) {
+            if (now < it->second.deadline) { ++it; continue; }
+            it = in_flight_requests_.erase(it);
+        }
         return removed;
     }
 

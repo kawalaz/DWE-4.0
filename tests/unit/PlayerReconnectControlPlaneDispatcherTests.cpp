@@ -353,6 +353,32 @@ int main() {
               PlayerReconnectDispatchResult::PeerBound,
           "peer can rebind after stale verification reservation is retired");
 
+    // Expiry also invalidates a request whose credential callback is still running.
+    auto expiring_verification_request = second_server_request;
+    expiring_verification_request.request_id = 780;
+    received.frame = make_v2_frame(expiring_verification_request);
+    verifier_entered.store(false, std::memory_order_release);
+    release_verifier.store(false, std::memory_order_release);
+    pause_verifier.store(true, std::memory_order_release);
+    std::atomic<PlayerReconnectDispatchResult> expiring_verification_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread expiring_verification_thread([&] {
+        expiring_verification_result.store(
+            dispatcher.consume(received, now + std::chrono::seconds(39)),
+            std::memory_order_release);
+    });
+    while (!verifier_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    (void)dispatcher.expire(now + std::chrono::seconds(70));
+    release_verifier.store(true, std::memory_order_release);
+    expiring_verification_thread.join();
+    pause_verifier.store(false, std::memory_order_release);
+    check(expiring_verification_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::RequestRejected,
+          "expired in-flight verification cannot continue to resolver or enqueue");
+    check(dispatcher.bound_peers() >= 1,
+          "expiring an in-flight request does not unbind its authenticated peer");
+
 
 
     // Concurrent identical requests must produce one queue admission only.
