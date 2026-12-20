@@ -1285,3 +1285,6 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `PlayerReconnectControlPlaneTests.cpp` for codec round-trip, malformed/truncated frames, identity/routing forgery, stale session identity, and outer server-control frame integration. Registered the test in CMake.
 - This is a transport protocol and authenticated adapter only. It does not yet implement receiver-side PlayerId re-authentication/assignment and lease revalidation, request deduplication/expiry, a world-thread reconnect dispatcher, or gameplay session proxy/redirect. Control queue admission is not remote acceptance.
 - Commits: `39cad9cd` (protocol/adapter), `f2c6dc5c` (frame kind), `9c39bbc8` (tests), `f584b53a` (CMake), `3d3e12c9` (outer frame test), `ad203f2e` (architecture docs). Exact-HEAD CI is pending; no local build was run. Branch remains `feature/mtls-control-plane-service`; no PR/merge and `master` untouched.
+
+
+- Follow-up test-source correction: the new reconnect control-plane test's diagnostic newline literals were normalized to ordinary C++ `'\\n'` / `"\\n"` escapes in commit `f1ab0ba3840100b7390894c00d43a8dfe1f6ccfb`. CI for this exact test correction is queued; no local build was run.
