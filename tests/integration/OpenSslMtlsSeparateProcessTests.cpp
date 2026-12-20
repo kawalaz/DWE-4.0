@@ -194,6 +194,15 @@ int run_server(const char* ca, const char* cert, const char* key,
     const bool success = authenticated_sessions >= 2 && received_pings >= 2 &&
         disconnected_sessions >= 1 && rotation_requested && rotation_completed &&
         retirement_exact && registry.size() == 0;
+    if (!success) {
+        std::cerr << "server rotation diagnostics: authenticated=" << authenticated_sessions
+                  << " pings=" << received_pings
+                  << " disconnected=" << disconnected_sessions
+                  << " rotation_requested=" << rotation_requested
+                  << " rotation_completed=" << rotation_completed
+                  << " retirement_exact=" << retirement_exact
+                  << " registry_size=" << registry.size() << '\\n';
+    }
     service.stop();
     return success ? 0 : 19;
 }
@@ -313,6 +322,16 @@ int run_client(const char* ca, const char* cert, const char* key,
         retirement_preceded_reauthentication &&
         replacement_authenticated &&
         replacement_session != first_session && replacement_ping_sent;
+    if (!success) {
+        std::cerr << "client rotation diagnostics: first_authenticated=" << first_authenticated
+                  << " first_ping_sent=" << first_ping_sent
+                  << " pong_count=" << pong_count
+                  << " server_retirement_observed=" << server_retirement_observed
+                  << " retirement_preceded_reauthentication=" << retirement_preceded_reauthentication
+                  << " replacement_authenticated=" << replacement_authenticated
+                  << " same_session=" << (replacement_session == first_session)
+                  << " replacement_ping_sent=" << replacement_ping_sent << '\\n';
+    }
     service.stop();
     return success ? 0 : 31;
 }
