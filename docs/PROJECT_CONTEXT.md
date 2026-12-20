@@ -1322,3 +1322,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Documentation updated in `docs/architecture/world-replication.md`.
 - CI for the new dispatcher HEAD has not yet been verified. Re-check the exact branch HEAD and matching push workflow run; do not infer success from the previous run.
 - No local build was run. No PR or merge was created; `master` remains untouched.
+
+
+### Dispatcher hardening follow-up — 2026-12-20
+- Reconnect adapter receive-side checks now validate response direction as well as request direction: requests must be peer -> local; responses must retain local requester -> authenticated peer target.
+- `respond()` is restricted to the exact session/requester and player/region/epoch tuple that the dispatcher previously admitted to its bounded queue. A caller cannot fabricate an Accepted response for an unknown request.
+- Added regression coverage for reverse-direction response receipt and rejection of a response for a request that was never admitted.
+- Latest branch HEAD: `48ff9014f031dff593ffc52f37dab43d2d5a012e`.
+- Exact-head push CI run `50562391157`: queued at last check — https://github.com/kawalaz/DWE-4.0/actions/runs/50562391157. No pass/fail conclusion yet.
+- No local build was run. Do not treat this dispatcher milestone as verified until the exact-head CI run completes successfully.
