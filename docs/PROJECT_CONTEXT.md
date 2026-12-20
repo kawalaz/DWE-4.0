@@ -1715,3 +1715,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated the isolated two-desired-peer integration scenario: the target for client `ServerID 10` now force-closes the first authenticated inbound transport after its application exchange. The client must observe the unexpected disconnect, automatically redial and authenticate a distinct replacement session, and complete a second exchange.
 - The independent `ServerID 12` connection remains the control peer and must not disconnect or reauthenticate. This scenario no longer calls `retire_peer()`; it does not mistake graceful retirement for abrupt transport loss.
 - This is a deterministic forced socket close at the remote service boundary, not a process crash or packet-loss simulation. Exact-head Linux/Windows mTLS CI is required; no local build was run. No PR/merge; `master` remains untouched.
+
+
+### Inbound transport-abort API validation (2026-12-20)
+- Documented the asynchronous contract of `abort_inbound_peer`: admission returns immediately; successful execution emits `PeerDisconnected` with `TransportClosed`, while an unknown/non-active inbound peer emits `CommandRejected`.
+- Added service unit coverage for invalid empty ServerID and worker-side rejection when the requested inbound peer has no authenticated session. The separate-process test continues to cover the successful forced-close/reconnect path.
+- Exact-head CI for the preceding abrupt transport-loss implementation (`202daef`) passed all six required jobs, including Linux/Windows mTLS and GCC/ASAN/Clang/MSVC. This follow-up commit requires a fresh CI run.

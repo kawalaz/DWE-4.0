@@ -160,6 +160,8 @@ public:
     // Completion is reported as PeerRetired; initiation as PeerRetirementStarted.
     bool retire_peer(ServerID server);
     // Force-closes one authenticated inbound peer without TLS close_notify.
+    // true means the command was accepted; completion is PeerDisconnected with
+    // TransportClosed, while a peer without an active inbound session is rejected.
     bool abort_inbound_peer(ServerID server);
     // Queues a TLS context swap on the I/O owner thread. The service retains
     // references immediately, so callers may release their refs after this returns.

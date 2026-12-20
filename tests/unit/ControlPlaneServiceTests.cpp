@@ -134,6 +134,28 @@ int main() {
           "reject graceful retirement when desired peer has no authenticated session");
     retirement_validation.stop();
 
+    dwe::world::ControlPlaneService abort_validation(make_manager());
+    check(abort_validation.start(), "inbound transport-abort validation service starts");
+    check(!abort_validation.abort_inbound_peer(dwe::world::ServerID{}),
+          "reject empty ServerID for inbound transport abort");
+    check(abort_validation.abort_inbound_peer(dwe::world::ServerID{102}),
+          "accept a syntactically valid asynchronous inbound transport-abort command");
+    bool abort_rejected = false;
+    for (int attempt = 0; attempt < 1000 && !abort_rejected; ++attempt) {
+        for (const auto& event : abort_validation.drain_events(8)) {
+            if (event.kind == dwe::world::ControlPlaneServiceEventKind::CommandRejected &&
+                event.server == dwe::world::ServerID{102} &&
+                event.message.find("no active authenticated session to abort") !=
+                    std::string::npos)
+                abort_rejected = true;
+        }
+        if (!abort_rejected)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(abort_rejected,
+          "reject inbound transport abort when no authenticated inbound session exists");
+    abort_validation.stop();
+
     dwe::world::ControlPlaneServiceLimits tiny_command_budget;
     tiny_command_budget.max_command_bytes = 1;
     dwe::world::ControlPlaneService byte_bounded(
