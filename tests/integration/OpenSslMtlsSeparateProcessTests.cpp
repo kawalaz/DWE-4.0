@@ -145,7 +145,8 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::size_t authenticated_sessions = 0;
     std::size_t received_pings = 0;
     std::size_t disconnected_sessions = 0;
-    bool server_retirement_observed = false;
+    bool rotation_requested = false;
+    bool rotation_completed = false;
     bool retirement_exact = false;
     dwe::core::SessionId first_session = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
@@ -251,9 +252,7 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool first_ping_sent = false;
     bool replacement_ping_sent = false;
     std::size_t pong_count = 0;
-    bool rotation_requested = false;
-    bool rotation_completed = false;
-    bool retirement_event_exact = false;
+    bool server_retirement_observed = false;
     bool retirement_preceded_reauthentication = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
     while (std::chrono::steady_clock::now() < stop && !replacement_authenticated) {
@@ -272,7 +271,7 @@ int run_client(const char* ca, const char* cert, const char* key,
                     first_authenticated = first_session != 0 &&
                         service.authenticated_peer(first_session).has_value();
                 } else if (event.session != first_session) {
-                    retirement_preceded_reauthentication = retirement_event_exact;
+                    retirement_preceded_reauthentication = server_retirement_observed;
                     replacement_session = event.session;
                     replacement_authenticated = replacement_session != 0 &&
                         service.authenticated_peer(replacement_session).has_value();
