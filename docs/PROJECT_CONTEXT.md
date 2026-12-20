@@ -1457,3 +1457,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Linux mTLS CI configures with `DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON`, so POSIX process timeout/reaping and real process-to-process TLS are exercised.
 - Added a Windows OpenSSL mTLS job using vcpkg; it explicitly enables the test to compile and exercise the new `CreateProcessW` launcher rather than silently reporting a skip.
 - Workflow change commit: `4a2e4ef7607fa929c4a7319af0bfaec5c193e9bb`. Exact-head CI is queued/running and must be inspected before treating either platform as verified. No local build was run. No PR/merge; `master` remains untouched.
+
+
+## 2026-12-20 — OpenSSL Ed25519 reconnect credential implementation
+
+- Added `OpenSslPlayerReconnectCredentialSigner`: loads one issuer's Ed25519 private key from PEM into an opaque RAII-owned EVP_PKEY, binds the signer to its configured ServerID and key_id, and signs the existing canonical domain-separated credential bytes using one-shot OpenSSL EVP Ed25519 (no digest).
+- Added bounded, thread-safe `OpenSslPlayerReconnectCredentialKeyring`, indexed by the exact (issuer ServerID, key_id) pair. It accepts only explicitly provisioned 32-byte public keys, rejects duplicate IDs and capacity overflow, enforces not-before/not-after, supports irreversible revocation and fails closed for unknown, expired or revoked keys. No credential can introduce a key.
+- Added real-key tests generating ephemeral Ed25519 keypairs at runtime. Coverage includes valid signature, wrong issuer, unknown key, altered signature, tampered claims, key validity, duplicate registration, rotation overlap, revocation, capacity and concurrent verification. No private test key is committed.
+- Implemented in the optional `dwe_mtls` target; builds without OpenSSL remain unaffected. The production integration still needs deployment-owned secure private-key provisioning, authenticated distribution of public-key registry updates and operational rotation policy.
+- CI for the exact resulting branch HEAD must pass before this milestone is considered verified. No local build was run. No PR or merge; `master` remains untouched.

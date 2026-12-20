@@ -80,6 +80,7 @@ if(DWE_WITH_MTLS)
         engine/world/src/OpenSslMtlsControlChannel.cpp
         engine/world/src/OpenSslMtlsControlPlane.cpp
         engine/world/src/ControlPlaneService.cpp
+        engine/world/src/OpenSslPlayerReconnectCredentialCrypto.cpp
     )
     target_include_directories(dwe_mtls PUBLIC engine/world/include)
     target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
@@ -109,6 +110,10 @@ if(DWE_WITH_MTLS)
     add_executable(dwe_mtls_tests tests/unit/OpenSslMtlsPeerRegistryTests.cpp)
     target_link_libraries(dwe_mtls_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_tests COMMAND dwe_mtls_tests)
+
+    add_executable(dwe_openssl_reconnect_credential_crypto_tests tests/unit/OpenSslPlayerReconnectCredentialCryptoTests.cpp)
+    target_link_libraries(dwe_openssl_reconnect_credential_crypto_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_openssl_reconnect_credential_crypto_tests COMMAND dwe_openssl_reconnect_credential_crypto_tests)
 
     add_executable(dwe_mtls_control_plane_tests tests/unit/OpenSslMtlsControlPlaneTests.cpp)
     target_link_libraries(dwe_mtls_control_plane_tests PRIVATE dwe_mtls)
