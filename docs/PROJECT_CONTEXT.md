@@ -1443,3 +1443,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The test source remains in `tests/integration/OpenSslMtlsSeparateProcessTests.cpp`; it was not deleted or weakened. Re-enable explicitly with `-DDWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON` after its process lifecycle and Windows support are fixed.
 - This is a containment step, not a fix of the test. Next: add bounded child-process wait/termination/reaping and reliable temporary-file cleanup, then implement a real Windows process launcher and restore CI coverage.
 - No local build was run. Verify CI against the exact new branch HEAD before treating the CMake change as validated. No PR/merge; `master` remains untouched.
+
+
+### mTLS separate-process test hardening follow-up — 2026-12-20
+- Added bounded child-process supervision on POSIX: nonblocking wait with a deadline, EINTR handling, SIGTERM grace period, SIGKILL fallback and child reaping. The parent now reports a timeout as a test failure instead of hanging indefinitely.
+- Replaced the Windows success-only skip with a CreateProcessW launcher, correctly quoted command-line arguments, bounded process wait and forced termination on timeout. This path remains opt-in and still needs an actual Windows+OpenSSL CI execution before it is considered verified.
+- Current source commit: `c08f5f3d37a00fa14e6934ca6166389f78eae90c`. The CMake opt-in gate remains OFF by default; source is preserved.
+- CI for current HEAD: workflow run `50620080757` is `queued` at last check. Do not claim a pass until that exact-head run completes. No local build was run. No PR/merge; `master` remains untouched.
