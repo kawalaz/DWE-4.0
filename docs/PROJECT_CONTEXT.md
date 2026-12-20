@@ -1287,4 +1287,4 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Commits: `39cad9cd` (protocol/adapter), `f2c6dc5c` (frame kind), `9c39bbc8` (tests), `f584b53a` (CMake), `3d3e12c9` (outer frame test), `ad203f2e` (architecture docs). Exact-HEAD CI is pending; no local build was run. Branch remains `feature/mtls-control-plane-service`; no PR/merge and `master` untouched.
 
 
-- Follow-up test-source correction: the new reconnect control-plane test's diagnostic newline literals were normalized to ordinary C++ `'\\n'` / `"\\n"` escapes in commit `f1ab0ba3840100b7390894c00d43a8dfe1f6ccfb`. CI for this exact test correction is queued; no local build was run.
+- Follow-up test-source correction: the new reconnect control-plane test's diagnostic newline literals were normalized to ordinary C++ `'\n'` / `"\n"` escapes in commit `f1ab0ba3840100b7390894c00d43a8dfe1f6ccfb`. CI for this exact test correction is queued; no local build was run.
