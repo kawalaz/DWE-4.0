@@ -3,6 +3,7 @@
 #include "dwe/world/ControlPlaneService.h"
 #include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
 #include "dwe/world/PlayerReconnectResolver.h"
+#include "dwe/world/PlayerReconnectControlPlaneV2.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,7 +62,7 @@ public:
           adapter_(local_server, identity_source, std::move(send)),
           identity_source_(identity_source), resolver_(resolver),
           enqueue_(std::move(enqueue)), limits_(limits) {
-        if (!local_server_ || !enqueue_ || limits_.max_peers == 0 ||
+        if (!local_server_ || !enqueue_ || !unix_clock_ || limits_.max_peers == 0 ||
             limits_.max_pending_requests == 0 ||
             limits_.request_deduplication_ttl.count() <= 0)
             throw std::invalid_argument("invalid player reconnect dispatcher configuration");
@@ -192,10 +193,26 @@ private:
         if (bound == peers_.end())
             return PlayerReconnectDispatchResult::RequestRejected;
 
-        PlayerReconnectControlMessage request;
-        if (!adapter_.receive(session, frame, request) ||
+        // Reconnect admission is v2-only: unsigned DWRC v1 frames are deliberately
+        // not decoded here, so there is no compatibility downgrade on this path.
+        PlayerReconnectControlEnvelopeV2 envelope;
+        if (frame.kind != ServerControlFrameKind::Reconnect ||
+            !PlayerReconnectControlCodecV2::decode(frame.payload, envelope, v2_limits_))
+            return PlayerReconnectDispatchResult::RequestRejected;
+
+        const auto authenticated = identity_source_.authenticated_peer(session);
+        auto& request = envelope.message;
+        if (!authenticated || authenticated->session != session ||
+            authenticated->server != bound->second ||
             request.kind != PlayerReconnectControlKind::Request ||
-            request.requester != bound->second || request.target != local_server_)
+            request.requester != authenticated->server ||
+            request.target != local_server_)
+            return PlayerReconnectDispatchResult::RequestRejected;
+
+        const auto credential_status = verify_player_reconnect_credential(
+            envelope.credential, request, unix_clock_(), credential_verifier_,
+            v2_limits_.credential_policy);
+        if (credential_status != PlayerReconnectCredentialStatus::Valid)
             return PlayerReconnectDispatchResult::RequestRejected;
 
         const RequestKey key{request.requester.value, request.request_id};
@@ -237,7 +254,7 @@ private:
                           PlayerReconnectDispatchResult::RequestRejected);
 
         const auto deadline = now + limits_.request_deduplication_ttl;
-        if (!enqueue_(session, request.requester, request, plan, deadline))
+        if (!enqueue_(session, request.requester, request,\n                       std::move(envelope.credential), plan, deadline))
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
