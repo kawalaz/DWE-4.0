@@ -60,7 +60,9 @@ public:
         std::size_t max_page_size{1024};
     };
 
-    explicit InMemoryPlayerRegionAssignmentStore(Limits limits = {}) : limits_(limits) {
+    InMemoryPlayerRegionAssignmentStore() : InMemoryPlayerRegionAssignmentStore(Limits{}) {}
+
+    explicit InMemoryPlayerRegionAssignmentStore(Limits limits) : limits_(limits) {
         if (limits_.max_players == 0 || limits_.max_players_per_region == 0 ||
             limits_.max_page_size == 0 ||
             limits_.max_page_size > kMaxPlayerRegionAssignmentPageSize)
