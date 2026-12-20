@@ -637,8 +637,10 @@ The dispatcher bounds authenticated peer bindings and remembered request IDs. Re
 keys are scoped to the authenticated requester server and request ID, survive transport
 session retirement, and expire after a configured TTL. A duplicate is rejected without
 being queued again. Queue pressure returns Retry and does not consume the request ID,
-so the requester can retry the same logical operation. Peer disconnect removes only
-the ephemeral session binding. Responses travel in the reverse authenticated direction
+so the requester can retry the same logical operation. The enqueue callback
+receives the deduplication deadline so the world-thread queue can discard work that
+outlives the request lifetime. Peer disconnect removes only the ephemeral session
+binding. Responses travel in the reverse authenticated direction
 while retaining the original requester/target tuple.
 
 The enqueue callback is an admission to a bounded host queue only. It must enqueue
