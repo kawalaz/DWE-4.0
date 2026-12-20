@@ -98,6 +98,18 @@ inline std::optional<std::vector<std::uint8_t>> player_reconnect_credential_sign
     return bytes;
 }
 
+
+class IPlayerReconnectCredentialSigner {
+public:
+    virtual ~IPlayerReconnectCredentialSigner() = default;
+
+    // Implement with a vetted signing provider and a protected issuer key.
+    // Implementations must not perform network I/O; the caller invokes this on
+    // the control-plane origin path, never on the world/simulation thread.
+    virtual bool sign(const PlayerReconnectCredentialClaims& claims,
+                      std::span<std::uint8_t, 64> signature) const = 0;
+};
+
 class IPlayerReconnectCredentialVerifier {
 public:
     virtual ~IPlayerReconnectCredentialVerifier() = default;
