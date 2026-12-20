@@ -62,6 +62,7 @@ int main() {
     RegionRoutingAdmissionGate admission(bootstrap, migration);
     InMemoryPlayerRegionAssignmentStore assignments;
     check(assignments.assign(9001, {20}), "assign stable player identity");
+    check(assignments.assign(9002, {20}), "assign second player for request-ID collision coverage");
     PlayerReconnectResolver resolver(assignments, bootstrap, migration, admission);
     bootstrap.start();
     while (bootstrap.status().state == RegionRoutingBootstrapState::Reconciling)
@@ -149,6 +150,15 @@ int main() {
     check(dispatcher.consume(received, now + std::chrono::milliseconds(1)) ==
               PlayerReconnectDispatchResult::DuplicateRejected,
           "duplicate request ID is not enqueued twice");
+
+    auto colliding_player = request;
+    colliding_player.player = 9002;
+    received.frame = make_v2_frame(colliding_player);
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(2)) ==
+              PlayerReconnectDispatchResult::DuplicateRejected &&
+          queued.size() == 1 && queued.front().player == 9001,
+          "same requester and request ID cannot be replayed with a different player claim");
+    received.frame = frame;
     check(outbound.size() == 1, "duplicate receives a protocol response");
     PlayerReconnectControlMessage response;
     check(outbound.size() == 1 &&

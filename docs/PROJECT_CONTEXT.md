@@ -1488,3 +1488,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - A subsequent request signed by the now-revoked key is also rejected by the dispatcher before it can enter the queue. This explicitly tests revocation between the dispatcher and world-thread trust boundaries, not only revocation before dispatch.
 - The DWRC v2 codec places the 64-byte signature at the end of the frame; the existing `payload.back() ^= 0x01` mutation therefore changes a signature byte and exercises real signature rejection.
 - Exact-head CI is required before this coverage is considered verified. No local build was run. No PR or merge; `master` remains untouched.
+
+
+### Reconnect request-ID collision coverage — 2026-12-20
+- Extended `PlayerReconnectControlPlaneDispatcherTests` with a second valid player assignment and a correctly signed request that reuses an already queued requester's `request_id` while changing the player claim.
+- The dispatcher must classify this as replay and leave the original queue entry unchanged. This verifies that idempotency is keyed by authenticated requester plus request ID, not by mutable request claims or the ephemeral transport session.
+- Existing coverage also verifies replay rejection after reconnecting the same authenticated server on a new transport session, bounded deduplication expiry, and retry after transient queue pressure.
+- Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
