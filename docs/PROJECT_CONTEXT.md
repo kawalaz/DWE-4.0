@@ -1411,3 +1411,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Expanded reconnect integration coverage for invalid signature, revoked issuer key, credential expiry while queued, and credential expiry during gameplay provisioning. The latter asserts no replication or interest registration remains after the provisioned binding is retired.
 - CI for the prior API-only commits failed because `ReplicationTransportTests.cpp` still called the removed unsigned API. The failure was a compile-time call-site mismatch, not a credential verifier/runtime failure. The integration test call sites are now updated; CI for the latest commits is running and must be checked against the exact branch HEAD.
 - No local build was run. Production Ed25519 verification/key registry, bounded revocation lookup, two-server v2 outbound flow, durable shared authority and gameplay redirect/proxy remain outstanding. No PR or merge; `master` remains untouched.
+
+
+## 2026-12-20 — Signed DWRC v2 origin adapter and two-server protocol test
+
+- Added `IPlayerReconnectCredentialSigner` as a host-provided signing seam; the adapter never owns private key material.
+- Added `PlayerReconnectControlPlaneV2Adapter`: it requires a live authenticated peer matching the target, validates request and credential policy/time bounds, constructs exact delegated claims, signs them, encodes DWRC v2 and queues only a valid frame.
+- Added unit coverage for valid send, wrong target, wrong message kind, invalid clock, timestamp overflow, excessive lifetime, signer failure and changed peer identity.
+- CI #1151 passed for exact HEAD `2cf45d282d00c6e0751b5ac3f13930872987b4ca` (GCC, Clang, GCC ASan, Windows MSVC, mTLS/OpenSSL; GNS skipped).
+- Next milestone adds a two-server protocol integration fixture connecting the origin adapter to a distinct target dispatcher. Test doubles are not production Ed25519 or real mTLS. No local build was run. No PR/merge; `master` remains untouched.
