@@ -1657,3 +1657,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The target server verifies both original sessions disconnect before their replacements authenticate, each of the four original/replacement sessions carries exactly one application ping, and exactly two replacement peers remain authenticated.
 - The existing two-client inbound/server-context rotation scenario remains intact and runs first in the same integration executable.
 - This implementation is committed on the feature branch; exact-head Linux/Windows mTLS CI is required before treating the new outbound scenario as verified. No local build was run. No PR or merge; `master` remains untouched.
+
+### Separate-process mTLS test timeout (2026-12-20)
+- The opt-in separate-process integration executable now runs two independent multi-peer scenarios sequentially: inbound/server-context rotation and concurrent outbound/client-context rotation.
+- Increased its CTest timeout from 30 to 180 seconds so the process-level timeout/reaping paths have room to complete across both scenarios on Linux and Windows. The test remains opt-in.
+- Exact-head CI is required to validate the expanded test and CMake configuration. No local build was run.
