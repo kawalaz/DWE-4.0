@@ -145,6 +145,20 @@ int main() {
     check(!owner.receive(77, wrong_kind, inbound),
           "reject reconnect payload under another control frame kind");
 
+    PlayerReconnectControlMessage accepted = request;
+    accepted.kind = PlayerReconnectControlKind::Accepted;
+    const auto accepted_wire = PlayerReconnectControlCodec::encode(accepted);
+    ServerControlFrame accepted_frame{ServerControlFrameKind::Reconnect,
+        accepted_wire.value_or(std::vector<std::uint8_t>{})};
+    TestAuthenticatedPeers requester_identity;
+    requester_identity.peers.emplace(77, AuthenticatedServerPeer{77, {2}});
+    PlayerReconnectControlPlaneAdapter requester({1}, requester_identity,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; });
+    check(requester.receive(77, accepted_frame, inbound) &&
+          inbound.kind == PlayerReconnectControlKind::Accepted &&
+          inbound.requester == ServerID{1} && inbound.target == ServerID{2},
+          "requester accepts authenticated response in reverse direction");
+
     identities.peers[77] = AuthenticatedServerPeer{78, {2}};
     check(!origin.send(77, request),
           "reject stale identity snapshot for a different session id");
