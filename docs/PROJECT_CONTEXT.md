@@ -1777,3 +1777,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added failure-only session ID traces on both sides: server-observed ping sessions and aborted sessions, plus client-authenticated, pinged, and disconnected peer 10 sessions.
 - These traces are diagnostic only and do not weaken assertions or change production behavior. Use the next exact-head CI output to identify whether the missing transition is client ping dispatch, server frame receipt, or transport retirement.
 - No local build/test was run. No PR or merge; `master` remains untouched.
+
+### Repeated reconnect test completion handshake (2026-12-20)
+- CI for `04e3aef` showed the repeated reconnect client could satisfy its local completion predicate immediately after queueing the ping on the final peer-10 session. Queue acceptance did not prove the frame had reached the server; the client then stopped and closed the transport, leaving the server with only two observed pings.
+- The repeated reconnect client now waits for the pong on the final peer-10 session before stopping. This makes the third session's application exchange observable rather than treating an accepted queue operation as delivery.
+- The aborting server scenario now expects the inbound registry to be empty after the client has completed the final exchange and shut down; the earlier expectation of one active registry entry conflicted with the client's intentional shutdown.
+- The final CI must confirm three distinct peer-10 sessions, two aborts, and a successful pong on the surviving third session on both Linux and Windows.
+- No local build/test was run during this change. No PR or merge; `master` remains untouched.
+

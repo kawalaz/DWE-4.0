@@ -211,6 +211,8 @@ int run_server(const char* ca, const char* cert, const char* key,
         return true;
     };
 
+    const std::size_t expected_registry_size = abort_first_peer
+        ? 0 : (expect_replacement ? client_count : 0);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
     while (std::chrono::steady_clock::now() < deadline &&
            (original_sessions.size() < client_count ||
@@ -222,7 +224,7 @@ int run_server(const char* ca, const char* cert, const char* key,
                 (abort_first_peer ? abort_reconnects : client_count) ||
             (rotate_server_context &&
              (retirement_started_sessions.size() < client_count || rotation_completed_events != 1)) ||
-            registry.size() != (expect_replacement ? client_count : 0))) {
+            registry.size() != expected_registry_size)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                 if ((event.server != ServerID{11} && event.server != ServerID{12}) ||
@@ -341,7 +343,7 @@ int run_server(const char* ca, const char* cert, const char* key,
         retirement_preceded_reauthentication &&
         disconnected_original_sessions.size() ==
             (abort_first_peer ? abort_reconnects : client_count) &&
-        registry.size() == (expect_replacement ? client_count : 0);
+        registry.size() == expected_registry_size;
     if (!success) {
         std::cerr << "server multi-peer rotation diagnostics: original="
                   << original_sessions.size()
@@ -355,7 +357,9 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " rotation_completed_events=" << rotation_completed_events
                   << " retirement_preceded_reauthentication="
                   << retirement_preceded_reauthentication
-                  << " registry_size=" << registry.size() << " ping_sessions=";
+                  << " registry_size=" << registry.size()
+                  << " expected_registry_size=" << expected_registry_size
+                  << " ping_sessions=";
         for (const auto session : received_ping_sessions) std::cerr << session << ',';
         std::cerr << " aborted_sessions=";
         for (const auto session : aborted_sessions) std::cerr << session << ',';
@@ -691,6 +695,8 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
     std::vector<dwe::core::SessionId> pinged_sessions;
     dwe::core::SessionId stable_peer12_session = 0;
     std::size_t stable_peer12_pongs = 0;
+    std::size_t peer10_pongs = 0;
+    bool final_peer10_pong_received = false;
     bool stable_peer12_ping_sent = false;
     bool unexpected_peer12_disconnect = false;
     bool unexpected_connect_failure = false;
@@ -736,11 +742,17 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
                     unexpected_peer12_disconnect = true;
                 }
             } else if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
-                       event.server == ServerID{12} &&
                        event.frame.kind == ServerControlFrameKind::Status &&
                        event.frame.payload ==
                            std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47}) {
-                ++stable_peer12_pongs;
+                if (event.server == ServerID{10}) {
+                    ++peer10_pongs;
+                    if (!peer10_sessions.empty() &&
+                        event.session == peer10_sessions.back())
+                        final_peer10_pong_received = true;
+                } else if (event.server == ServerID{12}) {
+                    ++stable_peer12_pongs;
+                }
             }
         }
 
@@ -796,7 +808,8 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
             !unexpected_peer12_disconnect && old_sessions_retired &&
             pinged_sessions.size() == expected_reconnects + 1 &&
             stable_peer12_session != 0 && stable_peer12_ping_sent &&
-            stable_peer12_pongs >= 1 && peer10_accounting_exact &&
+            stable_peer12_pongs >= 1 && final_peer10_pong_received &&
+            peer10_accounting_exact &&
             peer12_health_clean &&
             service_health.desired_peers == 2 &&
             service_health.active_desired_peers == 2 &&
@@ -818,6 +831,8 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
               << " stable_peer12_clean=" << peer12_health_clean
               << " peer12_disconnect=" << unexpected_peer12_disconnect
               << " connect_failure=" << unexpected_connect_failure
+              << " peer10_pongs=" << peer10_pongs
+              << " final_peer10_pong=" << final_peer10_pong_received
               << " peer12_pongs=" << stable_peer12_pongs
               << " peer10_session_ids=";
     for (const auto session : peer10_sessions) std::cerr << session << ',';
