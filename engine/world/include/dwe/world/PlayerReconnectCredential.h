@@ -80,7 +80,7 @@ inline std::optional<std::vector<std::uint8_t>> player_reconnect_credential_sign
         return std::nullopt;
 
     std::vector<std::uint8_t> bytes;
-    bytes.reserve(kDomain.size() + 1 + 1 + claims.key_id.size() + 8 * 8);
+    bytes.reserve(kDomain.size() + 1 + 1 + claims.key_id.size() + 9 * 8);
     bytes.insert(bytes.end(), kDomain.begin(), kDomain.end());
     bytes.push_back(0);
     bytes.push_back(static_cast<std::uint8_t>(claims.key_id.size()));
