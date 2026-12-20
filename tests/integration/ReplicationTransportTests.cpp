@@ -8,6 +8,7 @@
 #include "dwe/world/RegionHandoffCoordinator.h"
 #include "dwe/world/RegionReplicationInterestRegistry.h"
 #include "dwe/world/PlayerReconnectResolver.h"
+#include "dwe/world/PlayerReconnectWorldThreadAdmission.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -423,6 +424,8 @@ int main() {
     InMemoryPlayerRegionAssignmentStore player_assignments;
     check(player_assignments.assign(client.player_id(), migrated_region),
           "persist authenticated stable player-to-region assignment for reconnect");
+    check(player_assignments.assign(9002, migrated_region),
+          "prepare a second stable identity for delegated-auth rejection coverage");
     RegionRoutingBootstrap reconnect_bootstrap(migration);
     reconnect_bootstrap.start();
     while (reconnect_bootstrap.status().state ==
@@ -456,15 +459,55 @@ int main() {
     constexpr ClientID reconnected_client_id{78};
     check(reconnect_client.session_id() != retired_session_id,
           "reconnect receives a fresh transport SessionId");
-    check(coordinator.add_client(reconnected_client_id,
-                                reconnect_client.session_id(), {0, 0, 0}, 500),
-          "register fresh ClientID against new authenticated session");
-    check(interested_clients.bind(reconnected_client_id, reconnect_plan.region),
-          "bind fresh ClientID into region interest registry");
-    check(coordinator.set_client_scope(reconnected_client_id,
-                                       reconnect_plan.region,
-                                       reconnect_plan.ownership_epoch),
-          "set current region and ownership epoch before reconnect snapshot");
+
+    PlayerReconnectWorldThreadAdmission world_admission(
+        {2}, reconnect_resolver, reconnect_admission, coordinator, interested_clients,
+        [&](const PlayerReconnectControlMessage& request,
+            PlayerReconnectGameplayBinding& binding) {
+            // The control-plane peer authenticates the requesting server only. This
+            // host callback independently checks the fresh gameplay session's PlayerId.
+            if (!reconnect_client.connected() ||
+                reconnect_client.player_id() != request.player)
+                return PlayerReconnectProvisionStatus::Unauthorized;
+            binding = {reconnected_client_id, reconnect_client.session_id(),
+                       {0, 0, 0}, 500};
+            return PlayerReconnectProvisionStatus::Ready;
+        },
+        [](const PlayerReconnectGameplayBinding&) {});
+
+    PlayerReconnectControlMessage reconnect_request;
+    reconnect_request.kind = PlayerReconnectControlKind::Request;
+    reconnect_request.request_id = 7001;
+    reconnect_request.player = client.player_id();
+    reconnect_request.region = reconnect_plan.region;
+    reconnect_request.requester = {1};
+    reconnect_request.target = {2};
+    reconnect_request.ownership_epoch = reconnect_plan.ownership_epoch;
+    const auto admission_deadline =
+        PlayerReconnectWorldThreadAdmission::Clock::now() + 30s;
+
+    auto stale_epoch_request = reconnect_request;
+    stale_epoch_request.request_id = 7000;
+    stale_epoch_request.ownership_epoch = reconnect_plan.ownership_epoch - 1;
+    check(world_admission.admit(stale_epoch_request, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::RouteChanged,
+          "world-thread admission rejects a stale ownership epoch");
+
+    auto unauthorized_request = reconnect_request;
+    unauthorized_request.request_id = 7002;
+    unauthorized_request.player = 9002;
+    check(world_admission.admit(unauthorized_request, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::PlayerUnauthorized,
+          "world-thread admission independently rejects a mismatched gameplay identity");
+    check(coordinator.client_count() == 0 &&
+              interested_clients.client_count(migrated_region) == 0,
+          "rejected requests do not create replication or interest state");
+
+    check(world_admission.admit(reconnect_request, admission_deadline) ==
+              PlayerReconnectAdmissionStatus::Accepted,
+          "world-thread handler provisions and admits the fresh authenticated gameplay session");
+    check(world_admission.active_count() == 1,
+          "successful reconnect is tracked as active on the world thread");
 
     ReplicationClientReceiver reconnect_receiver(reconnect_client.session_id());
     std::unordered_map<std::uint64_t, ReplicatedEntity> reconnected_world;
@@ -475,8 +518,8 @@ int main() {
         for (const auto id : batch.despawns) reconnected_world.erase(id.value);
         return true;
     };
-    check(coordinator.send_snapshot(reconnected_client_id).complete(),
-          "new session receives a fresh full snapshot");
+    check(coordinator.snapshot_required(reconnected_client_id),
+          "newly admitted session is gated on its fresh snapshot application ACK");
     check(pump_until(server, reconnect_client, [&] {
         std::vector<ChannelMessage> delivered;
         reconnect_client.drain_delivered(delivered);
@@ -522,6 +565,10 @@ int main() {
     reconnect_client.disconnect();
     pump_until(server, reconnect_client,
                [&] { return reconnect_client.state() == ClientState::Closed; }, 2000ms);
+    check(world_admission.remove(client.player_id()),
+          "world-thread disconnect cleanup removes reconnect interest and ACK state");
+    check(world_admission.active_count() == 0,
+          "world-thread cleanup releases the stable player admission slot");
     client.disconnect();
     pump_until(server, client, [&] { return client.state() == ClientState::Closed; }, 2000ms);
 
