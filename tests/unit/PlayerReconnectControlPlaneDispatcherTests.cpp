@@ -1,0 +1,178 @@
+#include "dwe/world/PlayerReconnectControlPlaneDispatcher.h"
+
+#include <iostream>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+using namespace dwe::world;
+
+class TestPeers final : public IAuthenticatedServerTransport {
+public:
+    std::optional<AuthenticatedServerPeer> authenticated_peer(
+        dwe::core::SessionId session) const override {
+        const auto it = peers.find(session);
+        return it == peers.end() ? std::nullopt
+                                 : std::optional<AuthenticatedServerPeer>(it->second);
+    }
+    std::unordered_map<dwe::core::SessionId, AuthenticatedServerPeer> peers;
+};
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+
+    RegionAuthority authority;
+    WorldRegionDirectory directory;
+    check(directory.register_server({1}), "register requester server");
+    check(directory.register_server({2}), "register local owner server");
+    RegionMigrationCoordinator migration(authority, directory);
+    check(migration.assign_region({20}, {2}), "assign region to local owner");
+    RegionRoutingBootstrap bootstrap(migration);
+    RegionRoutingAdmissionGate admission(bootstrap, migration);
+    InMemoryPlayerRegionAssignmentStore assignments;
+    check(assignments.assign(9001, {20}), "assign stable player identity");
+    PlayerReconnectResolver resolver(assignments, bootstrap, migration, admission);
+    bootstrap.start();
+    while (bootstrap.status().state == RegionRoutingBootstrapState::Reconciling)
+        bootstrap.advance();
+    check(bootstrap.status().ready(), "complete routing bootstrap");
+
+    TestPeers identities;
+    identities.peers.emplace(77, AuthenticatedServerPeer{77, {1}});
+    std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> outbound;
+    std::vector<PlayerReconnectControlMessage> queued;
+    std::vector<PlayerReconnectPlan> plans;
+    bool allow_enqueue = true;
+    PlayerReconnectControlPlaneDispatcher dispatcher(
+        {2}, identities,
+        [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            outbound.emplace_back(session, std::move(frame));
+            return true;
+        },
+        resolver,
+        [&](dwe::core::SessionId, ServerID,
+            const PlayerReconnectControlMessage& request,
+            const PlayerReconnectPlan& plan) {
+            if (!allow_enqueue) return false;
+            queued.push_back(request);
+            plans.push_back(plan);
+            return true;
+        });
+
+    const auto now = std::chrono::steady_clock::time_point{} + std::chrono::seconds(10);
+    ControlPlaneServiceEvent authenticated;
+    authenticated.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    authenticated.session = 77;
+    authenticated.server = {1};
+    check(dispatcher.consume(authenticated, now) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "bind only the authenticated requester session");
+
+    PlayerReconnectControlMessage request;
+    request.kind = PlayerReconnectControlKind::Request;
+    request.request_id = 501;
+    request.player = 9001;
+    request.region = {20};
+    request.requester = {1};
+    request.target = {2};
+    request.ownership_epoch = 1;
+    const auto wire = PlayerReconnectControlCodec::encode(request);
+    ServerControlFrame frame{ServerControlFrameKind::Reconnect,
+                             wire.value_or(std::vector<std::uint8_t>{})};
+    ControlPlaneServiceEvent received;
+    received.kind = ControlPlaneServiceEventKind::FrameReceived;
+    received.session = 77;
+    received.frame = frame;
+
+    check(dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "valid request for the current local owner enters the world queue");
+    check(queued.size() == 1 && plans.size() == 1 &&
+          plans.front().status == PlayerReconnectStatus::LocalAuthority &&
+          plans.front().region == RegionID{20} &&
+          plans.front().ownership_epoch == 1,
+          "queued work carries a freshly resolved local-authority plan");
+
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(1)) ==
+              PlayerReconnectDispatchResult::DuplicateRejected,
+          "duplicate request ID is not enqueued twice");
+    check(outbound.size() == 1, "duplicate receives a protocol response");
+    PlayerReconnectControlMessage response;
+    check(outbound.size() == 1 &&
+          PlayerReconnectControlCodec::decode(outbound.back().second.payload, response) &&
+          response.kind == PlayerReconnectControlKind::Rejected &&
+          response.reason == static_cast<std::uint8_t>(PlayerReconnectRejectReason::Replay),
+          "duplicate response identifies replay rejection");
+
+    check(dispatcher.respond(77, request, PlayerReconnectControlKind::Accepted),
+          "world thread can send accepted response after actual admission");
+    check(outbound.size() == 2 &&
+          PlayerReconnectControlCodec::decode(outbound.back().second.payload, response) &&
+          response.kind == PlayerReconnectControlKind::Accepted &&
+          response.requester == ServerID{1} && response.target == ServerID{2},
+          "response preserves original routing identity in reverse transport direction");
+
+    auto stale = request;
+    stale.request_id = 502;
+    stale.ownership_epoch = 9;
+    const auto stale_wire = PlayerReconnectControlCodec::encode(stale);
+    received.frame.payload = stale_wire.value_or(std::vector<std::uint8_t>{});
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(2)) ==
+              PlayerReconnectDispatchResult::RequestRejected,
+          "stale ownership epoch is not queued");
+    check(PlayerReconnectControlCodec::decode(outbound.back().second.payload, response) &&
+          response.kind == PlayerReconnectControlKind::Retry &&
+          response.reason == static_cast<std::uint8_t>(PlayerReconnectRejectReason::StaleRoute),
+          "stale route receives retry response");
+
+    auto queue_full = request;
+    queue_full.request_id = 503;
+    const auto queue_full_wire = PlayerReconnectControlCodec::encode(queue_full);
+    received.frame.payload = queue_full_wire.value_or(std::vector<std::uint8_t>{});
+    allow_enqueue = false;
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(3)) ==
+              PlayerReconnectDispatchResult::CapacityRejected,
+          "host queue rejection does not mark request as admitted");
+    allow_enqueue = true;
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(4)) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "request can retry with same ID after transient queue pressure");
+
+    ControlPlaneServiceEvent disconnected;
+    disconnected.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    disconnected.session = 77;
+    check(dispatcher.consume(disconnected, now + std::chrono::milliseconds(5)) ==
+              PlayerReconnectDispatchResult::PeerUnbound,
+          "disconnect retires only the ephemeral peer binding");
+    identities.peers.emplace(78, AuthenticatedServerPeer{78, {1}});
+    authenticated.session = 78;
+    check(dispatcher.consume(authenticated, now + std::chrono::milliseconds(6)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "same authenticated server can reconnect on a new session");
+    received.session = 78;
+    received.frame.payload = wire.value_or(std::vector<std::uint8_t>{});
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(7)) ==
+              PlayerReconnectDispatchResult::DuplicateRejected,
+          "request replay remains blocked across a new transport session");
+
+    check(dispatcher.expire(now + std::chrono::seconds(31)) == 2,
+          "deduplication records expire after their bounded lifetime");
+    check(dispatcher.consume(received, now + std::chrono::seconds(31)) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "expired request ID may be reused after deduplication TTL");
+
+    ControlPlaneServiceEvent wrong_peer;
+    wrong_peer.kind = ControlPlaneServiceEventKind::FrameReceived;
+    wrong_peer.session = 999;
+    wrong_peer.frame = frame;
+    check(dispatcher.consume(wrong_peer, now + std::chrono::seconds(32)) ==
+              PlayerReconnectDispatchResult::RequestRejected,
+          "unbound session cannot submit reconnect work");
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";
+    return failures ? 1 : 0;
+}
