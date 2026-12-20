@@ -16,6 +16,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -124,7 +125,9 @@ int run_server(const char* ca, const char* cert, const char* key,
     if (!context) return 10;
     if (!configure_server(context)) { SSL_CTX_free(context); return 11; }
     OpenSslMtlsPeerRegistry registry(4);
-    const MtlsServerIdentityMap identities{{"spiffe://dwe/server/11", ServerID{11}}};
+    const MtlsServerIdentityMap identities{
+        {"spiffe://dwe/server/11", ServerID{11}},
+        {"spiffe://dwe/server/12", ServerID{12}}};
     auto manager = std::make_unique<OpenSslMtlsControlPlane>(
         context, nullptr, registry, identities, test_limits());
     SSL_CTX_free(context);
@@ -142,78 +145,145 @@ int run_server(const char* ca, const char* cert, const char* key,
         port_out << port << std::endl;
     }
 
-    std::size_t authenticated_sessions = 0;
+    constexpr std::size_t client_count = 2;
+    std::vector<std::pair<ServerID, dwe::core::SessionId>> original_sessions;
+    std::vector<std::pair<ServerID, dwe::core::SessionId>> replacement_sessions;
+    std::vector<dwe::core::SessionId> retirement_started_sessions;
+    std::vector<dwe::core::SessionId> disconnected_original_sessions;
+    std::vector<dwe::core::SessionId> pending_ping_sessions;
     std::size_t received_pings = 0;
-    std::size_t disconnected_sessions = 0;
     bool rotation_requested = false;
     bool rotation_completed = false;
-    bool retirement_exact = false;
-    bool retirement_preceded_reauthentication = false;
-    dwe::core::SessionId first_session = 0;
+    bool retirement_preceded_reauthentication = true;
+    const auto contains_session = [](const auto& sessions, dwe::core::SessionId session) {
+        return std::find(sessions.begin(), sessions.end(), session) != sessions.end();
+    };
+    const auto original_for_server = [&](ServerID server) {
+        return std::find_if(original_sessions.begin(), original_sessions.end(),
+            [&](const auto& entry) { return entry.first == server; });
+    };
+    const auto process_ping = [&](dwe::core::SessionId session) {
+        ++received_pings;
+        if (!service.queue(session, {
+                ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
+            return false;
+        if (!rotation_requested) {
+            SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
+            if (!replacement || !configure_server(replacement)) {
+                SSL_CTX_free(replacement);
+                return false;
+            }
+            const bool accepted = service.rotate_tls_contexts(replacement, nullptr);
+            SSL_CTX_free(replacement);
+            if (!accepted) return false;
+            rotation_requested = true;
+        }
+        return true;
+    };
+
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
     while (std::chrono::steady_clock::now() < deadline &&
-           (authenticated_sessions < 2 || received_pings < 2 || disconnected_sessions < 1)) {
+           (original_sessions.size() < client_count ||
+            replacement_sessions.size() < client_count ||
+            received_pings < client_count * 2 ||
+            disconnected_original_sessions.size() < client_count ||
+            retirement_started_sessions.size() < client_count ||
+            !rotation_completed || registry.size() != client_count)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
-                if (event.server != ServerID{11}) { service.stop(); return 15; }
-                ++authenticated_sessions;
-                if (first_session == 0) {
-                    first_session = event.session;
-                } else if (event.session != first_session) {
-                    retirement_preceded_reauthentication = retirement_exact;
+                if ((event.server != ServerID{11} && event.server != ServerID{12}) ||
+                    event.session == 0) {
+                    service.stop();
+                    return 15;
+                }
+                const auto original = original_for_server(event.server);
+                if (original == original_sessions.end()) {
+                    original_sessions.emplace_back(event.server, event.session);
+                } else if (original->second != event.session) {
+                    const auto replacement = std::find_if(
+                        replacement_sessions.begin(), replacement_sessions.end(),
+                        [&](const auto& entry) { return entry.first == event.server; });
+                    if (replacement != replacement_sessions.end()) {
+                        service.stop();
+                        return 16;
+                    }
+                    if (!contains_session(retirement_started_sessions, original->second))
+                        retirement_preceded_reauthentication = false;
+                    replacement_sessions.emplace_back(event.server, event.session);
                 }
             }
+
             if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x49, 0x4e, 0x47}) {
-                ++received_pings;
-                if (!service.queue(event.session, {
-                        ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}})) {
-                    service.stop(); return 16;
-                }
-                if (!rotation_requested) {
-                    SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
-                    if (!replacement || !configure_server(replacement)) {
-                        SSL_CTX_free(replacement); service.stop(); return 17;
-                    }
-                    const bool accepted = service.rotate_tls_contexts(replacement, nullptr);
-                    SSL_CTX_free(replacement);
-                    if (!accepted) { service.stop(); return 18; }
-                    rotation_requested = true;
+                if (original_sessions.size() < client_count) {
+                    pending_ping_sessions.push_back(event.session);
+                } else if (!process_ping(event.session)) {
+                    service.stop();
+                    return 17;
                 }
             }
+
+            if (original_sessions.size() == client_count && !pending_ping_sessions.empty()) {
+                auto pending = std::move(pending_ping_sessions);
+                pending_ping_sessions.clear();
+                for (const auto session : pending) {
+                    if (!process_ping(session)) {
+                        service.stop();
+                        return 18;
+                    }
+                }
+            }
+
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
-                event.message.find("1 authenticated inbound session(s)") !=
+                event.message.find("2 authenticated inbound session(s)") !=
                     std::string::npos)
                 rotation_completed = true;
-            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
-                event.session == first_session && event.server == ServerID{11} &&
-                first_session != 0)
-                retirement_exact = true;
+
+            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
+                const auto original = std::find_if(
+                    original_sessions.begin(), original_sessions.end(),
+                    [&](const auto& entry) {
+                        return entry.first == event.server && entry.second == event.session;
+                    });
+                if (original != original_sessions.end() &&
+                    !contains_session(retirement_started_sessions, event.session))
+                    retirement_started_sessions.push_back(event.session);
+            }
+
             if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
-                event.kind == ControlPlaneServiceEventKind::PeerRetired)
-                ++disconnected_sessions;
+                event.kind == ControlPlaneServiceEventKind::PeerRetired) {
+                if (contains_session(retirement_started_sessions, event.session) &&
+                    !contains_session(disconnected_original_sessions, event.session))
+                    disconnected_original_sessions.push_back(event.session);
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    const bool success = authenticated_sessions >= 2 && received_pings >= 2 &&
-        disconnected_sessions >= 1 && rotation_requested && rotation_completed &&
-        retirement_exact && retirement_preceded_reauthentication &&
-        registry.size() == 1;
+
+    const bool success = original_sessions.size() == client_count &&
+        replacement_sessions.size() == client_count &&
+        received_pings >= client_count * 2 &&
+        retirement_started_sessions.size() == client_count &&
+        disconnected_original_sessions.size() == client_count &&
+        rotation_requested && rotation_completed &&
+        retirement_preceded_reauthentication && registry.size() == client_count;
     if (!success) {
-        std::cerr << "server rotation diagnostics: authenticated=" << authenticated_sessions
+        std::cerr << "server multi-peer rotation diagnostics: original="
+                  << original_sessions.size()
+                  << " replacement=" << replacement_sessions.size()
                   << " pings=" << received_pings
-                  << " disconnected=" << disconnected_sessions
+                  << " retirement_started=" << retirement_started_sessions.size()
+                  << " disconnected_original=" << disconnected_original_sessions.size()
                   << " rotation_requested=" << rotation_requested
                   << " rotation_completed=" << rotation_completed
-                  << " retirement_exact=" << retirement_exact
-                  << " retirement_preceded_reauthentication=" << retirement_preceded_reauthentication
+                  << " retirement_preceded_reauthentication="
+                  << retirement_preceded_reauthentication
                   << " registry_size=" << registry.size() << '\n';
     }
     service.stop();
     return success ? 0 : 19;
 }
-
 int run_client(const char* ca, const char* cert, const char* key,
                 const char* port_file) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -512,11 +582,14 @@ int main(int argc, char** argv) {
     const auto server_key = temp / ("dwe-process-server-key-" + suffix + ".pem");
     const auto client_cert = temp / ("dwe-process-client-" + suffix + ".pem");
     const auto client_key = temp / ("dwe-process-client-key-" + suffix + ".pem");
+    const auto second_client_cert = temp / ("dwe-process-client-2-" + suffix + ".pem");
+    const auto second_client_key = temp / ("dwe-process-client-2-key-" + suffix + ".pem");
     const auto port_file = temp / ("dwe-process-port-" + suffix + ".txt");
 
     EVP_PKEY* ca_key = make_key();
     EVP_PKEY* server_key_value = make_key();
     EVP_PKEY* client_key_value = make_key();
+    EVP_PKEY* second_client_key_value = make_key();
     X509* ca = ca_key ? make_certificate(ca_key, nullptr, nullptr, 1, "DWE Test CA", "", true) : nullptr;
     X509* server = server_key_value && ca && ca_key
         ? make_certificate(server_key_value, ca, ca_key, 2, "DWE Server 10",
@@ -524,17 +597,24 @@ int main(int argc, char** argv) {
     X509* client = client_key_value && ca && ca_key
         ? make_certificate(client_key_value, ca, ca_key, 3, "DWE Server 11",
                            "spiffe://dwe/server/11", false) : nullptr;
-    const bool files_ok = ca && server && client &&
+    X509* second_client = second_client_key_value && ca && ca_key
+        ? make_certificate(second_client_key_value, ca, ca_key, 4, "DWE Server 12",
+                           "spiffe://dwe/server/12", false) : nullptr;
+    const bool files_ok = ca && server && client && second_client &&
         write_pem(ca_path, ca) && write_pem(server_cert, server) &&
         write_key(server_key, server_key_value) &&
-        write_pem(client_cert, client) && write_key(client_key, client_key_value);
-    check(files_ok, "generate a test CA and distinct server identities");
+        write_pem(client_cert, client) && write_key(client_key, client_key_value) &&
+        write_pem(second_client_cert, second_client) &&
+        write_key(second_client_key, second_client_key_value);
+    check(files_ok, "generate a test CA and three distinct server identities");
     EVP_PKEY_free(ca_key);
     EVP_PKEY_free(server_key_value);
     EVP_PKEY_free(client_key_value);
+    EVP_PKEY_free(second_client_key_value);
     X509_free(ca);
     X509_free(server);
     X509_free(client);
+    X509_free(second_client);
 
     if (files_ok) {
         const auto executable = std::filesystem::absolute(argv[0]);
@@ -543,36 +623,52 @@ int main(int argc, char** argv) {
             port_file.string()});
         check(server_process.valid(), "spawn independent target server process");
         if (server_process.valid()) {
-            ChildProcess client_process = spawn(executable, {
+            ChildProcess first_client_process = spawn(executable, {
                 "--client", ca_path.string(), client_cert.string(), client_key.string(),
                 port_file.string()});
-            check(client_process.valid(), "spawn independent requesting server process");
+            ChildProcess second_client_process = spawn(executable, {
+                "--client", ca_path.string(), second_client_cert.string(),
+                second_client_key.string(), port_file.string()});
+            check(first_client_process.valid(),
+                  "spawn first independent requesting server process");
+            check(second_client_process.valid(),
+                  "spawn second independent requesting server process");
 
-            ProcessExitCode client_status = 0;
+            ProcessExitCode first_client_status = 0;
+            ProcessExitCode second_client_status = 0;
             ProcessExitCode server_status = 0;
-            const bool client_spawned = client_process.valid();
-            const bool client_finished = client_spawned &&
-                wait_for_process(client_process, std::chrono::seconds(20), client_status);
-            if (client_spawned)
-                check(client_finished && process_succeeded(client_status),
-                      "requesting process authenticates target and receives encrypted response");
+            const bool first_spawned = first_client_process.valid();
+            const bool second_spawned = second_client_process.valid();
+            const bool first_finished = first_spawned &&
+                wait_for_process(first_client_process, std::chrono::seconds(25),
+                                 first_client_status);
+            const bool second_finished = second_spawned &&
+                wait_for_process(second_client_process, std::chrono::seconds(25),
+                                 second_client_status);
+            if (first_spawned)
+                check(first_finished && process_succeeded(first_client_status),
+                      "first requesting process reauthenticates after server TLS rotation");
+            if (second_spawned)
+                check(second_finished && process_succeeded(second_client_status),
+                      "second requesting process reauthenticates after server TLS rotation");
 
             const bool server_finished = wait_for_process(
-                server_process, std::chrono::seconds(20), server_status);
+                server_process, std::chrono::seconds(25), server_status);
             check(server_finished && process_succeeded(server_status),
-                  "target process authenticates requester, handles frame, and cleans up");
+                  "target process retires both exact inbound sessions and cleans up");
         }
     }
-
     std::error_code ignored;
     std::filesystem::remove(ca_path, ignored);
     std::filesystem::remove(server_cert, ignored);
     std::filesystem::remove(server_key, ignored);
     std::filesystem::remove(client_cert, ignored);
     std::filesystem::remove(client_key, ignored);
+    std::filesystem::remove(second_client_cert, ignored);
+    std::filesystem::remove(second_client_key, ignored);
     std::filesystem::remove(port_file, ignored);
 
     if (failures) std::cerr << failures << " failure(s)\n";
-    else std::cout << "OpenSSL mTLS separate-process integration: PASS\n";
+    else std::cout << "OpenSSL mTLS two-client separate-process integration: PASS\n";
     return failures ? 1 : 0;
 }

@@ -1,6 +1,6 @@
 # DWE-4.0 — Project Context and Continuity Notes
 
-> Last updated: 2026-12-19  
+> Last updated: 2026-12-20  
 > Repository: https://github.com/kawalaz/DWE-4.0  
 > Purpose: durable technical context for continuing work across ChatGPT conversations.
 
@@ -1629,3 +1629,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - After the first authenticated client sends an application ping, the server queues a replacement server TLS context. The service must report rotation completion for one authenticated inbound peer and publish `PeerRetirementStarted` for the exact old session and server identity.
 - The client does not rotate its own context in this scenario; it must observe the old connection loss, automatically reauthenticate as a distinct session, and complete a second application-frame exchange.
 - This exercises server-context rotation across the service worker/event boundary and a real separate-process client. Exact-head CI is required; no local build/test was run.
+
+
+## 2026-12-20 — Inbound TLS rotation with multiple independent server peers
+
+- Exact-head CI for commit `6c582d1b0a77f90e548fb609745c328e6a9fe7f6`, workflow run `50659479158`, completed successfully: Linux mTLS/OpenSSL, Windows mTLS/OpenSSL, Linux GCC, Linux Clang, Linux GCC ASAN and Windows MSVC all passed. The manual/experimental GNS job was skipped.
+- Extended `OpenSslMtlsSeparateProcessTests.cpp` from one requesting process to two independent requesting server processes with distinct certificate URI SAN identities mapped to distinct `ServerID` values.
+- The target process now waits until both original peers are authenticated before triggering server-context rotation. It then verifies both exact original sessions enter graceful retirement, each peer reauthenticates with a distinct replacement session, both peers complete application exchanges before and after rotation, and the registry ends with exactly two authenticated replacement peers.
+- This tests multi-peer inbound rotation across actual process boundaries on the Linux and Windows OpenSSL jobs. The two-client extension is committed on the feature branch but its exact-head CI is pending; do not treat it as verified until that run completes.
+- No local build was run. No PR or merge was created; `master` remains untouched.
