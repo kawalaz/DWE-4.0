@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/OpenSslMtlsControlChannel.h"
+#include "dwe/world/ControlPlaneServiceEvents.h"
 
 #include <chrono>
 #include <cstddef>
@@ -30,23 +31,6 @@ enum class ControlPlaneEventKind : std::uint8_t {
     FrameReceived,
     PeerDisconnected,
     PeerConnectFailed
-};
-
-enum class ControlPlaneFailureReason : std::uint8_t {
-    None,
-    TcpConnect,
-    TcpConnectTimeout,
-    TlsHandshake,
-    TlsHandshakeTimeout,
-    HeartbeatTimeout,
-    CertificateVerification,
-    PeerCertificate,
-    PeerIdentity,
-    Protocol,
-    TransportClosed,
-    ResourceLimit,
-    Unknown,
-    AdministrativeShutdown
 };
 
 struct ControlPlaneEvent {
