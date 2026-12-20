@@ -1483,8 +1483,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 
 
 ### OpenSSL two-server reconnect revocation-race coverage — 2026-12-20
-- Extended the real-Ed25519 two-server integration test to queue a valid DWRC v2 request at the target dispatcher, revoke the issuer key after enqueue, and then attempt world-thread admission with the queued immutable request/credential.
-- The world-thread re-verification must return `CredentialRejected`, retire the provisioned gameplay binding, and leave replication, region-interest and active-player registries empty.
+- Extended the real-Ed25519 two-server integration test to queue a valid DWRC v2 request at the target dispatcher, then revoke the issuer key from the gameplay provision callback after the world's initial credential check but before its post-provision re-verification.
+- The post-provision world-thread re-verification must return `CredentialRejected`, retire the provisioned gameplay binding, and leave replication, region-interest and active-player registries empty.
 - A subsequent request signed by the now-revoked key is also rejected by the dispatcher before it can enter the queue. This explicitly tests revocation between the dispatcher and world-thread trust boundaries, not only revocation before dispatch.
 - The DWRC v2 codec places the 64-byte signature at the end of the frame; the existing `payload.back() ^= 0x01` mutation therefore changes a signature byte and exercises real signature rejection.
 - Exact-head CI is required before this coverage is considered verified. No local build was run. No PR or merge; `master` remains untouched.

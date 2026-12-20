@@ -242,6 +242,7 @@ int main() {
     dwe::world::RegionReplicationInterestRegistry interests;
     constexpr dwe::world::ClientID gameplay_client_id{501};
     int retired_bindings = 0;
+    bool revoked_during_provision = false;
     dwe::world::PlayerReconnectWorldThreadAdmission world_admission(
         {2}, resolver, admission, replication, interests,
         [&](const PlayerReconnectControlMessage& queued_request,
@@ -249,6 +250,9 @@ int main() {
             if (!gameplay_client.connected() ||
                 gameplay_client.player_id() != queued_request.player)
                 return dwe::world::PlayerReconnectProvisionStatus::Unauthorized;
+            if (queued_request.request_id == 7002)
+                revoked_during_provision =
+                    verifier.revoke(ServerID{44}, "issuer-key");
             binding = {gameplay_client_id, gameplay_client.session_id(),
                        {0, 0, 0}, 500};
             return dwe::world::PlayerReconnectProvisionStatus::Ready;
@@ -299,12 +303,14 @@ int main() {
           world_queue.size() == 2 && credential_queue.size() == 2,
           "target dispatcher queues the second valid signed request");
 
-    check(verifier.revoke(ServerID{44}, "issuer-key"),
-          "target revokes the issuer key after dispatcher queueing");
+    // Revocation is triggered from the provision callback below, after the
+    // world's initial credential check but before its post-provision re-check.
     const auto revoked_admission = world_admission.admit(
         world_queue.back(), credential_queue.back(),
         PlayerReconnectWorldThreadAdmission::Clock::now() +
             std::chrono::seconds(5));
+    check(revoked_during_provision,
+          "issuer key is revoked after initial world-thread verification during provisioning");
     check(revoked_admission ==
               PlayerReconnectAdmissionStatus::CredentialRejected &&
           replication.client_count() == 0 &&
