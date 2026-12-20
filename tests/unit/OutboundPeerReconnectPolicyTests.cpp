@@ -87,6 +87,20 @@ int main() {
           default_budget.exhausted(first),
           "default retry policy stops after its finite retry budget");
 
+    OutboundPeerReconnectLimits unlimited_limits;
+    unlimited_limits.initial_delay = 10ms;
+    unlimited_limits.max_delay = 40ms;
+    unlimited_limits.max_attempts = 0;
+    unlimited_limits.jitter_percent = 0;
+    OutboundPeerReconnectPolicy unlimited(unlimited_limits);
+    bool unlimited_scheduled = true;
+    for (int attempt = 0; attempt < 12; ++attempt)
+        unlimited_scheduled = unlimited_scheduled &&
+            unlimited.schedule_retry(first, now).has_value();
+    check(unlimited_scheduled && unlimited.retry_count(first) == 12 &&
+          !unlimited.exhausted(first),
+          "zero retry limit keeps scheduling beyond the default finite retry budget");
+
     OutboundPeerReconnectLimits invalid_limits;
     invalid_limits.initial_delay = 0ms;
     OutboundPeerReconnectPolicy invalid(invalid_limits);

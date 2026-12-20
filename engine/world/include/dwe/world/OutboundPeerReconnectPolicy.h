@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <limits>
 #include <unordered_map>
 
 namespace dwe::world {
@@ -48,7 +49,10 @@ public:
             return std::nullopt;
         }
 
-        ++state.attempts;
+        // Unlimited retry mode must not wrap the public uint32_t retry gauge.
+        // Once saturated, the capped backoff remains stable for subsequent retries.
+        if (state.attempts != std::numeric_limits<std::uint32_t>::max())
+            ++state.attempts;
         const auto base = backoff_delay(state.attempts);
         const auto delay = apply_jitter(base, server.value, state.attempts);
         const auto clock_delay = std::chrono::duration_cast<Clock::duration>(delay);

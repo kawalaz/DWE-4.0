@@ -1745,3 +1745,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-head CI for `4658fd2` found that the newly added `stable_peer_health_is_clean` flag was local to the polling loop but also printed after the loop in timeout diagnostics; Linux and Windows mTLS builds failed at that reference.
 - Moved the flag to the enclosing client-test scope and update it from each health snapshot, matching the existing retained reconnect counters. The completion predicate continues to evaluate the current loop snapshot, and timeout output reports the last observed value.
 - No assertion was weakened. This is a compile-scope correction; exact-head CI must pass before this test hardening is considered verified. No local build/test was run; no PR/merge and master remains untouched.
+
+
+### Unlimited outbound reconnect counter saturation (2026-12-20)
+- Hardened `OutboundPeerReconnectPolicy` unlimited-retry mode (`max_attempts == 0`) against wrapping its public 32-bit retry counter after long-running operation. The counter now saturates at its representable maximum while capped backoff scheduling continues.
+- Added deterministic policy coverage proving unlimited mode schedules beyond the default ten-attempt budget without reporting exhaustion.
+- This is a bounded-counter correctness hardening; no local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.
