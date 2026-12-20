@@ -1662,3 +1662,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The opt-in separate-process integration executable now runs two independent multi-peer scenarios sequentially: inbound/server-context rotation and concurrent outbound/client-context rotation.
 - Increased its CTest timeout from 30 to 180 seconds so the process-level timeout/reaping paths have room to complete across both scenarios on Linux and Windows. The test remains opt-in.
 - Exact-head CI is required to validate the expanded test and CMake configuration. No local build was run.
+
+### Concurrent outbound client-context rotation CI verified (2026-12-20)
+- Exact-head CI run `50663232587` for commit `78a06509651f5848ba2310472c81797a101a1668` completed successfully on all six required jobs: Linux mTLS/OpenSSL, Windows mTLS/OpenSSL, Linux GCC, Linux GCC ASAN, Linux Clang, and Windows MSVC. The manual/experimental GNS job was skipped.
+- The process integration now executes two independent scenarios sequentially: two clients reconnect after inbound/server-context rotation; then two independent outbound client services rotate their client contexts concurrently against an unchanged target server context.
+- In the outbound scenario each client verifies exactly one retirement-start event for its original session, a distinct authenticated replacement session, and application traffic before and after rotation. The server verifies both original sessions disconnect before replacement authentication, exact per-session ping counts, and exactly two replacement peers in its registry.
+- The CTest timeout was raised to 180 seconds for the combined process scenarios. The executable remains opt-in.
+- No local build was run. No PR or merge was created; `master` remains untouched.
+
+### Next outbound TLS rotation coverage gap
+- Current outbound scenario runs two separate client service processes, each with one desired outbound peer. It verifies concurrent rotations across processes, but does not yet verify one client service rotating a context while managing multiple desired peers at once.
+- Next focused milestone: one outbound service with two distinct desired peer connections, rotate its client TLS context once, and assert one retirement/replacement per peer, exact per-session application exchanges, both desired bindings retained, and bounded cleanup. Keep the existing separate-process scenarios unchanged as regression coverage.
