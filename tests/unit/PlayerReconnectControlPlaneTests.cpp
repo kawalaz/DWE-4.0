@@ -104,6 +104,14 @@ int main() {
           queued.front().second.kind == ServerControlFrameKind::Reconnect,
           "adapter uses reconnect frame kind on the authenticated session");
 
+    const auto outer_wire = ServerControlFrameCodec::encode(queued.front().second);
+    ServerControlFrameDecoder outer_decoder;
+    std::vector<ServerControlFrame> outer_frames;
+    check(outer_wire && outer_decoder.feed(*outer_wire, outer_frames) &&
+          outer_frames.size() == 1 &&
+          outer_frames.front().kind == ServerControlFrameKind::Reconnect,
+          "server control framing accepts and preserves reconnect frame kind");
+
     PlayerReconnectControlMessage inbound;
     check(origin.receive(77, queued.front().second, inbound) == false,
           "origin rejects its own outbound request as inbound peer traffic");
