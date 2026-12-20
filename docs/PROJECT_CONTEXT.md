@@ -1363,3 +1363,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Specified that a provisioner returning Unauthorized/Unavailable must leave no gameplay session or admission side effects behind.
 - Additional hardening commits: `3166dd5ecb99546dc96e95939836dfe739f1243a`, `86b566e654bf67d1e4e5221e15e212988ba726ca`, `84493465d8931d1768fff2806f43acb320f3d633`.
 - CI for the live branch tip remains pending; re-check the exact HEAD workflow before calling this milestone verified.
+
+
+## 2026-12-20 — Delegated player reconnect credential boundary
+
+- Previous exact branch HEAD `16f6e7909dad4dc664c5b147f69f3990d675f3bc` passed CI run #1107 (`50563858847`): Linux GCC, Clang, GCC ASan, Windows MSVC and mTLS/OpenSSL all succeeded; optional manual GNS adapter was skipped.
+- Added `engine/world/include/dwe/world/PlayerReconnectCredential.h`. It defines a domain-separated canonical signing payload binding issuer, key ID, stable PlayerId, target audience, region, request ID, ownership epoch, issue time and expiry. Verification enforces exact request binding, expiry, maximum lifetime and bounded clock skew before delegating signature verification.
+- Signature verification is intentionally injected through `IPlayerReconnectCredentialVerifier`. Production host integration must use a vetted Ed25519 implementation and a trusted issuer/key registry with rotation and revocation. No HMAC/shared signing secret is distributed among gameplay servers.
+- Added `tests/unit/PlayerReconnectCredentialTests.cpp` and registered `dwe_player_reconnect_credential_tests` in CMake. Tests use a fake verifier and cover claim binding, malformed key IDs, expiry, clock skew, lifetime and signature rejection. They do not prove real cryptographic verification.
+- Updated `docs/architecture/world-replication.md` with the credential boundary and its limitations.
+- Important: the credential is not yet transported in DWRC v1 and is not yet enforced by the dispatcher or world-thread admission. Next step is a versioned DWRC protocol extension with strict frame-size bounds, then verifier enforcement before enqueue/admission and two-server integration coverage. Existing DWRC v1 must not silently accept unsigned reconnects as production traffic.
+- No local build was run. CI for the new exact branch tip must be checked before calling this addition verified. No PR or merge was created; `master` was not changed.
