@@ -1502,6 +1502,7 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended the dispatcher test fixture with a second authenticated requester server and a separate player assignment.
 - The same `request_id` from a different authenticated requester is independently admitted, while replay protection remains scoped to `(authenticated requester, request_id)`.
 - Dispatcher state is protected by its internal mutex, including the atomic replay-check/enqueue/record sequence. A concurrent burst test launches eight workers with 64 identical requests each and asserts exactly one queue admission and 511 replay rejections.
+- Capacity coverage uses a two-entry deduplication limit: the third unique request receives `CapacityRejected`, existing replay keys remain protected, and capacity is reclaimed only after the configured TTL expires.
 - Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
 
 

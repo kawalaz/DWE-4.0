@@ -323,6 +323,65 @@ int main() {
           queued.size() == 6,
           "concurrent identical-request burst admits exactly once and rejects all replays");
 
+
+    // A small deduplication capacity must fail closed without evicting live keys.
+    std::atomic<int> bounded_admissions{0};
+    PlayerReconnectDispatcherLimits bounded_limits;
+    bounded_limits.max_peers = 1;
+    bounded_limits.max_pending_requests = 2;
+    bounded_limits.request_deduplication_ttl = std::chrono::milliseconds(1000);
+    PlayerReconnectControlPlaneDispatcher bounded_dispatcher(
+        {2}, identities,
+        [&](dwe::core::SessionId session, ServerControlFrame response) {
+            std::lock_guard lock(outbound_mutex);
+            outbound.emplace_back(session, std::move(response));
+            return true;
+        },
+        resolver, credential_verifier, [] { return std::uint64_t{1010}; },
+        [&](dwe::core::SessionId, ServerID,
+            const PlayerReconnectControlMessage&,
+            SignedPlayerReconnectCredential, const PlayerReconnectPlan&,
+            std::chrono::steady_clock::time_point) {
+            bounded_admissions.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }, bounded_limits);
+    check(bounded_dispatcher.consume(authenticated, now) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "bounded dispatcher binds peer within peer capacity");
+    auto bounded_one = request;
+    bounded_one.request_id = 8801;
+    received.frame = make_v2_frame(bounded_one);
+    check(bounded_dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "bounded dispatcher admits first unique request");
+    auto bounded_two = request;
+    bounded_two.request_id = 8802;
+    received.frame = make_v2_frame(bounded_two);
+    check(bounded_dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::RequestQueued,
+          "bounded dispatcher admits second unique request up to capacity");
+    auto bounded_three = request;
+    bounded_three.request_id = 8803;
+    received.frame = make_v2_frame(bounded_three);
+    check(bounded_dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::CapacityRejected &&
+          bounded_dispatcher.remembered_requests() == 2 &&
+          bounded_admissions.load(std::memory_order_relaxed) == 2,
+          "full deduplication capacity rejects new work without eviction");
+    received.frame = make_v2_frame(bounded_one);
+    check(bounded_dispatcher.consume(received, now) ==
+              PlayerReconnectDispatchResult::DuplicateRejected &&
+          bounded_dispatcher.remembered_requests() == 2,
+          "full capacity still recognizes existing replay keys");
+    check(bounded_dispatcher.expire(now + std::chrono::milliseconds(1001)) == 2,
+          "bounded deduplication entries expire at configured TTL");
+    received.frame = make_v2_frame(bounded_three);
+    check(bounded_dispatcher.consume(received, now + std::chrono::milliseconds(1001)) ==
+              PlayerReconnectDispatchResult::RequestQueued &&
+          bounded_dispatcher.remembered_requests() == 1 &&
+          bounded_admissions.load(std::memory_order_relaxed) == 3,
+          "capacity becomes available after TTL expiration");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";
     return failures ? 1 : 0;
