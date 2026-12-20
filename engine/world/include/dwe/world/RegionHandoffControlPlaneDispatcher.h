@@ -285,6 +285,14 @@ private:
             return RegionHandoffDispatchResult::Rejected;
         auto it = transfers_.find(key);
 
+        if (it != transfers_.end() && now >= it->second.deadline) {
+            release(session, it->second);
+            transfers_.erase(it);
+            inbound_control_sequences_.erase(key);
+            outbound_sequences_.erase(key);
+            return RegionHandoffDispatchResult::Rejected;
+        }
+
         if (message.kind == RegionHandoffMessageKind::Ack ||
             message.kind == RegionHandoffMessageKind::Nack ||
             message.kind == RegionHandoffMessageKind::Status ||
@@ -301,14 +309,6 @@ private:
                 return RegionHandoffDispatchResult::Rejected;
             inbound_control_sequences_[key] = message.message_sequence;
             return RegionHandoffDispatchResult::MessageDispatched;
-        }
-
-        if (it != transfers_.end() && now >= it->second.deadline) {
-            release(session, it->second);
-            transfers_.erase(it);
-            inbound_control_sequences_.erase(key);
-            outbound_sequences_.erase(key);
-            return RegionHandoffDispatchResult::Rejected;
         }
 
         if (message.kind == RegionHandoffMessageKind::Manifest) {
