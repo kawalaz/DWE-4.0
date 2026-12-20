@@ -55,7 +55,8 @@ int main() {
         resolver,
         [&](dwe::core::SessionId, ServerID,
             const PlayerReconnectControlMessage& request,
-            const PlayerReconnectPlan& plan) {
+            const PlayerReconnectPlan& plan,
+            std::chrono::steady_clock::time_point) {
             if (!allow_enqueue) return false;
             queued.push_back(request);
             plans.push_back(plan);
