@@ -1,6 +1,7 @@
 #include "dwe/world/OpenSslMtlsControlPlane.h"
 #include "dwe/world/OpenSslMtlsPeerRegistry.h"
 
+#include <openssl/ec.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 
@@ -226,9 +227,9 @@ pid_t spawn(const std::filesystem::path& executable,
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 5 && std::string(argv[1]) == "--server")
+    if (argc == 6 && std::string(argv[1]) == "--server")
         return run_server(argv[2], argv[3], argv[4], argv[5]);
-    if (argc == 5 && std::string(argv[1]) == "--client")
+    if (argc == 6 && std::string(argv[1]) == "--client")
         return run_client(argv[2], argv[3], argv[4], argv[5]);
 
 #if defined(_WIN32)
