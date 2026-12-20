@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace dwe::world {
 struct PlayerReconnectCredentialClaims {
     // The signing authority is resolved through a trusted, rotatable key registry.
     ServerID issuer{};
-    std::string_view key_id;
+    std::string key_id;
     dwe::network::PlayerId player{0};
     ServerID audience{};
     ServerID requester{};
