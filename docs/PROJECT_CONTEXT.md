@@ -1622,3 +1622,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The event-order assertion is deliberately scoped to the service event stream; it does not infer that the lower-level transport registry is synchronously cleared before the TLS close completes.
 - The test still requires the replacement session to be distinct and to complete an application-frame exchange. This remains outbound/client-context rotation coverage; inbound/server-context rotation is not claimed.
 - No local build or test was run. Exact-head CI is required; no PR/merge and `master` remains untouched.
+
+
+### Inbound/server TLS context rotation integration coverage (2026-12-20)
+- Converted the separate-process mTLS test server to run under `ControlPlaneService` while retaining its real loopback listener and OpenSSL peer registry.
+- After the first authenticated client sends an application ping, the server queues a replacement server TLS context. The service must report rotation completion for one authenticated inbound peer and publish `PeerRetirementStarted` for the exact old session and server identity.
+- The client does not rotate its own context in this scenario; it must observe the old connection loss, automatically reauthenticate as a distinct session, and complete a second application-frame exchange.
+- This exercises server-context rotation across the service worker/event boundary and a real separate-process client. Exact-head CI is required; no local build/test was run.

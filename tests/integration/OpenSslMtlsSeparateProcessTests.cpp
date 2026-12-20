@@ -112,55 +112,89 @@ OpenSslMtlsControlPlaneLimits test_limits() {
 
 int run_server(const char* ca, const char* cert, const char* key,
                const char* port_file) {
+    const auto configure_server = [&](SSL_CTX* context) {
+        OpenSslMtlsConfig config;
+        config.certificate_chain_file = cert;
+        config.private_key_file = key;
+        config.trust_bundle_file = ca;
+        std::string error;
+        return OpenSslMtlsPeerRegistry::configure_server_context(context, config, &error);
+    };
     SSL_CTX* context = SSL_CTX_new(TLS_server_method());
     if (!context) return 10;
-    OpenSslMtlsConfig config;
-    config.certificate_chain_file = cert;
-    config.private_key_file = key;
-    config.trust_bundle_file = ca;
-    std::string error;
-    if (!OpenSslMtlsPeerRegistry::configure_server_context(context, config, &error)) {
-        SSL_CTX_free(context); return 11;
-    }
+    if (!configure_server(context)) { SSL_CTX_free(context); return 11; }
     OpenSslMtlsPeerRegistry registry(4);
     const MtlsServerIdentityMap identities{{"spiffe://dwe/server/11", ServerID{11}}};
-    OpenSslMtlsControlPlane manager(context, registry, identities, test_limits());
+    auto manager = std::make_unique<OpenSslMtlsControlPlane>(
+        context, nullptr, registry, identities, test_limits());
     SSL_CTX_free(context);
-    if (!manager.listen("127.0.0.1", 0, 16, &error)) return 12;
+    std::string error;
+    if (!manager->listen("127.0.0.1", 0, 16, &error)) return 12;
+    const auto port = manager->listening_port();
+    ControlPlaneServiceLimits service_limits;
+    service_limits.poll_interval = std::chrono::milliseconds(1);
+    service_limits.tls_rotation_grace_period = std::chrono::milliseconds(10);
+    ControlPlaneService service(std::move(manager), service_limits, test_limits());
+    if (!service.start()) return 13;
     {
         std::ofstream port_out(port_file, std::ios::trunc);
-        if (!port_out) return 13;
-        port_out << manager.listening_port() << std::endl;
+        if (!port_out) { service.stop(); return 14; }
+        port_out << port << std::endl;
     }
 
     std::size_t authenticated_sessions = 0;
     std::size_t received_pings = 0;
     std::size_t disconnected_sessions = 0;
+    bool server_retirement_observed = false;
+    bool retirement_exact = false;
+    dwe::core::SessionId first_session = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
     while (std::chrono::steady_clock::now() < deadline &&
-           disconnected_sessions < 2) {
-        std::vector<ControlPlaneEvent> events;
-        manager.poll(events);
-        for (const auto& event : events) {
-            if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
-                if (event.server != ServerID{11}) return 14;
+           (authenticated_sessions < 2 || received_pings < 2 || disconnected_sessions < 1)) {
+        for (const auto& event : service.drain_events(32)) {
+            if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                if (event.server != ServerID{11}) { service.stop(); return 15; }
                 ++authenticated_sessions;
+                if (first_session == 0) first_session = event.session;
             }
-            if (event.kind == ControlPlaneEventKind::FrameReceived &&
+            if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x49, 0x4e, 0x47}) {
                 ++received_pings;
-                if (!manager.queue(event.session, {
-                        ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
-                    return 15;
+                if (!service.queue(event.session, {
+                        ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}})) {
+                    service.stop(); return 16;
+                }
+                if (!rotation_requested) {
+                    SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
+                    if (!replacement || !configure_server(replacement)) {
+                        SSL_CTX_free(replacement); service.stop(); return 17;
+                    }
+                    const bool accepted = service.rotate_tls_contexts(replacement, nullptr);
+                    SSL_CTX_free(replacement);
+                    if (!accepted) { service.stop(); return 18; }
+                    rotation_requested = true;
+                }
             }
-            if (event.kind == ControlPlaneEventKind::PeerDisconnected)
+            if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                event.message.find("scheduled graceful retirement of 1 authenticated inbound") !=
+                    std::string::npos)
+                rotation_completed = true;
+            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
+                event.session == first_session && event.server == ServerID{11} &&
+                first_session != 0)
+                retirement_exact = true;
+            if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
+                event.kind == ControlPlaneServiceEventKind::PeerRetired)
                 ++disconnected_sessions;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return authenticated_sessions >= 2 && received_pings >= 2 &&
-        disconnected_sessions >= 2 && registry.size() == 0 ? 0 : 16;
+    const bool success = authenticated_sessions >= 2 && received_pings >= 2 &&
+        disconnected_sessions >= 1 && rotation_requested && rotation_completed &&
+        retirement_exact && registry.size() == 0;
+    service.stop();
+    return success ? 0 : 19;
 }
 
 int run_client(const char* ca, const char* cert, const char* key,
@@ -249,15 +283,9 @@ int run_client(const char* ca, const char* cert, const char* key,
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47})
                 ++pong_count;
 
-            if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
-                event.message.find("scheduled graceful retirement of 1 authenticated outbound") !=
-                    std::string::npos)
-                rotation_completed = true;
-
-            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
-                retirement_event_exact = event.session == first_session &&
-                    event.server == ServerID{10} && first_session != 0;
-            }
+            if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected &&
+                event.session == first_session)
+                server_retirement_observed = true;
         }
 
         if (first_authenticated && !first_ping_sent) {
@@ -267,22 +295,6 @@ int run_client(const char* ca, const char* cert, const char* key,
                 service.stop();
                 return 27;
             }
-        }
-
-        if (pong_count >= 1 && !rotation_requested) {
-            SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
-            if (!replacement || !configure_client(replacement)) {
-                SSL_CTX_free(replacement);
-                service.stop();
-                return 28;
-            }
-            const bool accepted = service.rotate_tls_contexts(nullptr, replacement);
-            SSL_CTX_free(replacement);
-            if (!accepted) {
-                service.stop();
-                return 29;
-            }
-            rotation_requested = true;
         }
 
         if (replacement_authenticated && !replacement_ping_sent) {
@@ -297,8 +309,8 @@ int run_client(const char* ca, const char* cert, const char* key,
     }
 
     const bool success = first_authenticated && first_ping_sent &&
-        pong_count >= 1 && rotation_requested && rotation_completed &&
-        retirement_event_exact && retirement_preceded_reauthentication &&
+        pong_count >= 1 && server_retirement_observed &&
+        retirement_preceded_reauthentication &&
         replacement_authenticated &&
         replacement_session != first_session && replacement_ping_sent;
     service.stop();
