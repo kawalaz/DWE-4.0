@@ -1420,3 +1420,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added unit coverage for valid send, wrong target, wrong message kind, invalid clock, timestamp overflow, excessive lifetime, signer failure and changed peer identity.
 - CI #1151 passed for exact HEAD `2cf45d282d00c6e0751b5ac3f13930872987b4ca` (GCC, Clang, GCC ASan, Windows MSVC, mTLS/OpenSSL; GNS skipped).
 - Next milestone adds a two-server protocol integration fixture connecting the origin adapter to a distinct target dispatcher. Test doubles are not production Ed25519 or real mTLS. No local build was run. No PR/merge; `master` remains untouched.
+
+
+## 2026-12-20 — Decoupled reconnect dispatcher events from OpenSSL
+
+- CI #1156 failed on Windows MSVC because the new two-server reconnect integration test included `PlayerReconnectControlPlaneDispatcher.h`, which included the full `ControlPlaneService.h` and transitively required `openssl/ssl.h`. The standard Windows job intentionally does not configure/install OpenSSL.
+- Added `ControlPlaneServiceEvents.h` to hold transport-neutral control-plane event types and the shared failure-reason enum. `ControlPlaneService.h` and `OpenSslMtlsControlPlane.h` now consume that shared definition; the reconnect dispatcher includes only the transport-neutral event header. This keeps the protocol dispatcher/test independent of OpenSSL while preserving the mTLS service API.
+- CI for exact HEAD `f55b2f932b0de6585e9c9f828af73835a1e0be8c` is currently running as workflow #1159 (run ID `50615227665`); check all required jobs before declaring this fixed. No local build was run.
+- The two-server fixture still ends at verified dispatcher enqueue and response routing. Next milestone: pass the queued immutable request/credential into `PlayerReconnectWorldThreadAdmission::admit()` in the same fixture, assert a fresh gameplay session is registered, and prove the mTLS peer session is never used as a gameplay session. Existing `ReplicationTransportTests.cpp` already contains useful admission setup patterns. Real process-to-process mTLS and production Ed25519 key management remain outstanding. No PR/merge; `master` remains untouched.
