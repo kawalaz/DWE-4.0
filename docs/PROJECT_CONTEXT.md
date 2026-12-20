@@ -1500,8 +1500,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 
 ### Multi-requester reconnect dispatch isolation — 2026-12-20
 - Extended the dispatcher test fixture with a second authenticated requester server and a separate player assignment.
-- Interleaved requests are consumed on the dispatcher's documented single serialized consumer: the same `request_id` from a different authenticated requester is independently admitted, while replay protection remains scoped to `(authenticated requester, request_id)`.
-- This is intentionally not a concurrent-call/thread-safety test. Dispatcher state is mutable and not internally synchronized; parallel transport callbacks must hand events to one serialized consumer queue rather than calling `consume` concurrently.
+- The same `request_id` from a different authenticated requester is independently admitted, while replay protection remains scoped to `(authenticated requester, request_id)`.
+- Dispatcher state is protected by its internal mutex, including the atomic replay-check/enqueue/record sequence. A concurrent burst test launches eight workers with 64 identical requests each and asserts exactly one queue admission and 511 replay rejections.
 - Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
 
 

@@ -290,6 +290,39 @@ int main() {
     check(concurrent_failures.load(std::memory_order_relaxed) == 0,
           "concurrent response and duplicate operations remain consistent");
 
+
+    // Concurrent identical requests must produce one queue admission only.
+    auto burst_request = second_server_request;
+    burst_request.request_id = 778;
+    received.frame = make_v2_frame(burst_request);
+    std::atomic<int> burst_queued{0};
+    std::atomic<int> burst_duplicates{0};
+    std::atomic<int> burst_unexpected{0};
+    std::atomic<bool> burst_start{false};
+    std::vector<std::thread> burst_threads;
+    for (int worker = 0; worker < 8; ++worker) {
+        burst_threads.emplace_back([&] {
+            while (!burst_start.load(std::memory_order_acquire)) {}
+            for (int i = 0; i < 64; ++i) {
+                const auto result = dispatcher.consume(
+                    received, now + std::chrono::seconds(36));
+                if (result == PlayerReconnectDispatchResult::RequestQueued)
+                    burst_queued.fetch_add(1, std::memory_order_relaxed);
+                else if (result == PlayerReconnectDispatchResult::DuplicateRejected)
+                    burst_duplicates.fetch_add(1, std::memory_order_relaxed);
+                else
+                    burst_unexpected.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    burst_start.store(true, std::memory_order_release);
+    for (auto& worker : burst_threads) worker.join();
+    check(burst_queued.load(std::memory_order_relaxed) == 1 &&
+          burst_duplicates.load(std::memory_order_relaxed) == 511 &&
+          burst_unexpected.load(std::memory_order_relaxed) == 0 &&
+          queued.size() == 6,
+          "concurrent identical-request burst admits exactly once and rejects all replays");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";
     return failures ? 1 : 0;
