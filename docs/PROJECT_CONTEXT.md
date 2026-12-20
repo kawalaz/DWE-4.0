@@ -1374,3 +1374,4 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated `docs/architecture/world-replication.md` with the credential boundary and its limitations.
 - Important: the credential is not yet transported in DWRC v1 and is not yet enforced by the dispatcher or world-thread admission. Next step is a versioned DWRC protocol extension with strict frame-size bounds, then verifier enforcement before enqueue/admission and two-server integration coverage. Existing DWRC v1 must not silently accept unsigned reconnects as production traffic.
 - No local build was run. CI for the new exact branch tip must be checked before calling this addition verified. No PR or merge was created; `master` was not changed.
+- Credential hardening: the signed claims also bind the authenticated requesting ServerID, preventing a valid assertion from being replayed by a different authenticated server. The canonical payload includes this field.
