@@ -348,6 +348,17 @@ int main() {
     check(bounded_dispatcher.consume(authenticated, now) ==
               PlayerReconnectDispatchResult::PeerBound,
           "bounded dispatcher binds peer within peer capacity");
+    
+    // The peer limit is independent of request-deduplication capacity.
+    identities.peers.emplace(78, AuthenticatedServerPeer{78, {3}});
+    auto second_authenticated = authenticated;
+    second_authenticated.session = 78;
+    second_authenticated.server = {3};
+    check(bounded_dispatcher.consume(second_authenticated, now) ==
+              PlayerReconnectDispatchResult::CapacityRejected &&
+          bounded_dispatcher.bound_peers() == 1,
+          "peer capacity rejects an additional authenticated session");
+
     auto bounded_one = request;
     bounded_one.request_id = 8801;
     received.frame = make_v2_frame(bounded_one);
@@ -381,6 +392,20 @@ int main() {
           bounded_dispatcher.remembered_requests() == 1 &&
           bounded_admissions.load(std::memory_order_relaxed) == 3,
           "capacity becomes available after TTL expiration");
+
+    auto disconnected = authenticated;
+    disconnected.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    check(bounded_dispatcher.consume(disconnected, now +
+              std::chrono::milliseconds(1002)) ==
+              PlayerReconnectDispatchResult::PeerUnbound &&
+          bounded_dispatcher.bound_peers() == 0,
+          "disconnect releases the authenticated peer slot");
+    check(bounded_dispatcher.consume(second_authenticated, now +
+              std::chrono::milliseconds(1003)) ==
+              PlayerReconnectDispatchResult::PeerBound &&
+          bounded_dispatcher.bound_peers() == 1,
+          "a different authenticated peer can bind after slot release");
+
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";

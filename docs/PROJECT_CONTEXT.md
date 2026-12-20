@@ -1511,3 +1511,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The dispatcher must classify this as replay and leave the original queue entry unchanged. This verifies that idempotency is keyed by authenticated requester plus request ID, not by mutable request claims or the ephemeral transport session.
 - Existing coverage also verifies replay rejection after reconnecting the same authenticated server on a new transport session, bounded deduplication expiry, and retry after transient queue pressure.
 - Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
+
+
+### Reconnect dispatcher authenticated-peer capacity lifecycle — 2026-12-20
+- Extended the bounded dispatcher unit test to distinguish peer capacity from pending-request deduplication capacity.
+- With `max_peers=1`, a second independently authenticated server session is rejected while the first is bound. A disconnect releases the slot, after which the second authenticated peer can bind successfully.
+- This verifies deterministic capacity recovery through the peer lifecycle; it does not claim stress coverage for concurrent transport identity-source mutation.
+- Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
