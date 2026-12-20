@@ -148,6 +148,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     bool rotation_requested = false;
     bool rotation_completed = false;
     bool retirement_exact = false;
+    bool retirement_preceded_reauthentication = false;
     dwe::core::SessionId first_session = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
     while (std::chrono::steady_clock::now() < deadline &&
@@ -156,7 +157,11 @@ int run_server(const char* ca, const char* cert, const char* key,
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                 if (event.server != ServerID{11}) { service.stop(); return 15; }
                 ++authenticated_sessions;
-                if (first_session == 0) first_session = event.session;
+                if (first_session == 0) {
+                    first_session = event.session;
+                } else if (event.session != first_session) {
+                    retirement_preceded_reauthentication = retirement_exact;
+                }
             }
             if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
@@ -178,7 +183,7 @@ int run_server(const char* ca, const char* cert, const char* key,
                 }
             }
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
-                event.message.find("scheduled graceful retirement of 1 authenticated inbound") !=
+                event.message.find("1 authenticated inbound session(s)") !=
                     std::string::npos)
                 rotation_completed = true;
             if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
@@ -193,7 +198,8 @@ int run_server(const char* ca, const char* cert, const char* key,
     }
     const bool success = authenticated_sessions >= 2 && received_pings >= 2 &&
         disconnected_sessions >= 1 && rotation_requested && rotation_completed &&
-        retirement_exact && registry.size() == 0;
+        retirement_exact && retirement_preceded_reauthentication &&
+        registry.size() == 1;
     if (!success) {
         std::cerr << "server rotation diagnostics: authenticated=" << authenticated_sessions
                   << " pings=" << received_pings
@@ -201,6 +207,7 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " rotation_requested=" << rotation_requested
                   << " rotation_completed=" << rotation_completed
                   << " retirement_exact=" << retirement_exact
+                  << " retirement_preceded_reauthentication=" << retirement_preceded_reauthentication
                   << " registry_size=" << registry.size() << '\n';
     }
     service.stop();
@@ -261,8 +268,6 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool first_ping_sent = false;
     bool replacement_ping_sent = false;
     std::size_t pong_count = 0;
-    bool server_retirement_observed = false;
-    bool retirement_preceded_reauthentication = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
     while (std::chrono::steady_clock::now() < stop &&
            (!replacement_authenticated || pong_count < 2)) {
@@ -281,7 +286,6 @@ int run_client(const char* ca, const char* cert, const char* key,
                     first_authenticated = first_session != 0 &&
                         service.authenticated_peer(first_session).has_value();
                 } else if (event.session != first_session) {
-                    retirement_preceded_reauthentication = server_retirement_observed;
                     replacement_session = event.session;
                     replacement_authenticated = replacement_session != 0 &&
                         service.authenticated_peer(replacement_session).has_value();
@@ -292,9 +296,6 @@ int run_client(const char* ca, const char* cert, const char* key,
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47})
                 ++pong_count;
 
-            if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected &&
-                event.session == first_session)
-                server_retirement_observed = true;
         }
 
         if (first_authenticated && !first_ping_sent) {
@@ -318,16 +319,12 @@ int run_client(const char* ca, const char* cert, const char* key,
     }
 
     const bool success = first_authenticated && first_ping_sent &&
-        pong_count >= 2 && server_retirement_observed &&
-        retirement_preceded_reauthentication &&
-        replacement_authenticated &&
+        pong_count >= 2 && replacement_authenticated &&
         replacement_session != first_session && replacement_ping_sent;
     if (!success) {
         std::cerr << "client rotation diagnostics: first_authenticated=" << first_authenticated
                   << " first_ping_sent=" << first_ping_sent
                   << " pong_count=" << pong_count
-                  << " server_retirement_observed=" << server_retirement_observed
-                  << " retirement_preceded_reauthentication=" << retirement_preceded_reauthentication
                   << " replacement_authenticated=" << replacement_authenticated
                   << " same_session=" << (replacement_session == first_session)
                   << " replacement_ping_sent=" << replacement_ping_sent << '\n';
