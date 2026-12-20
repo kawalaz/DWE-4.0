@@ -159,6 +159,11 @@ private:
         std::uint64_t epoch{0};
         std::chrono::steady_clock::time_point expires{};
     };
+    struct InFlightRequest {
+        std::uint64_t reservation{0};
+        dwe::core::SessionId session{0};
+        std::chrono::steady_clock::time_point deadline{};
+    };
 
     PlayerReconnectDispatchResult bind(dwe::core::SessionId session, ServerID event_server) {
         if (!session || !event_server) return PlayerReconnectDispatchResult::RequestRejected;
@@ -181,6 +186,10 @@ private:
         const auto found = peers_.find(session);
         if (found == peers_.end()) return PlayerReconnectDispatchResult::Ignored;
         peers_.erase(found);
+        for (auto it = in_flight_requests_.begin(); it != in_flight_requests_.end();) {
+            if (it->second.session == session) it = in_flight_requests_.erase(it);
+            else ++it;
+        }
         // Keep deduplication entries across transport-session retirement. The key is
         // the authenticated requester identity, not the ephemeral SessionId, so a
         // reconnecting peer cannot replay a recently admitted request on a new session.
@@ -234,58 +243,101 @@ private:
             request.target != local_server_)
             return PlayerReconnectDispatchResult::RequestRejected;
 
-        const auto credential_status = verify_player_reconnect_credential(
-            envelope.credential, request, unix_clock_(), credential_verifier_,
-            v2_limits_.credential_policy);
-        if (credential_status != PlayerReconnectCredentialStatus::Valid)
-            return PlayerReconnectDispatchResult::RequestRejected;
-
         const RequestKey key{request.requester.value, request.request_id};
         if (seen_requests_.contains(key) || in_flight_requests_.contains(key))
             return reject(lock, session, request, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::Replay,
                           PlayerReconnectDispatchResult::DuplicateRejected);
-        if (seen_requests_.size() + in_flight_requests_.size() >=
-            limits_.max_pending_requests)
+        if (seen_requests_.size() + in_flight_requests_.size() >= limits_.max_pending_requests)
             return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
-        const auto plan = resolver_.resolve(request.player, local_server_);
+        const auto deadline = now + limits_.request_deduplication_ttl;
+        auto reservation = ++next_reservation_id_;
+        if (reservation == 0) reservation = ++next_reservation_id_;
+        in_flight_requests_.emplace(key, InFlightRequest{reservation, session, deadline});
+
+        // Clock and signature verification are host callbacks; reserve first, then
+        // execute both outside the dispatcher mutex.
+        PlayerReconnectCredentialStatus credential_status{};
+        try {
+            lock.unlock();
+            const auto unix_now = unix_clock_();
+            credential_status = verify_player_reconnect_credential(
+                envelope.credential, request, unix_now, credential_verifier_,
+                v2_limits_.credential_policy);
+            lock.lock();
+        } catch (...) {
+            if (!lock.owns_lock()) lock.lock();
+            const auto pending = in_flight_requests_.find(key);
+            if (pending != in_flight_requests_.end() &&
+                pending->second.reservation == reservation)
+                in_flight_requests_.erase(pending);
+            throw;
+        }
+
+        const auto verified = in_flight_requests_.find(key);
+        const auto current_peer = peers_.find(session);
+        if (verified == in_flight_requests_.end() ||
+            verified->second.reservation != reservation ||
+            verified->second.session != session || verified->second.deadline <= now ||
+            current_peer == peers_.end() || current_peer->second != authenticated->server) {
+            if (verified != in_flight_requests_.end() &&
+                verified->second.reservation == reservation)
+                in_flight_requests_.erase(verified);
+            return PlayerReconnectDispatchResult::RequestRejected;
+        }
+        if (credential_status != PlayerReconnectCredentialStatus::Valid) {
+            in_flight_requests_.erase(verified);
+            return PlayerReconnectDispatchResult::RequestRejected;
+        }
+
+        const auto release_reservation = [&] {
+            const auto pending = in_flight_requests_.find(key);
+            if (pending != in_flight_requests_.end() &&
+                pending->second.reservation == reservation)
+                in_flight_requests_.erase(pending);
+        };
+        PlayerReconnectPlan plan;
+        try {
+            plan = resolver_.resolve(request.player, local_server_);
+        } catch (...) {
+            release_reservation();
+            throw;
+        }
         if (plan.status == PlayerReconnectStatus::RegionMigrating ||
             plan.status == PlayerReconnectStatus::RegionUnavailable ||
             plan.status == PlayerReconnectStatus::RoutingNotReady ||
             plan.status == PlayerReconnectStatus::RouteMissing ||
-            plan.status == PlayerReconnectStatus::LocalAdmissionDenied)
+            plan.status == PlayerReconnectStatus::LocalAdmissionDenied) {
+            release_reservation();
             return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::RegionTransition,
                           PlayerReconnectDispatchResult::RequestRejected);
-
+        }
         if (plan.status == PlayerReconnectStatus::AssignmentMissing ||
-            plan.status == PlayerReconnectStatus::InvalidPlayer)
+            plan.status == PlayerReconnectStatus::InvalidPlayer) {
+            release_reservation();
             return reject(lock, session, request, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::InvalidAssignment,
                           PlayerReconnectDispatchResult::RequestRejected);
-
+        }
         if (plan.status != PlayerReconnectStatus::LocalAuthority ||
-            plan.owner != local_server_)
+            plan.owner != local_server_) {
+            release_reservation();
             return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::NotCurrentOwner,
                           PlayerReconnectDispatchResult::RequestRejected);
-
-        if (plan.region != request.region ||
-            plan.ownership_epoch != request.ownership_epoch)
+        }
+        if (plan.region != request.region || plan.ownership_epoch != request.ownership_epoch) {
+            release_reservation();
             return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::StaleRoute,
                           PlayerReconnectDispatchResult::RequestRejected);
+        }
 
-        const auto deadline = now + limits_.request_deduplication_ttl;
-        auto reservation = ++next_reservation_id_;
-        if (reservation == 0) reservation = ++next_reservation_id_;
-        in_flight_requests_.emplace(key, reservation);
-
-        // Reserve replay identity and bounded capacity under the mutex, then call
-        // host code without the dispatcher lock. Concurrent copies see this key.
+        // Keep the reservation through the enqueue handoff; only enqueue runs unlocked.
         lock.unlock();
         bool enqueued = false;
         try {
@@ -295,7 +347,7 @@ private:
             lock.lock();
             const auto pending = in_flight_requests_.find(key);
             if (pending != in_flight_requests_.end() &&
-                pending->second == reservation)
+                pending->second.reservation == reservation)
                 in_flight_requests_.erase(pending);
             throw;
         }
@@ -303,7 +355,8 @@ private:
 
         const auto pending = in_flight_requests_.find(key);
         if (pending == in_flight_requests_.end() ||
-            pending->second != reservation)
+            pending->second.reservation != reservation ||
+            pending->second.session != session)
             return PlayerReconnectDispatchResult::RequestRejected;
         in_flight_requests_.erase(pending);
         if (!enqueued)
@@ -329,7 +382,7 @@ private:
     PlayerReconnectControlV2Limits v2_limits_;
     std::map<dwe::core::SessionId, ServerID> peers_;
     std::map<RequestKey, SeenRequest> seen_requests_;
-    std::map<RequestKey, std::uint64_t> in_flight_requests_;
+    std::map<RequestKey, InFlightRequest> in_flight_requests_;
     std::uint64_t next_reservation_id_{0};
 };
 

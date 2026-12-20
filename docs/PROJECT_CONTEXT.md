@@ -1540,3 +1540,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Corrected all seven rejection call sites to pass the decoded request snapshot required by the updated reject(lock, session, request, ...) signature.
 - The first CI run for 4e2ef60 exposed this as a compile-time error across GCC, Clang, MSVC, and both OpenSSL mTLS builds; this was one shared source error, not independent platform failures.
 - Exact-head CI is required for this correction; no local build was run. No PR or merge; master remains untouched.
+
+### Reconnect dispatcher credential-verifier lock boundary — 2026-12-20
+- Moved the injected Unix clock callback and delegated-credential verifier callback outside dispatcher state_mutex_. A bounded in-flight reservation is acquired first, preserving replay protection and pending-request capacity during verification.
+- Each reservation records its owning transport session and deadline. Peer unbind removes outstanding reservations for that session; after verification the receive path reacquires the mutex and confirms the same reservation and authenticated peer binding still exist before continuing.
+- Verification failures and exceptions roll back only the matching reservation. Resolver evaluation remains serialized under the dispatcher lock because its routing/assignment dependencies require host-side serialized access; resolver exceptions also roll back. Enqueue remains outside the lock.
+- Added deterministic unit coverage for verifier callback re-entry, duplicate rejection during paused verification, disconnect during verification, and safe rebinding; the stale result must not reach the enqueue queue.
+- Exact-head CI is required; no local build was run. No PR or merge; master remains untouched.

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <iostream>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -23,10 +24,12 @@ public:
 
 class TestCredentialVerifier final : public IPlayerReconnectCredentialVerifier {
 public:
+    std::function<void()> on_verify;
     PlayerReconnectCredentialStatus verify_signature(
         ServerID issuer, std::string_view key_id,
         std::span<const std::uint8_t> bytes,
         std::span<const std::uint8_t, 64> signature) const override {
+        if (on_verify) on_verify();
         if (issuer != ServerID{44} || key_id != "issuer-key" || bytes.empty())
             return PlayerReconnectCredentialStatus::UnknownOrRevokedKey;
         for (const auto value : signature)
@@ -300,6 +303,56 @@ int main() {
     duplicate_thread.join();
     check(concurrent_failures.load(std::memory_order_relaxed) == 0,
           "concurrent response and duplicate operations remain consistent");
+
+    // Verifier callbacks run unlocked. Duplicate and disconnect races must not
+    // bypass the reservation or enqueue work for a retired transport session.
+    std::atomic<bool> verifier_reentered{false}, pause_verifier{false};
+    std::atomic<bool> verifier_entered{false}, release_verifier{false};
+    credential_verifier.on_verify = [&] {
+        (void)dispatcher.bound_peers();
+        (void)dispatcher.remembered_requests();
+        verifier_reentered.store(true, std::memory_order_relaxed);
+        if (pause_verifier.load(std::memory_order_acquire)) {
+            verifier_entered.store(true, std::memory_order_release);
+            while (!release_verifier.load(std::memory_order_acquire))
+                std::this_thread::yield();
+        }
+    };
+    auto verification_race_request = second_server_request;
+    verification_race_request.request_id = 779;
+    received.session = 79;
+    received.frame = make_v2_frame(verification_race_request);
+    pause_verifier.store(true, std::memory_order_release);
+    std::atomic<PlayerReconnectDispatchResult> verification_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread verification_thread([&] {
+        verification_result.store(
+            dispatcher.consume(received, now + std::chrono::seconds(37)),
+            std::memory_order_release);
+    });
+    while (!verifier_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    check(dispatcher.consume(received, now + std::chrono::seconds(37)) ==
+              PlayerReconnectDispatchResult::DuplicateRejected,
+          "in-flight verification reservation rejects a concurrent duplicate");
+    auto retire_verifying_peer = authenticated;
+    retire_verifying_peer.session = 79;
+    retire_verifying_peer.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    check(dispatcher.consume(retire_verifying_peer, now + std::chrono::seconds(37)) ==
+              PlayerReconnectDispatchResult::PeerUnbound,
+          "disconnect proceeds while verifier callback is paused");
+    release_verifier.store(true, std::memory_order_release);
+    verification_thread.join();
+    pause_verifier.store(false, std::memory_order_release);
+    check(verifier_reentered.load(std::memory_order_relaxed) &&
+          verification_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::RequestRejected,
+          "verifier re-entry is safe and stale verification cannot enqueue after disconnect");
+    authenticated.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    check(dispatcher.consume(authenticated, now + std::chrono::seconds(38)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "peer can rebind after stale verification reservation is retired");
+
 
 
     // Concurrent identical requests must produce one queue admission only.
