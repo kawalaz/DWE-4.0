@@ -54,8 +54,9 @@ int main() {
 
     RegionAuthority authority;
     WorldRegionDirectory directory;
-    check(directory.register_server({1}), "register requester server");
+    check(directory.register_server({1}), "register first requester server");
     check(directory.register_server({2}), "register local owner server");
+    check(directory.register_server({3}), "register second requester server");
     RegionMigrationCoordinator migration(authority, directory);
     check(migration.assign_region({20}, {2}), "assign region to local owner");
     RegionRoutingBootstrap bootstrap(migration);
@@ -63,6 +64,7 @@ int main() {
     InMemoryPlayerRegionAssignmentStore assignments;
     check(assignments.assign(9001, {20}), "assign stable player identity");
     check(assignments.assign(9002, {20}), "assign second player for request-ID collision coverage");
+    check(assignments.assign(9003, {20}), "assign player for second requester coverage");
     PlayerReconnectResolver resolver(assignments, bootstrap, migration, admission);
     bootstrap.start();
     while (bootstrap.status().state == RegionRoutingBootstrapState::Reconciling)
@@ -233,6 +235,25 @@ int main() {
     check(dispatcher.consume(wrong_peer, now + std::chrono::seconds(32)) ==
               PlayerReconnectDispatchResult::RequestRejected,
           "unbound session cannot submit reconnect work");
+
+    // Multiple authenticated servers share one serialized dispatcher consumer. The
+    // same request ID is independent across requester identities, not globally unique.
+    identities.peers.emplace(79, AuthenticatedServerPeer{79, {3}});
+    authenticated.session = 79;
+    authenticated.server = {3};
+    check(dispatcher.consume(authenticated, now + std::chrono::seconds(33)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "bind a second authenticated requester server");
+    auto second_server_request = request;
+    second_server_request.player = 9003;
+    second_server_request.requester = {3};
+    second_server_request.request_id = 501;
+    received.session = 79;
+    received.frame = make_v2_frame(second_server_request);
+    check(dispatcher.consume(received, now + std::chrono::seconds(34)) ==
+              PlayerReconnectDispatchResult::RequestQueued && queued.size() == 4 &&
+          queued.back().requester == ServerID{3} && queued.back().player == 9003,
+          "different authenticated servers may independently use the same request ID");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Player reconnect control-plane dispatcher tests: PASS\n";

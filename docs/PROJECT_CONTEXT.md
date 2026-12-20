@@ -1490,6 +1490,13 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-head CI is required before this coverage is considered verified. No local build was run. No PR or merge; `master` remains untouched.
 
 
+### Multi-requester reconnect dispatch isolation — 2026-12-20
+- Extended the dispatcher test fixture with a second authenticated requester server and a separate player assignment.
+- Interleaved requests are consumed on the dispatcher's documented single serialized consumer: the same `request_id` from a different authenticated requester is independently admitted, while replay protection remains scoped to `(authenticated requester, request_id)`.
+- This is intentionally not a concurrent-call/thread-safety test. Dispatcher state is mutable and not internally synchronized; parallel transport callbacks must hand events to one serialized consumer queue rather than calling `consume` concurrently.
+- Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
+
+
 ### Reconnect request-ID collision coverage — 2026-12-20
 - Extended `PlayerReconnectControlPlaneDispatcherTests` with a second valid player assignment and a correctly signed request that reuses an already queued requester's `request_id` while changing the player claim.
 - The dispatcher must classify this as replay and leave the original queue entry unchanged. This verifies that idempotency is keyed by authenticated requester plus request ID, not by mutable request claims or the ephemeral transport session.
