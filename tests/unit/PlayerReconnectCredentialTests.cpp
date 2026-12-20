@@ -34,7 +34,7 @@ int main() {
     request.ownership_epoch = 8;
 
     SignedPlayerReconnectCredential credential;
-    credential.claims = {ServerID{44}, "issuer-key", 9001, ServerID{22},
+    credential.claims = {ServerID{44}, "issuer-key", 9001, ServerID{22}, ServerID{12},
                          RegionID{700}, 501, 8, 1000, 1020};
     credential.signature.fill(0xa5);
 
@@ -58,6 +58,12 @@ int main() {
     check(verify_player_reconnect_credential(altered, request, 1010, verifier) ==
           PlayerReconnectCredentialStatus::RequestMismatch,
           "bind credential to the target server audience");
+
+    altered = credential;
+    altered.claims.requester = {13};
+    check(verify_player_reconnect_credential(altered, request, 1010, verifier) ==
+          PlayerReconnectCredentialStatus::RequestMismatch,
+          "bind credential to the authenticated requesting server");
 
     altered = credential;
     altered.claims.region = {701};
