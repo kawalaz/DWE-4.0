@@ -404,6 +404,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     bool stable_peer_disconnected = false;
+    bool retry_reset = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
 
     while (std::chrono::steady_clock::now() < stop) {
@@ -510,7 +511,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
         const auto peer_health = service.peer_health();
         const auto peer10_health = std::find_if(peer_health.begin(), peer_health.end(),
             [](const ControlPlanePeerHealth& value) { return value.server == ServerID{10}; });
-        const bool retry_reset = peer10_health != peer_health.end() &&
+        retry_reset = peer10_health != peer_health.end() &&
             peer10_health->retry_attempts == 0;
         const bool complete = rotation_requested &&
             rotation_completed_events == (reconnect_one_peer ? 0u : 1u) &&
