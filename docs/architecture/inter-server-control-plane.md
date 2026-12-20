@@ -182,6 +182,7 @@ The dispatcher only forwards final-delta fragments after the snapshot manifest's
 
 
 ### Enforce handoff inactivity deadlines at use sites
+- Deadline enforcement runs before all transfer-scoped message handling, including ACK/NACK/STATUS and transfer aborts; control frames cannot bypass expiry just because they use the separate control callback.
 - Active transfer deadlines are now checked when a new transfer frame arrives and when the host requests successful completion, not only when the host periodically calls `expire()`.
 - A frame arriving after the deadline is rejected, and the stale transfer plus its global/per-peer quota and sequence state are removed. A completion request after the deadline likewise fails and releases the stale reservation.
 - This prevents a delayed event-drain/expiry loop from allowing late traffic to revive an inactive transfer or mark it complete after its deadline. The host should still call `expire()` regularly for prompt cleanup when no further traffic arrives.

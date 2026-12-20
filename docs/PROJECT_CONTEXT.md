@@ -1809,3 +1809,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The dispatcher now enforces an active transfer's deadline when processing later frames and when accepting host completion; periodic `expire()` is no longer the only enforcement point.
 - Late frames and completion after timeout are rejected while stale transfer state, quota reservations, and sequence entries are cleaned up. Unit regression coverage exercises both paths.
 - CI must validate this exact commit; no local build/test was run. No PR or merge; `master` remains untouched.
+
+
+### Reject late transfer control messages (2026-12-21)
+- The dispatcher checks the active transfer deadline before dispatching any transfer-scoped control frame (ACK/NACK/STATUS/Abort). Previously the control-message branch ran before expiry enforcement, allowing late ACK/NACK/STATUS to reach the host callback.
+- Regression coverage verifies a late ACK is rejected without invoking the control callback and that expired transfer quota is released.
+- CI validates the exact commit; no local build/test was run.

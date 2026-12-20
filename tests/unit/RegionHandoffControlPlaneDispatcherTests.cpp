@@ -398,6 +398,49 @@ int main() {
           expiry_dispatcher.reserved_bytes() == 0,
           "expired completion releases active transfer reservation");
 
+    // Control messages must not bypass an expired active transfer deadline.
+    TestIdentitySource control_expiry_identities;
+    control_expiry_identities.peers.emplace(44, AuthenticatedServerPeer{44, {10}});
+    int control_dispatches = 0;
+    RegionHandoffControlPlaneDispatcher control_expiry_dispatcher(
+        {20}, control_expiry_identities,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage&) { return true; },
+        limits,
+        [&](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage&) {
+            ++control_dispatches;
+            return true;
+        });
+    ControlPlaneServiceEvent control_expiry_event;
+    control_expiry_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    control_expiry_event.session = 44;
+    check(control_expiry_dispatcher.consume(control_expiry_event) ==
+              RegionHandoffDispatchResult::PeerBound,
+          "bind peer for expired control-message check");
+    control_expiry_event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    control_expiry_event.frame = frame_for(manifest(101, 5));
+    check(control_expiry_dispatcher.consume(control_expiry_event, transfer_start) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "admit transfer before late control message");
+    RegionHandoffWireMessage late_ack;
+    late_ack.kind = RegionHandoffMessageKind::Ack;
+    late_ack.transfer_id = 101;
+    late_ack.sender = {10};
+    late_ack.target = {20};
+    late_ack.region = {7};
+    late_ack.source_epoch = 3;
+    late_ack.message_sequence = 2;
+    put_u64(late_ack.payload, 1);
+    late_ack.payload.push_back(0);
+    control_expiry_event.frame = frame_for(late_ack);
+    check(control_expiry_dispatcher.consume(control_expiry_event, after_timeout) ==
+              RegionHandoffDispatchResult::Rejected,
+          "reject control message after active transfer deadline");
+    check(control_dispatches == 0 &&
+          control_expiry_dispatcher.active_transfers() == 0 &&
+          control_expiry_dispatcher.reserved_bytes() == 0,
+          "late control message cannot dispatch and releases expired transfer quota");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff control-plane dispatcher tests: PASS\n";
     return failures ? 1 : 0;
