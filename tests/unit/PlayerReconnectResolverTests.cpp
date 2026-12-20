@@ -7,7 +7,7 @@ using namespace dwe::world;
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
-        if (!ok) { std::cerr << "FAIL: " << message << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
     RegionAuthority authority;
@@ -70,7 +70,7 @@ int main() {
     check(resolver.resolve(9999, {1}).status == PlayerReconnectStatus::AssignmentMissing,
           "unknown player assignment is reported distinctly");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Player reconnect resolver tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Player reconnect resolver tests: PASS\n";
     return failures ? 1 : 0;
 }
