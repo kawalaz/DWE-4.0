@@ -231,7 +231,7 @@ std::wstring widen_argument(const std::string& value) {
     const int count = MultiByteToWideChar(CP_ACP, 0, value.data(),
         static_cast<int>(value.size()), nullptr, 0);
     if (count <= 0) return {};
-    std::wstring result(static_cast<std::size_t>(count), L'\\0');
+    std::wstring result(static_cast<std::size_t>(count), L'\0');
     if (MultiByteToWideChar(CP_ACP, 0, value.data(),
             static_cast<int>(value.size()), result.data(), count) != count)
         return {};
@@ -242,7 +242,7 @@ std::wstring quote_windows_argument(const std::wstring& value) {
     std::wstring quoted = L"\"";
     std::size_t backslashes = 0;
     for (const wchar_t ch : value) {
-        if (ch == L'\\\\') {
+        if (ch == L'\\') {
             ++backslashes;
         } else if (ch == L'\"') {
             quoted.append(backslashes * 2 + 1, L'\\\\');
@@ -303,6 +303,10 @@ bool wait_for_process(ChildProcess& child, std::chrono::milliseconds timeout,
         child.process = nullptr;
         return false;
     }
+    TerminateProcess(child.process, 1);
+    WaitForSingleObject(child.process, INFINITE);
+    CloseHandle(child.process);
+    child.process = nullptr;
     return false;
 }
 
