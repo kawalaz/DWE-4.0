@@ -627,20 +627,24 @@ implemented by this protocol milestone.
 
 `PlayerReconnectControlPlaneDispatcher` consumes immutable `ControlPlaneServiceEvent`
 records on the serialized control-plane consumer thread. It binds only sessions whose
-current authenticated mTLS identity matches the `PeerAuthenticated` event, accepts
-only DWRC Request messages addressed to the local server, and resolves the stable
-PlayerId against the current assignment, route, owner and ownership epoch. A request
-is queued only when the local server is still the active owner and the request's
-region/epoch exactly match the fresh resolver result.
+current authenticated mTLS identity matches the `PeerAuthenticated` event. Reconnect
+requests are DWRC v2 only: the dispatcher decodes the signed envelope, requires the
+credential claims to match the request, verifies issuer/key/signature and time policy
+through the injected trusted verifier, and binds the requester claim to the live mTLS
+peer. Unsigned DWRC v1 is rejected on this admission path without downgrade. It then
+resolves the stable PlayerId against the current assignment, route, owner and ownership
+epoch. A request is queued only when the local server is still the active owner and
+the request's region/epoch exactly match the fresh resolver result.
 
 The dispatcher bounds authenticated peer bindings and remembered request IDs. Replay
 keys are scoped to the authenticated requester server and request ID, survive transport
 session retirement, and expire after a configured TTL. A duplicate is rejected without
 being queued again. Queue pressure returns Retry and does not consume the request ID,
 so the requester can retry the same logical operation. The enqueue callback
-receives the deduplication deadline so the world-thread queue can discard work that
-outlives the request lifetime. Peer disconnect removes only the ephemeral session
-binding. Responses travel in the reverse authenticated direction
+receives the signed credential together with the request and deduplication deadline,
+so the world-thread handler can revalidate it before admission and discard work that
+outlives the credential or request lifetime. Peer disconnect removes only the ephemeral
+session binding. Responses travel in the reverse authenticated direction
 while retaining the original requester/target tuple.
 
 The enqueue callback is an admission to a bounded host queue only. It must enqueue
@@ -652,7 +656,8 @@ then create the new player session. The host calls `respond(Accepted)` only afte
 that admission actually succeeds; otherwise it returns Rejected or Retry. mTLS
 authenticates the requesting server, not the end player's credentials.
 
-Unit coverage exercises current-owner admission, stale epoch rejection, replay
+Unit coverage exercises current-owner admission, valid credential forwarding, invalid
+signature rejection, unsigned v1 downgrade rejection, stale epoch rejection, replay
 suppression across a new transport session, bounded queue rejection/retry, dedup
 expiry, reverse-direction response identity and rejection of unbound sessions.
 This is a receiver-side control-plane dispatcher, not a gameplay-session proxy,
