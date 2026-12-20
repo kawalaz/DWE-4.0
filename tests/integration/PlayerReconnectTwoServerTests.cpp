@@ -1,5 +1,15 @@
 #include "dwe/world/PlayerReconnectControlPlaneDispatcher.h"
 #include "dwe/world/PlayerReconnectControlPlaneV2Adapter.h"
+#include "dwe/world/PlayerReconnectWorldThreadAdmission.h"
+#include "dwe/network/Authenticator.h"
+#include "dwe/network/ClientConnection.h"
+#include "dwe/network/Server.h"
+#include "dwe/network/UdpTransport.h"
+#include "dwe/world/RegionReplicationInterestRegistry.h"
+#include "dwe/world/ReplicationSessionCoordinator.h"
+
+#include <memory>
+#include <string>
 
 #include <algorithm>
 #include <iostream>
@@ -130,8 +140,92 @@ int main() {
           credential_queue.front().claims.audience == ServerID{2},
           "queued work preserves request and signed delegated credential");
 
+    // Exercise the queued work on the target's serialized world-thread admission
+    // path using a distinct authenticated gameplay connection. The control-plane
+    // session (88) is never passed to replication registration.
+    dwe::network::ServerConfig gameplay_server_config;
+    gameplay_server_config.port = 0;
+    gameplay_server_config.receive_timeout_ms = 0;
+    gameplay_server_config.echo = false;
+    gameplay_server_config.connection.rate =
+        dwe::network::RateLimitConfig::unlimited();
+    const std::vector<std::uint8_t> gameplay_secret{
+        0x31, 0x72, 0x19, 0xA4, 0x5C, 0xE8, 0x02, 0xD1,
+        0x93, 0x47, 0xB6, 0x28, 0xFA, 0x60, 0x0D, 0x85};
+    dwe::network::TokenAuthenticator::Config gameplay_auth_config;
+    gameplay_auth_config.secret = gameplay_secret;
+    gameplay_auth_config.unix_time = [] { return std::uint64_t{1000}; };
+    gameplay_server_config.connection.security.authenticator =
+        std::make_shared<dwe::network::TokenAuthenticator>(
+            std::move(gameplay_auth_config));
+    auto gameplay_server_transport = std::make_unique<dwe::network::UdpTransport>();
+    dwe::network::Server gameplay_server(
+        std::move(gameplay_server_transport), gameplay_server_config);
+    std::string gameplay_error;
+    check(gameplay_server.start(&gameplay_error),
+          "target gameplay server starts independently of control plane");
+
+    dwe::network::UdpTransport gameplay_client_transport;
+    check(gameplay_client_transport.open(0, &gameplay_error),
+          "fresh gameplay client transport opens");
+    dwe::network::ClientConfig gameplay_client_config;
+    gameplay_client_config.host = "127.0.0.1";
+    gameplay_client_config.port = gameplay_server.port();
+    gameplay_client_config.credentials =
+        dwe::network::TokenAuthenticator::issue(gameplay_secret, 9001, 2000, 1);
+    dwe::network::ClientConnection gameplay_client(
+        gameplay_client_transport, gameplay_client_config);
+    gameplay_client.connect();
+    const auto gameplay_connect_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!gameplay_client.connected() &&
+           std::chrono::steady_clock::now() < gameplay_connect_deadline) {
+        gameplay_server.poll();
+        gameplay_client.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(gameplay_client.connected() && gameplay_client.player_id() == request.player,
+          "fresh gameplay connection authenticates the requested stable PlayerId");
+
+    dwe::world::ReplicationManager replication_manager;
+    dwe::world::EntityRegistry entity_registry;
+    dwe::world::SpatialHashGrid spatial_grid;
+    const auto world_entity = entity_registry.create(
+        dwe::world::EntityType::Actor, {1}, {1}, {10, 0, 0});
+    spatial_grid.upsert(world_entity, {10, 0, 0});
+    dwe::world::ReplicationSessionCoordinator replication(
+        gameplay_server, replication_manager, entity_registry, spatial_grid);
+    dwe::world::RegionReplicationInterestRegistry interests;
+    constexpr dwe::world::ClientID gameplay_client_id{501};
+    Verifier gameplay_verifier;
+    dwe::world::PlayerReconnectWorldThreadAdmission world_admission(
+        {2}, resolver, admission, replication, interests,
+        [&](const PlayerReconnectControlMessage& queued_request,
+            dwe::world::PlayerReconnectGameplayBinding& binding) {
+            if (!gameplay_client.connected() ||
+                gameplay_client.player_id() != queued_request.player)
+                return dwe::world::PlayerReconnectProvisionStatus::Unauthorized;
+            binding = {gameplay_client_id, gameplay_client.session_id(),
+                       {0, 0, 0}, 500};
+            return dwe::world::PlayerReconnectProvisionStatus::Ready;
+        },
+        [](const dwe::world::PlayerReconnectGameplayBinding&) {},
+        gameplay_verifier, [] { return std::uint64_t{1005}; });
+    const auto admission_result = world_admission.admit(
+        world_queue.front(), credential_queue.front(),
+        dwe::world::PlayerReconnectWorldThreadAdmission::Clock::now() +
+            std::chrono::seconds(5));
+    check(admission_result ==
+              dwe::world::PlayerReconnectAdmissionStatus::Accepted,
+          "target admits queued signed request on the world thread");
+    check(replication.client_count() == 1 &&
+          interests.client_count(RegionID{20}) == 1,
+          "fresh gameplay session is registered in replication and region interest");
+    check(gameplay_client.session_id() != 88,
+          "mTLS control-plane session is not reused as gameplay session");
+
     check(receiver.respond(88, request, PlayerReconnectControlKind::Accepted),
-          "target emits acceptance only after host admission decision");
+          "target emits acceptance only after successful world-thread admission");
     check(wire_frames.size() == 1, "origin queue is independent from target response queue");
 
     if (failures) std::cerr << failures << " failure(s)\n";
