@@ -71,7 +71,7 @@ int main() {
     auto signer = OpenSslPlayerReconnectCredentialSigner::from_private_key_pem(
         issuer_pem, ServerID{44}, "issuer-key", &crypto_error);
     if (!issuer_key || issuer_pem.empty() || !signer) {
-        std::cerr << "FAIL: create real Ed25519 signer: " << crypto_error << '\\n';
+        std::cerr << "FAIL: create real Ed25519 signer: " << crypto_error << '\n';
         return 1;
     }
     OpenSslPlayerReconnectCredentialKeyring verifier(4);
@@ -206,7 +206,6 @@ int main() {
         gameplay_server, replication_manager, entity_registry, spatial_grid);
     dwe::world::RegionReplicationInterestRegistry interests;
     constexpr dwe::world::ClientID gameplay_client_id{501};
-    Verifier gameplay_verifier;
     dwe::world::PlayerReconnectWorldThreadAdmission world_admission(
         {2}, resolver, admission, replication, interests,
         [&](const PlayerReconnectControlMessage& queued_request,
