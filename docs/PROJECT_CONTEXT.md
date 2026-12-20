@@ -1688,3 +1688,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The inbound multi-client rotation scenario has the same exact-one completion-event requirement.
 - If only one of the two target server processes for the multi-peer scenario starts successfully, the test now explicitly reaps/terminates the started child instead of leaving it running until the outer test timeout.
 - The preceding exact-head CI run `50666027757` passed all six required jobs before this hardening change. The new commit requires its own exact-head CI before verification. No local build was run. No PR or merge; `master` remains untouched.
+
+### Fail-fast cleanup for the one-service/two-peer mTLS scenario (2026-12-20)
+- The parent integration test now waits for target-server completion only after the multi-peer client exits successfully.
+- If the client cannot be spawned, times out, or exits unsuccessfully, both target-server children are promptly reaped through the existing bounded termination helper instead of each consuming a 30-second wait.
+- This changes only test failure-path cleanup; the TLS protocol assertions and successful-path timeouts remain unchanged.
+- Exact-head CI is required. No local build was run. No PR or merge; master remains untouched.

@@ -1025,17 +1025,32 @@ int main(int argc, char** argv) {
             ProcessExitCode second_server_status = 0;
             const bool client_finished = multi_peer_client.valid() &&
                 wait_for_process(multi_peer_client, std::chrono::seconds(30), client_status);
+            const bool client_succeeded = client_finished &&
+                process_succeeded(client_status);
             if (multi_peer_client.valid())
-                check(client_finished && process_succeeded(client_status),
+                check(client_succeeded,
                       "one ControlPlaneService rotates one client TLS context across both desired peers");
-            const bool first_server_finished = wait_for_process(
-                first_peer_server, std::chrono::seconds(30), first_server_status);
-            const bool second_server_finished = wait_for_process(
-                second_peer_server, std::chrono::seconds(30), second_server_status);
-            check(first_server_finished && process_succeeded(first_server_status),
-                  "first target observes old and replacement sessions and cleans up");
-            check(second_server_finished && process_succeeded(second_server_status),
-                  "second target observes old and replacement sessions and cleans up");
+
+            if (client_succeeded) {
+                const bool first_server_finished = wait_for_process(
+                    first_peer_server, std::chrono::seconds(30), first_server_status);
+                const bool second_server_finished = wait_for_process(
+                    second_peer_server, std::chrono::seconds(30), second_server_status);
+                check(first_server_finished && process_succeeded(first_server_status),
+                      "first target observes old and replacement sessions and cleans up");
+                check(second_server_finished && process_succeeded(second_server_status),
+                      "second target observes old and replacement sessions and cleans up");
+            } else {
+                // A failed or missing client cannot satisfy either server. Reap both
+                // children immediately instead of waiting through their full timeout.
+                ProcessExitCode unused_status = 0;
+                if (first_peer_server.valid())
+                    wait_for_process(first_peer_server, std::chrono::milliseconds(100),
+                                     unused_status);
+                if (second_peer_server.valid())
+                    wait_for_process(second_peer_server, std::chrono::milliseconds(100),
+                                     unused_status);
+            }
         } else {
             ProcessExitCode unused_status = 0;
             if (first_peer_server.valid())
