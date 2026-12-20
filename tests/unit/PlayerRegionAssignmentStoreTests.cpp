@@ -19,7 +19,9 @@ int main() {
     check(store.assign(1001, {10}), "same assignment is idempotent");
     check(!store.assign(1001, {20}), "conflicting assignment is rejected");
     check(!store.assign(1004, {10}), "per-region capacity is enforced");
-    check(store.player_count() == 3 && store.region_count() == 1,
+    check(store.assign(2001, {20}) && store.assign(2002, {20}) &&
+              store.assign(2003, {20}), "fill destination region capacity");
+    check(store.player_count() == 6 && store.region_count() == 2,
           "player and region counts reflect unique assignments");
 
     RegionID region{};
@@ -40,13 +42,14 @@ int main() {
           "unknown region returns an empty page");
 
     check(!store.move(1001, {20}, {30}), "move rejects stale expected region");
-    check(!store.move(1001, {10}, {20}), "move respects target region capacity only when full");
-    check(store.unassign(1003, {10}), "unassign frees region capacity");
+    check(!store.move(1001, {10}, {20}), "move rejects a full destination region");
+    check(store.unassign(2003, {20}), "unassign frees destination region capacity");
+    check(store.unassign(1003, {10}), "unassign frees source region capacity");
     check(!store.unassign(1003, {10}), "duplicate unassign is rejected");
     check(store.move(1001, {10}, {20}), "compare-and-move changes assignment");
     check(store.region_for(1001, region) && region == RegionID{20},
           "player lookup observes moved assignment");
-    check(store.player_count({10}) == 1 && store.player_count({20}) == 1,
+    check(store.player_count({10}) == 1 && store.player_count({20}) == 3,
           "forward and reverse indexes stay consistent after move");
     check(!store.move(1002, {10}, {10}), "same-region move is rejected");
 
@@ -55,7 +58,8 @@ int main() {
     catch (const std::invalid_argument&) { invalid_page_rejected = true; }
     check(invalid_page_rejected, "zero-sized page is rejected");
 
-    check(store.unassign(1001, {20}) && store.unassign(1002, {10}),
+    check(store.unassign(1001, {20}) && store.unassign(1002, {10}) &&
+              store.unassign(2001, {20}) && store.unassign(2002, {20}),
           "remaining assignments can be removed");
     check(store.player_count() == 0 && store.region_count() == 0,
           "empty region indexes are removed");
