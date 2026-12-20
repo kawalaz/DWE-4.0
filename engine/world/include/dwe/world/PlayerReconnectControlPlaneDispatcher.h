@@ -79,6 +79,15 @@ public:
     PlayerReconnectDispatchResult consume(
         const ControlPlaneServiceEvent& event,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        // Lifecycle events and outbound responses share a gate. Acquire it before
+        // state_mutex_ so a disconnect cannot overtake a response already committed
+        // for transmission, and callbacks may still perform read-only state queries.
+        std::unique_lock<std::mutex> lifecycle_lock(peer_lifecycle_mutex_, std::defer_lock);
+        if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
+            event.kind == ControlPlaneServiceEventKind::PeerConnectFailed ||
+            event.kind == ControlPlaneServiceEventKind::PeerRemoved ||
+            event.kind == ControlPlaneServiceEventKind::PeerRetired)
+            lifecycle_lock.lock();
         std::unique_lock lock(state_mutex_);
         expire_locked(now);
         switch (event.kind) {
@@ -102,6 +111,9 @@ public:
                  const PlayerReconnectControlMessage& request,
                  PlayerReconnectControlKind response,
                  std::uint8_t reason = 0) const {
+        // Lock order is peer_lifecycle_mutex_ -> state_mutex_, matching disconnect.
+        // Keep the lifecycle gate until the transport callback completes.
+        std::unique_lock lifecycle_lock(peer_lifecycle_mutex_);
         std::unique_lock lock(state_mutex_);
         if (request.kind != PlayerReconnectControlKind::Request ||
             (response != PlayerReconnectControlKind::Accepted &&
@@ -398,6 +410,9 @@ private:
         return PlayerReconnectDispatchResult::RequestQueued;
     }
 
+    // Serializes peer retirement against a response whose send has been committed.
+    // Always acquire this before state_mutex_.
+    mutable std::mutex peer_lifecycle_mutex_;
     mutable std::mutex state_mutex_;
     // Routing stores are serialized by the host; this additionally serializes
     // resolver calls originating from concurrent dispatcher consumers.

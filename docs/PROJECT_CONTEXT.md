@@ -1570,3 +1570,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added deterministic coverage for expiry while the resolver callback is paused. The callback result is discarded after its in-flight reservation is expired, and the authenticated peer remains bound.
 - Added resolver-exception coverage: the exception propagates, only the matching reservation is rolled back, and the same request ID can be retried successfully after the resolver recovers.
 - These tests complement disconnect-during-resolve and duplicate-during-resolve coverage. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.
+
+
+### Reconnect response versus peer-retirement ordering — 2026-12-20
+- Added a dedicated peer-lifecycle gate shared by accepted/rejected response sends and peer disconnect/removal events.
+- The lock order is always lifecycle gate before dispatcher state mutex. A response validates and snapshots under the state mutex, releases state while sending, but retains the lifecycle gate until the transport callback returns. Peer retirement acquires the same gate before touching dispatcher state, so it cannot overtake a response already committed for transmission.
+- The send callback may still perform read-only dispatcher queries because state_mutex_ is released during the callback. Callbacks must not synchronously dispatch lifecycle mutations.
+- Added deterministic concurrency coverage with a paused response send and concurrent disconnect. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.

@@ -98,6 +98,7 @@ int main() {
     std::vector<PlayerReconnectPlan> plans;
     bool allow_enqueue = true;
     std::atomic<bool> outbound_callback_reentered{false};
+    std::atomic<bool> pause_outbound{false}, outbound_entered{false}, release_outbound{false};
     PlayerReconnectControlPlaneDispatcher* dispatcher_ptr = nullptr;
     PlayerReconnectControlPlaneDispatcher dispatcher(
         {2}, identities,
@@ -106,6 +107,11 @@ int main() {
                 (void)dispatcher_ptr->bound_peers();
                 (void)dispatcher_ptr->remembered_requests();
                 outbound_callback_reentered.store(true, std::memory_order_relaxed);
+            }
+            if (pause_outbound.load(std::memory_order_acquire)) {
+                outbound_entered.store(true, std::memory_order_release);
+                while (!release_outbound.load(std::memory_order_acquire))
+                    std::this_thread::yield();
             }
             std::lock_guard lock(outbound_mutex);
             outbound.emplace_back(session, std::move(frame));
@@ -314,6 +320,39 @@ int main() {
     duplicate_thread.join();
     check(concurrent_failures.load(std::memory_order_relaxed) == 0,
           "concurrent response and duplicate operations remain consistent");
+
+    // Once respond() commits to sending, peer retirement must wait until the send
+    // callback completes. The callback may still inspect dispatcher state safely.
+    pause_outbound.store(true, std::memory_order_release);
+    outbound_entered.store(false, std::memory_order_release);
+    release_outbound.store(false, std::memory_order_release);
+    std::atomic<bool> gated_response_result{false};
+    std::thread gated_response([&] {
+        gated_response_result.store(
+            dispatcher.respond(79, concurrent_request, PlayerReconnectControlKind::Accepted),
+            std::memory_order_release);
+    });
+    while (!outbound_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    auto gated_disconnect_event = authenticated;
+    gated_disconnect_event.session = 79;
+    gated_disconnect_event.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    std::atomic<bool> gated_disconnect_done{false};
+    std::thread gated_disconnect([&] {
+        (void)dispatcher.consume(gated_disconnect_event, now + std::chrono::seconds(35));
+        gated_disconnect_done.store(true, std::memory_order_release);
+    });
+    std::this_thread::yield();
+    check(!gated_disconnect_done.load(std::memory_order_acquire),
+          "peer disconnect cannot overtake an in-progress committed response send");
+    release_outbound.store(true, std::memory_order_release);
+    gated_response.join();
+    gated_disconnect.join();
+    pause_outbound.store(false, std::memory_order_release);
+    check(gated_response_result.load(std::memory_order_acquire) &&
+          gated_disconnect_done.load(std::memory_order_acquire) &&
+          dispatcher.bound_peers() == 1,
+          "response send completes before peer lifecycle retirement commits");
 
     // Verifier callbacks run unlocked. Duplicate and disconnect races must not
     // bypass the reservation or enqueue work for a retired transport session.
