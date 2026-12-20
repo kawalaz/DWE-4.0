@@ -1383,3 +1383,14 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `tests/unit/PlayerReconnectControlPlaneV2Tests.cpp` and registered `dwe_player_reconnect_control_plane_v2_tests` in CMake. Tests cover round trip, version rejection, malformed key IDs, truncation, configured size bounds and claim mismatch. They do not perform cryptographic signature verification.
 - V2 is currently a codec boundary only. Dispatcher/admission still use the DWRC v1 path and do not yet enforce credentials. Do not enable unsigned v1 reconnects in production; next step is mandatory V2 verification in the dispatcher with explicit fail-closed handling and no downgrade.
 - CI #1122 passed on previous HEAD `0df865ed95bf607dd6d86b26ebf4527cbc157df0`; no local build was run for this new V2 change. No PR/merge; master remains untouched.
+
+
+## 2026-12-20 — Signed DWRC v2 enforced by reconnect dispatcher
+
+- Supersedes the earlier codec-boundary-only status above: PlayerReconnectControlPlaneDispatcher now decodes DWRC v2 envelopes only. Unsigned DWRC v1 requests are rejected on the dispatcher admission path with no downgrade.
+- Dispatcher constructor now requires an injected IPlayerReconnectCredentialVerifier and Unix-time clock. It validates the credential's exact request claims, validity window, issuer/key/signature through the trusted verifier, and binds claims.requester plus the message requester to the live authenticated mTLS peer identity.
+- The bounded enqueue callback now receives SignedPlayerReconnectCredential by value together with the request, resolver plan and deduplication deadline. Host code must retain it in immutable queued work and verify it again immediately before world-thread admission; that second verification is not implemented yet.
+- Dispatcher tests now cover successful signed-v2 admission/credential forwarding, invalid signature rejection before enqueue, unsigned-v1 downgrade rejection, and existing owner/epoch/replay/capacity cases. The fake verifier is deterministic test-only logic, not production cryptography.
+- Updated docs/architecture/world-replication.md to document the mandatory v2 receive path.
+- CI #1131 passed for exact prior HEAD fc7d165a9a7fbcb8f1534c09a3a0142ace4e3b2d (Windows MSVC, GCC, GCC ASan, Clang, mTLS/OpenSSL; GNS skipped). The current dispatcher integration commits have not yet been built by CI. No local build was run. No PR/merge; master remains untouched.
+- Next: revalidate the carried credential and expiry on the world thread, then add a dedicated v2 outbound adapter/origin path and two-server integration tests. Production Ed25519 verifier/key registry and gameplay redirect remain host responsibilities.
