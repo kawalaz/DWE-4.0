@@ -21,7 +21,7 @@ public:
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
-        if (!ok) { std::cerr << "FAIL: " << message << '\\n'; ++failures; }
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
     PlayerReconnectControlMessage request;
@@ -149,7 +149,7 @@ int main() {
     check(!origin.send(77, request),
           "reject stale identity snapshot for a different session id");
 
-    if (failures) std::cerr << failures << " failure(s)\\n";
-    else std::cout << "Player reconnect control-plane tests: PASS\\n";
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Player reconnect control-plane tests: PASS\n";
     return failures ? 1 : 0;
 }
