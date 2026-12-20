@@ -4,6 +4,7 @@
 #include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
 #include "dwe/world/PlayerReconnectResolver.h"
 #include "dwe/world/PlayerReconnectControlPlaneV2.h"
+#include "dwe/world/PlayerReconnectControlPlaneV2.h"
 
 #include <algorithm>
 #include <chrono>
@@ -51,17 +52,22 @@ class PlayerReconnectControlPlaneDispatcher {
 public:
     using QueueFn = std::function<bool(
         dwe::core::SessionId, ServerID, const PlayerReconnectControlMessage&,
-        const PlayerReconnectPlan&, std::chrono::steady_clock::time_point)>;
+        SignedPlayerReconnectCredential, const PlayerReconnectPlan&,
+        std::chrono::steady_clock::time_point)>;
 
     PlayerReconnectControlPlaneDispatcher(
         ServerID local_server, const IAuthenticatedServerTransport& identity_source,
-        PlayerReconnectControlPlaneAdapter::QueueFn send, 
-        const PlayerReconnectResolver& resolver, QueueFn enqueue,
-        PlayerReconnectDispatcherLimits limits = {})
+        PlayerReconnectControlPlaneAdapter::QueueFn send,
+        const PlayerReconnectResolver& resolver,
+        const IPlayerReconnectCredentialVerifier& credential_verifier,
+        std::function<std::uint64_t()> unix_clock, QueueFn enqueue,
+        PlayerReconnectDispatcherLimits limits = {},
+        PlayerReconnectControlV2Limits v2_limits = {})
         : local_server_(local_server),
           adapter_(local_server, identity_source, std::move(send)),
           identity_source_(identity_source), resolver_(resolver),
-          enqueue_(std::move(enqueue)), limits_(limits) {
+          credential_verifier_(credential_verifier), unix_clock_(std::move(unix_clock)),
+          enqueue_(std::move(enqueue)), limits_(limits), v2_limits_(v2_limits) {
         if (!local_server_ || !enqueue_ || !unix_clock_ || limits_.max_peers == 0 ||
             limits_.max_pending_requests == 0 ||
             limits_.request_deduplication_ttl.count() <= 0)
@@ -254,7 +260,8 @@ private:
                           PlayerReconnectDispatchResult::RequestRejected);
 
         const auto deadline = now + limits_.request_deduplication_ttl;
-        if (!enqueue_(session, request.requester, request,\n                       std::move(envelope.credential), plan, deadline))
+        if (!enqueue_(session, request.requester, request,
+                       std::move(envelope.credential), plan, deadline))
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
@@ -269,8 +276,11 @@ private:
     PlayerReconnectControlPlaneAdapter adapter_;
     const IAuthenticatedServerTransport& identity_source_;
     const PlayerReconnectResolver& resolver_;
+    const IPlayerReconnectCredentialVerifier& credential_verifier_;
+    std::function<std::uint64_t()> unix_clock_;
     QueueFn enqueue_;
     PlayerReconnectDispatcherLimits limits_;
+    PlayerReconnectControlV2Limits v2_limits_;
     std::map<dwe::core::SessionId, ServerID> peers_;
     std::map<RequestKey, SeenRequest> seen_requests_;
 };
