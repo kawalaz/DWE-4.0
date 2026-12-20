@@ -112,7 +112,7 @@ OpenSslMtlsControlPlaneLimits test_limits() {
 }
 
 int run_server(const char* ca, const char* cert, const char* key,
-               const char* port_file) {
+               const char* port_file, bool rotate_server_context = true) {
     const auto configure_server = [&](SSL_CTX* context) {
         OpenSslMtlsConfig config;
         config.certificate_chain_file = cert;
@@ -181,7 +181,7 @@ int run_server(const char* ca, const char* cert, const char* key,
         if (!service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
             return false;
-        if (!rotation_requested) {
+        if (rotate_server_context && !rotation_requested) {
             SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
             if (!replacement || !configure_server(replacement)) {
                 SSL_CTX_free(replacement);
@@ -201,8 +201,9 @@ int run_server(const char* ca, const char* cert, const char* key,
             replacement_sessions.size() < client_count ||
             received_pings < client_count * 2 ||
             disconnected_original_sessions.size() < client_count ||
-            retirement_started_sessions.size() < client_count ||
-            !rotation_completed || registry.size() != client_count)) {
+            (rotate_server_context &&
+             (retirement_started_sessions.size() < client_count || !rotation_completed)) ||
+            registry.size() != client_count)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
                 if ((event.server != ServerID{11} && event.server != ServerID{12}) ||
@@ -221,7 +222,8 @@ int run_server(const char* ca, const char* cert, const char* key,
                         service.stop();
                         return 16;
                     }
-                    if (!contains_session(retirement_started_sessions, original->second))
+                    if (rotate_server_context &&
+                        !contains_session(retirement_started_sessions, original->second))
                         retirement_preceded_reauthentication = false;
                     replacement_sessions.emplace_back(event.server, event.session);
                 }
@@ -269,7 +271,13 @@ int run_server(const char* ca, const char* cert, const char* key,
 
             if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
                 event.kind == ControlPlaneServiceEventKind::PeerRetired) {
-                if (contains_session(retirement_started_sessions, event.session) &&
+                if ((!rotate_server_context ||
+                     contains_session(retirement_started_sessions, event.session)) &&
+                    contains_session(
+                        std::vector<dwe::core::SessionId>{original_sessions[0].second,
+                                                          original_sessions.size() > 1
+                                                              ? original_sessions[1].second : 0},
+                        event.session) &&
                     !contains_session(disconnected_original_sessions, event.session))
                     disconnected_original_sessions.push_back(event.session);
             }
@@ -283,9 +291,10 @@ int run_server(const char* ca, const char* cert, const char* key,
         every_peer_exchanged_once_per_session =
             every_peer_exchanged_once_per_session &&
             count_for_session(ping_counts, original.second) == 1;
-        every_old_session_retired_exactly_once =
-            every_old_session_retired_exactly_once &&
-            count_for_session(retirement_event_counts, original.second) == 1;
+        if (rotate_server_context)
+            every_old_session_retired_exactly_once =
+                every_old_session_retired_exactly_once &&
+                count_for_session(retirement_event_counts, original.second) == 1;
     }
     for (const auto& replacement : replacement_sessions)
         every_peer_exchanged_once_per_session =
@@ -297,10 +306,12 @@ int run_server(const char* ca, const char* cert, const char* key,
         received_pings == client_count * 2 &&
         every_peer_exchanged_once_per_session &&
         every_old_session_retired_exactly_once &&
-        retirement_started_sessions.size() == client_count &&
+        (!rotate_server_context ||
+         (retirement_started_sessions.size() == client_count &&
+          rotation_requested && rotation_completed &&
+          retirement_preceded_reauthentication)) &&
         disconnected_original_sessions.size() == client_count &&
-        rotation_requested && rotation_completed &&
-        retirement_preceded_reauthentication && registry.size() == client_count;
+        registry.size() == client_count;
     if (!success) {
         std::cerr << "server multi-peer rotation diagnostics: original="
                   << original_sessions.size()
@@ -320,7 +331,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     return success ? 0 : 19;
 }
 int run_client(const char* ca, const char* cert, const char* key,
-                const char* port_file) {
+                const char* port_file, bool rotate_client_context = false) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     std::uint16_t port = 0;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -372,6 +383,10 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool replacement_authenticated = false;
     bool first_ping_sent = false;
     bool replacement_ping_sent = false;
+    bool client_rotation_requested = false;
+    bool client_rotation_completed = false;
+    bool retirement_started = false;
+    bool retirement_preceded_reauthentication = true;
     std::size_t pong_count = 0;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
     while (std::chrono::steady_clock::now() < stop &&
@@ -391,11 +406,20 @@ int run_client(const char* ca, const char* cert, const char* key,
                     first_authenticated = first_session != 0 &&
                         service.authenticated_peer(first_session).has_value();
                 } else if (event.session != first_session) {
+                    if (rotate_client_context && !retirement_started)
+                        retirement_preceded_reauthentication = false;
                     replacement_session = event.session;
                     replacement_authenticated = replacement_session != 0 &&
                         service.authenticated_peer(replacement_session).has_value();
                 }
             }
+            if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
+                event.server == ServerID{10} && event.session == first_session)
+                retirement_started = true;
+            if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                event.message.find("1 authenticated outbound session(s)") !=
+                    std::string::npos)
+                client_rotation_completed = true;
             if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47})
@@ -412,6 +436,23 @@ int run_client(const char* ca, const char* cert, const char* key,
             }
         }
 
+        if (rotate_client_context && first_authenticated && first_ping_sent &&
+            pong_count >= 1 && !client_rotation_requested) {
+            SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
+            if (!replacement || !configure_client(replacement)) {
+                SSL_CTX_free(replacement);
+                service.stop();
+                return 32;
+            }
+            client_rotation_requested =
+                service.rotate_tls_contexts(nullptr, replacement);
+            SSL_CTX_free(replacement);
+            if (!client_rotation_requested) {
+                service.stop();
+                return 33;
+            }
+        }
+
         if (replacement_authenticated && !replacement_ping_sent) {
             replacement_ping_sent = service.queue(replacement_session, {
                 ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
@@ -425,14 +466,22 @@ int run_client(const char* ca, const char* cert, const char* key,
 
     const bool success = first_authenticated && first_ping_sent &&
         pong_count >= 2 && replacement_authenticated &&
-        replacement_session != first_session && replacement_ping_sent;
+        replacement_session != first_session && replacement_ping_sent &&
+        (!rotate_client_context ||
+         (client_rotation_requested && client_rotation_completed &&
+          retirement_started && retirement_preceded_reauthentication));
     if (!success) {
         std::cerr << "client rotation diagnostics: first_authenticated=" << first_authenticated
                   << " first_ping_sent=" << first_ping_sent
                   << " pong_count=" << pong_count
                   << " replacement_authenticated=" << replacement_authenticated
                   << " same_session=" << (replacement_session == first_session)
-                  << " replacement_ping_sent=" << replacement_ping_sent << '\n';
+                  << " replacement_ping_sent=" << replacement_ping_sent
+                  << " client_rotation_requested=" << client_rotation_requested
+                  << " client_rotation_completed=" << client_rotation_completed
+                  << " retirement_started=" << retirement_started
+                  << " retirement_preceded_reauthentication="
+                  << retirement_preceded_reauthentication << '\n';
     }
     service.stop();
     return success ? 0 : 31;
@@ -601,8 +650,12 @@ bool process_succeeded(ProcessExitCode status) {
 int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--server")
         return run_server(argv[2], argv[3], argv[4], argv[5]);
+    if (argc == 6 && std::string(argv[1]) == "--server-outbound")
+        return run_server(argv[2], argv[3], argv[4], argv[5], false);
     if (argc == 6 && std::string(argv[1]) == "--client")
         return run_client(argv[2], argv[3], argv[4], argv[5]);
+    if (argc == 6 && std::string(argv[1]) == "--client-outbound")
+        return run_client(argv[2], argv[3], argv[4], argv[5], true);
 
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
