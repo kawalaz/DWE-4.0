@@ -1473,3 +1473,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The same test mutates the signature, claimed issuer and player claim to prove signature integrity, issuer scoping and wire/request consistency at the serialized boundary.
 - The test is registered only under `DWE_WITH_MTLS` and links the optional `dwe_mtls` target. No production private key or test key material is stored in the repository.
 - This closes the gap between isolated signer/keyring unit tests and the v2 adapter/wire codec. The full dispatcher/world-thread two-server path still uses host-provided interfaces and needs a dedicated real-crypto end-to-end fixture before production rollout.
+
+
+## OpenSSL two-server reconnect end-to-end integration
+- Added `tests/integration/OpenSslPlayerReconnectTwoServerTests.cpp`, reusing the existing two-server gameplay admission fixture but replacing deterministic test signer/verifier doubles with an ephemeral real Ed25519 keypair, the OpenSSL PEM signer, and the receiver's issuer-scoped public keyring.
+- The integration now exercises origin-side signing, authenticated control-peer binding, v2 frame transport/decode, dispatcher signature verification and queue admission, then world-thread re-verification and authority-guarded gameplay admission with a distinct authenticated gameplay session.
+- It verifies modified signatures are rejected before dispatcher queueing and that revoking the issuer key prevents a subsequent signed request from entering the queue.
+- The target is registered only under `DWE_WITH_MTLS` and links `dwe_mtls`; existing non-OpenSSL builds remain unchanged. The fixture still uses the established loopback gameplay transport and host provisioning callback, so it does not claim to implement production key distribution or the host's real account/session service.

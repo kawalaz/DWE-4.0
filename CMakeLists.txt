@@ -119,6 +119,11 @@ if(DWE_WITH_MTLS)
     target_link_libraries(dwe_openssl_reconnect_v2_wire_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_openssl_reconnect_v2_wire_tests COMMAND dwe_openssl_reconnect_v2_wire_tests)
 
+    add_executable(dwe_openssl_reconnect_two_server_tests tests/integration/OpenSslPlayerReconnectTwoServerTests.cpp)
+    target_link_libraries(dwe_openssl_reconnect_two_server_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_openssl_reconnect_two_server_tests COMMAND dwe_openssl_reconnect_two_server_tests)
+    set_tests_properties(dwe_openssl_reconnect_two_server_tests PROPERTIES TIMEOUT 30)
+
     add_executable(dwe_mtls_control_plane_tests tests/unit/OpenSslMtlsControlPlaneTests.cpp)
     target_link_libraries(dwe_mtls_control_plane_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_control_plane_tests COMMAND dwe_mtls_control_plane_tests)
