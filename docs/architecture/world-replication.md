@@ -753,3 +753,27 @@ remain explicitly disabled for production reconnect once the dispatcher is switc
 to mandatory credentials; no silent fallback/downgrade is permitted. Tests cover
 round-trip encoding, claim mismatch, malformed/truncated data and size bounds, but
 still use no real signing key or cryptographic implementation.
+
+
+## Signed credential enforcement at world-thread admission
+
+The world-thread reconnect admission boundary now requires the immutable
+`SignedPlayerReconnectCredential` forwarded by the DWRC v2 dispatcher, an injected
+`IPlayerReconnectCredentialVerifier`, and an injected Unix-time clock. There is no
+unsigned admission overload. Before resolving and committing local authority, the
+handler rechecks the credential's exact player, target audience, requester, region,
+request ID and ownership epoch claims, validity window, issuer/key status and signature.
+
+The handler verifies the same credential again after the host gameplay-session
+provisioner returns and before registering the new session with replication or the
+interest registry. This catches credentials that expire while queued or during
+provisioning and fails closed if the issuer key is revoked between checks. If the
+second verification fails, the provisioned gameplay binding is retired before any
+replication registration. The verifier must use bounded local key lookup and vetted
+cryptography; it must not perform network I/O on the world thread.
+
+This change enforces the credential boundary in the admission API, but the repository
+still needs dedicated tests for queue-time expiry, expiry during provisioning, claim
+mismatch and key revocation, plus a two-server end-to-end test. No production Ed25519
+verifier/key registry, durable shared authority backend or gameplay redirect/proxy is
+provided by this interface.
