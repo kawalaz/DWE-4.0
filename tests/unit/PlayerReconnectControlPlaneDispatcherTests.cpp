@@ -107,6 +107,10 @@ int main() {
           response.reason == static_cast<std::uint8_t>(PlayerReconnectRejectReason::Replay),
           "duplicate response identifies replay rejection");
 
+    auto fabricated = request;
+    fabricated.request_id = 9999;
+    check(!dispatcher.respond(77, fabricated, PlayerReconnectControlKind::Accepted),
+          "cannot respond for a request that was never admitted");
     check(dispatcher.respond(77, request, PlayerReconnectControlKind::Accepted),
           "world thread can send accepted response after actual admission");
     check(outbound.size() == 2 &&
