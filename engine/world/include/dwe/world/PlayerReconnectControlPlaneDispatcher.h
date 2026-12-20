@@ -78,7 +78,7 @@ public:
     PlayerReconnectDispatchResult consume(
         const ControlPlaneServiceEvent& event,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-        std::lock_guard lock(state_mutex_);
+        std::unique_lock lock(state_mutex_);
         expire_locked(now);
         switch (event.kind) {
         case ControlPlaneServiceEventKind::PeerAuthenticated:
@@ -89,7 +89,7 @@ public:
         case ControlPlaneServiceEventKind::PeerRetired:
             return unbind(event.session);
         case ControlPlaneServiceEventKind::FrameReceived:
-            return receive(event.session, event.frame, now);
+            return receive(lock, event.session, event.frame, now);
         default:
             return PlayerReconnectDispatchResult::Ignored;
         }
@@ -205,7 +205,8 @@ private:
     }
 
     PlayerReconnectDispatchResult receive(
-        dwe::core::SessionId session, const ServerControlFrame& frame,
+        std::unique_lock<std::mutex>& lock, dwe::core::SessionId session,
+        const ServerControlFrame& frame,
         std::chrono::steady_clock::time_point now) {
         if (frame.kind != ServerControlFrameKind::Reconnect)
             return PlayerReconnectDispatchResult::Ignored;
@@ -235,11 +236,12 @@ private:
             return PlayerReconnectDispatchResult::RequestRejected;
 
         const RequestKey key{request.requester.value, request.request_id};
-        if (seen_requests_.contains(key))
+        if (seen_requests_.contains(key) || in_flight_requests_.contains(key))
             return reject(session, request, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::Replay,
                           PlayerReconnectDispatchResult::DuplicateRejected);
-        if (seen_requests_.size() >= limits_.max_pending_requests)
+        if (seen_requests_.size() + in_flight_requests_.size() >=
+            limits_.max_pending_requests)
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
@@ -273,8 +275,33 @@ private:
                           PlayerReconnectDispatchResult::RequestRejected);
 
         const auto deadline = now + limits_.request_deduplication_ttl;
-        if (!enqueue_(session, request.requester, request,
-                       std::move(envelope.credential), plan, deadline))
+        auto reservation = ++next_reservation_id_;
+        if (reservation == 0) reservation = ++next_reservation_id_;
+        in_flight_requests_.emplace(key, reservation);
+
+        // Reserve replay identity and bounded capacity under the mutex, then call
+        // host code without the dispatcher lock. Concurrent copies see this key.
+        lock.unlock();
+        bool enqueued = false;
+        try {
+            enqueued = enqueue_(session, request.requester, request,
+                                std::move(envelope.credential), plan, deadline);
+        } catch (...) {
+            lock.lock();
+            const auto pending = in_flight_requests_.find(key);
+            if (pending != in_flight_requests_.end() &&
+                pending->second == reservation)
+                in_flight_requests_.erase(pending);
+            throw;
+        }
+        lock.lock();
+
+        const auto pending = in_flight_requests_.find(key);
+        if (pending == in_flight_requests_.end() ||
+            pending->second != reservation)
+            return PlayerReconnectDispatchResult::RequestRejected;
+        in_flight_requests_.erase(pending);
+        if (!enqueued)
             return reject(session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
@@ -297,6 +324,8 @@ private:
     PlayerReconnectControlV2Limits v2_limits_;
     std::map<dwe::core::SessionId, ServerID> peers_;
     std::map<RequestKey, SeenRequest> seen_requests_;
+    std::map<RequestKey, std::uint64_t> in_flight_requests_;
+    std::uint64_t next_reservation_id_{0};
 };
 
 } // namespace dwe::world
