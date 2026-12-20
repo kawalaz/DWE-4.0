@@ -1728,3 +1728,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Strengthened the separate-process unexpected inbound transport-loss reconnect scenario: in addition to replacement authentication and stable-peer isolation, it now requires exactly one disconnect for the affected outbound peer, `TransportClosed` as its last failure classification, and nonzero cumulative reconnect/successful-reauthentication counters.
 - Failure diagnostics now print the accounting result and cumulative reconnect metrics. This ties the externally observed socket-loss path to the service's published operational health snapshot.
 - Fresh exact-HEAD CI is required; no local build was run. No PR/merge; `master` remains untouched.
+
+
+### Fix mTLS transport-loss test diagnostic variable lifetime (2026-12-20)
+- Exact-head CI for `7190239` exposed a compile error on both Linux and Windows: health values were declared inside the reconnect polling loop but referenced by the timeout diagnostic after the loop.
+- Moved diagnostic state to the enclosing function scope and update it from each health snapshot. The reconnect completion predicate still evaluates the current snapshot; only timeout reporting uses the retained last-observed values.
+- This is a test compile fix; fresh exact-head CI is required. No local build was run. No PR/merge; `master` remains untouched.

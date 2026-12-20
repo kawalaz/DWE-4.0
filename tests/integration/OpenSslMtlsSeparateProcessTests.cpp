@@ -412,6 +412,9 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     bool stable_peer_disconnected = false;
     bool failed_peer_disconnected = false;
     bool retry_reset = false;
+    bool transport_loss_accounted = false;
+    std::uint64_t last_reconnect_attempts = 0;
+    std::uint64_t last_successful_reauthentications = 0;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
 
     while (std::chrono::steady_clock::now() < stop) {
@@ -537,11 +540,13 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             [](const ControlPlanePeerHealth& value) { return value.server == ServerID{10}; });
         retry_reset = peer10_health != peer_health.end() &&
             peer10_health->retry_attempts == 0;
-        const bool transport_loss_accounted = peer10_health != peer_health.end() &&
+        last_reconnect_attempts = service_health.reconnect_attempts;
+        last_successful_reauthentications = service_health.successful_reauthentications;
+        transport_loss_accounted = peer10_health != peer_health.end() &&
             peer10_health->disconnect_count == 1 &&
             peer10_health->last_failure == ControlPlanePeerFailureKind::TransportClosed &&
-            service_health.reconnect_attempts >= 1 &&
-            service_health.successful_reauthentications >= 1;
+            last_reconnect_attempts >= 1 &&
+            last_successful_reauthentications >= 1;
         const bool complete = rotation_requested &&
             rotation_completed_events == (reconnect_one_peer ? 0u : 1u) &&
             peers[0].original_authenticated && peers[1].original_authenticated &&
@@ -579,8 +584,8 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
               << " peer10_retirements=" << peers[0].retirement_started
               << " peer12_retirements=" << peers[1].retirement_started
               << " transport_loss_accounted=" << transport_loss_accounted
-              << " reconnect_attempts=" << service_health.reconnect_attempts
-              << " successful_reauthentications=" << service_health.successful_reauthentications
+              << " reconnect_attempts=" << last_reconnect_attempts
+              << " successful_reauthentications=" << last_successful_reauthentications
               << " stable_peer_disconnected=" << stable_peer_disconnected
               << " failed_peer_disconnected=" << failed_peer_disconnected
               << " retry_reset=" << retry_reset
