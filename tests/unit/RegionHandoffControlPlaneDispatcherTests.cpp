@@ -247,6 +247,8 @@ int main() {
           "accept bounded manifest");
     check(dispatcher.active_transfers() == 1 && dispatcher.reserved_bytes() == 5,
           "reserve declared snapshot bytes");
+    check(!dispatcher.complete_transfer(42, 77),
+          "reject successful completion before all declared snapshot chunks arrive");
 
     auto over_quota = manifest(78, 6);
     event.frame = frame_for(over_quota);

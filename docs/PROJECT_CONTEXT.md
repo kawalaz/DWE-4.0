@@ -1797,3 +1797,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added an explicit host-driven completion operation to the region handoff control-plane dispatcher. After the host's `RegionHandoffCoordinator` confirms commit/activation, it can release the snapshot's global and per-peer byte reservations immediately rather than waiting for the transfer timeout.
 - Completion leaves a bounded per-session/transfer tombstone for one timeout window, rejecting delayed/replayed frames while retaining inbound/outbound control sequence state. Tombstones are capped by the configured control-sequence capacity and cleared on peer teardown or expiry.
 - Added unit assertions for immediate quota release, duplicate completion rejection, and delayed final-delta replay rejection. Exact-head CI is required; no local build/test was run. No PR or merge; `master` remains untouched.
+
+
+### Handoff completion precondition hardening (2026-12-21)
+- `complete_transfer` now verifies that every manifest-declared snapshot chunk was received and the exact declared byte count arrived before releasing quota and creating a replay tombstone.
+- Added regression coverage for premature completion rejection. The host must still call completion only after `RegionHandoffCoordinator` confirms commit/activation; transport completeness alone does not establish authority commit.
+- CI required for this exact commit; no local build/test was run.

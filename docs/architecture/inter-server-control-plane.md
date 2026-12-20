@@ -179,3 +179,8 @@ The dispatcher only forwards final-delta fragments after the snapshot manifest's
 - Successful completion releases global and per-peer snapshot reservations immediately instead of waiting for the transfer deadline. A bounded tombstone remains for one transfer timeout, rejects delayed/replayed frames for that transfer ID, and retains control-message sequence state during the tombstone window.
 - Tombstones are bounded by the configured control-sequence entry capacity and are cleared on peer teardown or expiry. This does not claim durable exactly-once delivery; the host remains responsible for calling completion only after its authoritative handoff succeeds.
 - Unit coverage verifies immediate quota release, duplicate-completion rejection, and rejection of a delayed final-delta replay.
+
+
+### Completion requires a fully received snapshot
+- The dispatcher now refuses host completion while any manifest-declared snapshot chunk is missing or the received byte total does not exactly match the reserved payload. This prevents a caller mistake from releasing quota and tombstoning a transfer before its snapshot transport is complete.
+- Added a unit assertion that premature completion is rejected; the successful completion test still verifies immediate quota release after the full snapshot and final-delta path.

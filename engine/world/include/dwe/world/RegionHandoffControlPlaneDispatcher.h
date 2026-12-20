@@ -116,7 +116,10 @@ public:
         const TransferKey key{session, transfer_id};
         const auto it = transfers_.find(key);
         if (it == transfers_.end() ||
-            completed_transfers_.size() >= limits_.max_control_sequence_entries)
+            completed_transfers_.size() >= limits_.max_control_sequence_entries ||
+            it->second.received_chunk_bytes != it->second.declared_payload_bytes ||
+            std::find(it->second.received_chunks.begin(), it->second.received_chunks.end(), false) !=
+                it->second.received_chunks.end())
             return false;
         release(session, it->second);
         transfers_.erase(it);
