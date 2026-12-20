@@ -1266,3 +1266,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Workflow #1061 for `27563ea9` failed at compile time in the integration test on Linux GCC/Clang, Linux OpenSSL mTLS, and Windows MSVC. The common root cause was missing declaration includes in `tests/integration/ReplicationTransportTests.cpp` for the assignment store, routing bootstrap/admission gate, and reconnect resolver.
 - Added `#include "dwe/world/PlayerReconnectResolver.h"`, which transitively provides the required assignment store and routing types. Commit: `5eb75589f673b4776a8a872c889d4c210f84ff60`.
 - Exact-HEAD CI for this correction has not yet been observed. Do not treat reconnect integration as passing until the new workflow is green.
+
+
+## 2026-12-20 reconnect scoped-ACK CI correction
+
+- CI #1062/#1063 compiled successfully but failed the same loopback assertion on Linux GCC, Linux Clang, Linux ASan, and Windows: the reconnected session's application ACK did not release its snapshot gate.
+- Root cause: `ReplicationSessionCoordinator::set_client_scope()` correctly requires DWRA v2 ACKs carrying the active region and ownership epoch, while the generic `ReplicationClientReceiver` emits an unscoped sequence-only ACK. The reconnect fixture had sent that unscoped ACK after binding epoch 2.
+- Updated the host-side integration fixture to stamp the trusted `PlayerReconnectPlan` region/epoch onto the receiver's ACK before encoding it. This preserves the fail-closed server behavior; no production ACK validation was weakened.
+- Updated `docs/architecture/world-replication.md` with the host requirement. Fix commit: `521442442a2ab68d8b7ad239f4b0fe5df82834ce`; architecture documentation commit: `1b4c81b0e4c1f220ed7561efb1ec6f5158e4df3e`.
+- Exact-HEAD CI must pass before continuing feature work. No local build was run; no PR/merge and `master` remains untouched.
