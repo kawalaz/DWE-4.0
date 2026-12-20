@@ -1331,3 +1331,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Latest source/test commit: `48ff9014f031dff593ffc52f37dab43d2d5a012e`; a subsequent documentation-only context update is also on this branch. Re-check the live branch tip and its exact-head CI before claiming verification.
 - CI for source/test commit `48ff9014f031dff593ffc52f37dab43d2d5a012e`, run `50562391157`, was queued at last check — https://github.com/kawalaz/DWE-4.0/actions/runs/50562391157. No pass/fail conclusion yet.
 - No local build was run. Do not treat this dispatcher milestone as verified until CI for the live branch tip completes successfully.
+
+
+### Request lifetime and final queue contract — 2026-12-20
+- The dispatcher enqueue callback now receives an absolute `steady_clock` deadline derived from the configured deduplication TTL. The host world-thread queue must discard work after that deadline and re-resolve ownership/epoch immediately before admission.
+- `LocalAdmissionDenied` is treated as transient and receives Retry rather than being mislabeled as a remote-owner redirect.
+- Relevant source/test commits: `e7b5d1f0519329ee58f17c4e0b9808c79309eb98` and `4dd092bc0e5c82f0548cc9468582d3487f178725`; architecture documentation updated in `4e25ed895ada1cdb15f734ad41ca06935bc9e833`.
+- A tool-call mistake briefly created a commit on `master`; the master ref was immediately restored with a force-with-lease to its exact prior SHA `99c5bc7713e5ef9aa064345d00d0015f0228f35c`. A live branch read confirmed that exact master SHA. No dispatcher source remains on master.
+- Re-check the live feature branch tip and its exact-head CI. CI for the new dispatcher is still pending; no local build was run.
