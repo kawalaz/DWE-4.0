@@ -27,6 +27,20 @@ using namespace dwe::world;
 namespace {
 int failures = 0;
 
+class ReconnectTestCredentialVerifier final : public IPlayerReconnectCredentialVerifier {
+public:
+    PlayerReconnectCredentialStatus verify_signature(
+        ServerID issuer, std::string_view key_id,
+        std::span<const std::uint8_t> bytes,
+        std::span<const std::uint8_t, 64> signature) const override {
+        if (issuer != ServerID{44} || key_id != "issuer-key" || bytes.empty())
+            return PlayerReconnectCredentialStatus::UnknownOrRevokedKey;
+        for (const auto value : signature)
+            if (value != 0xa5) return PlayerReconnectCredentialStatus::InvalidSignature;
+        return PlayerReconnectCredentialStatus::Valid;
+    }
+};
+
 void check(bool value, const char* message) {
     if (!value) {
         std::cerr << "FAIL: " << message << '\n';
@@ -460,6 +474,7 @@ int main() {
     check(reconnect_client.session_id() != retired_session_id,
           "reconnect receives a fresh transport SessionId");
 
+    ReconnectTestCredentialVerifier reconnect_credential_verifier;
     PlayerReconnectWorldThreadAdmission world_admission(
         {2}, reconnect_resolver, reconnect_admission, coordinator, interested_clients,
         [&](const PlayerReconnectControlMessage& request,
@@ -473,7 +488,8 @@ int main() {
                        {0, 0, 0}, 500};
             return PlayerReconnectProvisionStatus::Ready;
         },
-        [](const PlayerReconnectGameplayBinding&) {});
+        [](const PlayerReconnectGameplayBinding&) {},
+        reconnect_credential_verifier, [] { return std::uint64_t{1010}; });
 
     PlayerReconnectControlMessage reconnect_request;
     reconnect_request.kind = PlayerReconnectControlKind::Request;
@@ -485,9 +501,18 @@ int main() {
     reconnect_request.ownership_epoch = reconnect_plan.ownership_epoch;
     const auto admission_deadline =
         PlayerReconnectWorldThreadAdmission::Clock::now() + 30s;
+    const auto make_credential = [](const PlayerReconnectControlMessage& request) {
+        SignedPlayerReconnectCredential credential;
+        credential.claims = {ServerID{44}, "issuer-key", request.player,
+            request.target, request.requester, request.region, request.request_id,
+            request.ownership_epoch, 1000, 1020};
+        credential.signature.fill(0xa5);
+        return credential;
+    };
+    const auto reconnect_credential = make_credential(reconnect_request);
 
     check(world_admission.admit(
-              reconnect_request,
+              reconnect_request, reconnect_credential,
               PlayerReconnectWorldThreadAdmission::Clock::now() - 1ms) ==
               PlayerReconnectAdmissionStatus::Expired,
           "world-thread admission rejects expired queued work");
@@ -495,26 +520,28 @@ int main() {
     auto stale_epoch_request = reconnect_request;
     stale_epoch_request.request_id = 7000;
     stale_epoch_request.ownership_epoch = reconnect_plan.ownership_epoch - 1;
-    check(world_admission.admit(stale_epoch_request, admission_deadline) ==
+    check(world_admission.admit(stale_epoch_request, make_credential(stale_epoch_request),
+                                admission_deadline) ==
               PlayerReconnectAdmissionStatus::RouteChanged,
           "world-thread admission rejects a stale ownership epoch");
 
     auto unauthorized_request = reconnect_request;
     unauthorized_request.request_id = 7002;
     unauthorized_request.player = 9002;
-    check(world_admission.admit(unauthorized_request, admission_deadline) ==
+    check(world_admission.admit(unauthorized_request, make_credential(unauthorized_request),
+                                admission_deadline) ==
               PlayerReconnectAdmissionStatus::PlayerUnauthorized,
           "world-thread admission independently rejects a mismatched gameplay identity");
     check(coordinator.client_count() == 0 &&
               interested_clients.client_count(migrated_region) == 0,
           "rejected requests do not create replication or interest state");
 
-    check(world_admission.admit(reconnect_request, admission_deadline) ==
+    check(world_admission.admit(reconnect_request, reconnect_credential, admission_deadline) ==
               PlayerReconnectAdmissionStatus::Accepted,
           "world-thread handler provisions and admits the fresh authenticated gameplay session");
     check(world_admission.active_count() == 1,
           "successful reconnect is tracked as active on the world thread");
-    check(world_admission.admit(reconnect_request, admission_deadline) ==
+    check(world_admission.admit(reconnect_request, reconnect_credential, admission_deadline) ==
               PlayerReconnectAdmissionStatus::AlreadyActive,
           "duplicate world-thread admission cannot create a second active player session");
 
