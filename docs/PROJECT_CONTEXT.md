@@ -1535,3 +1535,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Unit coverage now has the outbound queue callback call bound_peers() and remembered_requests() for both rejection and accepted response paths, proving those callbacks are not invoked under state_mutex_.
 - Resolver and credential verifier callbacks remain under the receive lock; they require a separate reservation/validation design before being moved.
 - Exact-head CI required; no local build run. No PR or merge; master untouched.
+
+### Reconnect dispatcher outbound callback compile correction — 2026-12-20
+- Corrected all seven rejection call sites to pass the decoded request snapshot required by the updated reject(lock, session, request, ...) signature.
+- The first CI run for 4e2ef60 exposed this as a compile-time error across GCC, Clang, MSVC, and both OpenSSL mTLS builds; this was one shared source error, not independent platform failures.
+- Exact-head CI is required for this correction; no local build was run. No PR or merge; master remains untouched.

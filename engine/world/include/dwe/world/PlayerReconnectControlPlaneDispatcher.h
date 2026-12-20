@@ -242,12 +242,12 @@ private:
 
         const RequestKey key{request.requester.value, request.request_id};
         if (seen_requests_.contains(key) || in_flight_requests_.contains(key))
-            return reject(lock, session, PlayerReconnectControlKind::Rejected,
+            return reject(lock, session, request, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::Replay,
                           PlayerReconnectDispatchResult::DuplicateRejected);
         if (seen_requests_.size() + in_flight_requests_.size() >=
             limits_.max_pending_requests)
-            return reject(lock, session, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
@@ -257,25 +257,25 @@ private:
             plan.status == PlayerReconnectStatus::RoutingNotReady ||
             plan.status == PlayerReconnectStatus::RouteMissing ||
             plan.status == PlayerReconnectStatus::LocalAdmissionDenied)
-            return reject(lock, session, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::RegionTransition,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.status == PlayerReconnectStatus::AssignmentMissing ||
             plan.status == PlayerReconnectStatus::InvalidPlayer)
-            return reject(lock, session, PlayerReconnectControlKind::Rejected,
+            return reject(lock, session, request, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::InvalidAssignment,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.status != PlayerReconnectStatus::LocalAuthority ||
             plan.owner != local_server_)
-            return reject(lock, session, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::NotCurrentOwner,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.region != request.region ||
             plan.ownership_epoch != request.ownership_epoch)
-            return reject(lock, session, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::StaleRoute,
                           PlayerReconnectDispatchResult::RequestRejected);
 
@@ -307,7 +307,7 @@ private:
             return PlayerReconnectDispatchResult::RequestRejected;
         in_flight_requests_.erase(pending);
         if (!enqueued)
-            return reject(lock, session, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, request, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
