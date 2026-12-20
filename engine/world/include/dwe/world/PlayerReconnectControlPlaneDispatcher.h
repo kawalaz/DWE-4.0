@@ -83,9 +83,11 @@ public:
         // state_mutex_ so a disconnect cannot overtake a response already committed
         // for transmission, and callbacks may still perform read-only state queries.
         std::unique_lock<std::mutex> lifecycle_lock(peer_lifecycle_mutex_, std::defer_lock);
-        if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
+        if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated ||
+            event.kind == ControlPlaneServiceEventKind::PeerDisconnected ||
             event.kind == ControlPlaneServiceEventKind::PeerConnectFailed ||
             event.kind == ControlPlaneServiceEventKind::PeerRemoved ||
+            event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted ||
             event.kind == ControlPlaneServiceEventKind::PeerRetired)
             lifecycle_lock.lock();
         std::unique_lock lock(state_mutex_);
@@ -96,6 +98,7 @@ public:
         case ControlPlaneServiceEventKind::PeerDisconnected:
         case ControlPlaneServiceEventKind::PeerConnectFailed:
         case ControlPlaneServiceEventKind::PeerRemoved:
+        case ControlPlaneServiceEventKind::PeerRetirementStarted:
         case ControlPlaneServiceEventKind::PeerRetired:
             return unbind(event.session);
         case ControlPlaneServiceEventKind::FrameReceived:

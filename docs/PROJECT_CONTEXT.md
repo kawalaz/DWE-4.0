@@ -1588,3 +1588,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The test verifies that disconnect cannot complete while the rejection send is in progress, that the rejection returns `DuplicateRejected`, and that retirement commits after the callback is released. It then verifies that the retired session cannot emit a later rejection.
 - This directly exercises the `reject()` lifecycle gate, complementing the existing paused accepted-response race. Production dispatcher behavior is unchanged.
 - Exact-head CI is required; no local build was run. No PR/merge; `master` remains untouched.
+### Graceful peer retirement handling — 2026-12-20
+- `ControlPlaneService` emits `PeerRetirementStarted` as soon as an authenticated TLS session enters graceful retirement, before final transport closure. The reconnect dispatcher previously ignored this event and could continue accepting reconnect traffic during the grace period.
+- The dispatcher now serializes `PeerAuthenticated` with lifecycle mutations and treats `PeerRetirementStarted` as an immediate unbind, clearing in-flight reservations for that session. Later `PeerRetired`/disconnect notifications remain safe and idempotent.
+- Added a regression test proving that a retiring session is immediately rejected for reconnect work and a replacement authenticated session can bind independently.
+- No local build run; exact-head CI required. No PR/merge; `master` remains untouched.

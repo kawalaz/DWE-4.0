@@ -258,6 +258,24 @@ int main() {
               PlayerReconnectDispatchResult::DuplicateRejected,
           "request replay remains blocked across a new transport session");
 
+    // A graceful retirement starts before the transport reports final closure.
+    // The dispatcher must stop accepting work from that session immediately.
+    ControlPlaneServiceEvent retirement_started;
+    retirement_started.kind = ControlPlaneServiceEventKind::PeerRetirementStarted;
+    retirement_started.session = 78;
+    check(dispatcher.consume(retirement_started, now + std::chrono::milliseconds(8)) ==
+              PlayerReconnectDispatchResult::PeerUnbound,
+          "graceful peer retirement immediately removes the reconnect binding");
+    check(dispatcher.consume(received, now + std::chrono::milliseconds(9)) ==
+              PlayerReconnectDispatchResult::RequestRejected,
+          "retiring peer cannot submit reconnect work during TLS grace period");
+    identities.peers.emplace(80, AuthenticatedServerPeer{80, {1}});
+    authenticated.session = 80;
+    check(dispatcher.consume(authenticated, now + std::chrono::milliseconds(10)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "replacement authenticated session binds while old session retires");
+    received.session = 80;
+
     check(dispatcher.expire(now + std::chrono::seconds(31)) == 2,
           "deduplication records expire after their bounded lifetime");
     check(dispatcher.consume(received, now + std::chrono::seconds(31)) ==
