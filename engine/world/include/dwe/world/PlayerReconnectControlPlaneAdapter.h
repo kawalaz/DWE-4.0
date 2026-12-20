@@ -195,9 +195,13 @@ public:
         const auto peer = live_peer(session);
         if (!peer || frame.kind != ServerControlFrameKind::Reconnect) return false;
         PlayerReconnectControlMessage decoded;
-        if (!PlayerReconnectControlCodec::decode(frame.payload, decoded, limits) ||
-            decoded.requester != peer->server || decoded.target != local_server_)
+        if (!PlayerReconnectControlCodec::decode(frame.payload, decoded, limits))
             return false;
+        const bool direction_matches =
+            decoded.kind == PlayerReconnectControlKind::Request
+                ? (decoded.requester == peer->server && decoded.target == local_server_)
+                : (decoded.requester == local_server_ && decoded.target == peer->server);
+        if (!direction_matches) return false;
         output = decoded;
         return true;
     }
