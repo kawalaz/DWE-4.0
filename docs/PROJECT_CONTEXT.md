@@ -1554,7 +1554,7 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - A verifier callback that returns after its reservation was expired must fail the existing reservation revalidation and cannot proceed to routing resolution or enqueue. Expiring a request does not unbind its authenticated peer.
 - Added a deterministic paused-verifier test that advances expiry while verification is blocked, then confirms the stale verification result is rejected.
 - The expiry return count continues to report removed remembered replay records; in-flight reservation cleanup is intentionally not included in that count.
-- Resolver execution remains serialized with dispatcher state until its routing dependencies provide an explicit safe execution/snapshot contract. No local build was run; exact-head CI is required. No PR/merge; master remains untouched.
+- Resolver execution now runs outside dispatcher state lock under a dedicated resolver mutex. This serializes dispatcher-originated resolver calls; the host must still serialize all other operations on shared routing stores according to their owner-thread contract. No local build was run; exact-head CI is required. No PR/merge; master remains untouched.
 
 
 ### Reconnect resolver callback isolation — 2026-12-20
