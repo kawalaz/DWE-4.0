@@ -356,7 +356,7 @@ int main() {
 
     // Rejection responses use the same lifecycle gate. A paused replay response
     // must finish before the corresponding peer can be retired.
-    auto replay_on_79 = verification_race_request;
+    auto replay_on_79 = request;
     replay_on_79.request_id = 779;
     received.session = 79;
     received.frame = make_v2_frame(replay_on_79);
