@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <utility>
@@ -489,6 +490,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             }
         }
 
+        const auto service_health = service.health();
         const bool complete = rotation_requested && rotation_completed &&
             peers[0].original_authenticated && peers[1].original_authenticated &&
             peers[0].replacement_authenticated && peers[1].replacement_authenticated &&
@@ -497,6 +499,8 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peers[0].original_pongs == 1 && peers[1].original_pongs == 1 &&
             peers[0].replacement_pongs == 1 && peers[1].replacement_pongs == 1 &&
             peers[0].retirement_started == 1 && peers[1].retirement_started == 1 &&
+            service_health.desired_peers == 2 &&
+            service_health.active_desired_peers == 2 &&
             retirement_preceded_reauthentication;
         if (complete) {
             service.stop();
