@@ -621,3 +621,40 @@ request lifetime/capacity, and enqueue the decision on its serialized world thre
 The origin must treat queue admission as delivery intent only, not as remote acceptance.
 A complete client-session tunnel/proxy and automatic redirect/forwarding path are not
 implemented by this protocol milestone.
+
+
+## Bounded remote-owner player reconnect dispatcher
+
+`PlayerReconnectControlPlaneDispatcher` consumes immutable `ControlPlaneServiceEvent`
+records on the serialized control-plane consumer thread. It binds only sessions whose
+current authenticated mTLS identity matches the `PeerAuthenticated` event, accepts
+only DWRC Request messages addressed to the local server, and resolves the stable
+PlayerId against the current assignment, route, owner and ownership epoch. A request
+is queued only when the local server is still the active owner and the request's
+region/epoch exactly match the fresh resolver result.
+
+The dispatcher bounds authenticated peer bindings and remembered request IDs. Replay
+keys are scoped to the authenticated requester server and request ID, survive transport
+session retirement, and expire after a configured TTL. A duplicate is rejected without
+being queued again. Queue pressure returns Retry and does not consume the request ID,
+so the requester can retry the same logical operation. Peer disconnect removes only
+the ephemeral session binding. Responses travel in the reverse authenticated direction
+while retaining the original requester/target tuple.
+
+The enqueue callback is an admission to a bounded host queue only. It must enqueue
+immutable work for the serialized world thread; it must not create a player session or
+mutate world state on the control-plane consumer. The world-thread handler must
+re-run `PlayerReconnectResolver` immediately before admission, verify the player's
+authentication/authorization assertion using the host's trust mechanism, and only
+then create the new player session. The host calls `respond(Accepted)` only after
+that admission actually succeeds; otherwise it returns Rejected or Retry. mTLS
+authenticates the requesting server, not the end player's credentials.
+
+Unit coverage exercises current-owner admission, stale epoch rejection, replay
+suppression across a new transport session, bounded queue rejection/retry, dedup
+expiry, reverse-direction response identity and rejection of unbound sessions.
+This is a receiver-side control-plane dispatcher, not a gameplay-session proxy,
+automatic client redirect, durable cross-process assignment store, or exactly-once
+session-creation mechanism. The in-memory resolver fixtures and dedup cache are
+process-local; production hosts still need durable/shared assignment and authority
+backends plus idempotent world-thread admission.
