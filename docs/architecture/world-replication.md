@@ -545,3 +545,25 @@ rebuild its ephemeral `RegionReplicationInterestRegistry` and call
 `ReplicationSessionCoordinator::set_client_scope()` for the newly authenticated
 session before sending the fresh snapshot. The new session must not inherit the old
 session's queued packets or ACK baseline.
+
+
+## Player reconnect resolution
+
+`PlayerReconnectResolver` turns an authenticated stable `PlayerId` into a fail-closed
+reconnect plan. It requires completed region-routing bootstrap, loads the player's
+persisted region assignment, and reads the current route/owner/epoch. It distinguishes
+local authority, a remote active owner, migration in progress, an offline/unavailable
+owner, missing assignment/route, and local admission denial. A remote plan carries the
+current owner and epoch; an unavailable route is never treated as a valid forwarding
+target.
+
+The resolver is deliberately read-only. The host still owns transport session creation,
+authentication, `RegionReplicationInterestRegistry` binding and
+`ReplicationSessionCoordinator::set_client_scope()`. Only after a local-authority plan
+may the host bind the new ephemeral client identity to the returned region/epoch and
+send a fresh snapshot. A remote-authority plan must be routed to that owner; it must not
+start local replication. A migrating or unavailable plan must fail closed/retry.
+
+Unit coverage exercises bootstrap gating, local and remote authority, offline owner,
+migration, anonymous/invalid identity and missing player assignment. This is an
+orchestration decision helper, not a production reconnect dispatcher or durable store.
