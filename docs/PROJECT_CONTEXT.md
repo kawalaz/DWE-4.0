@@ -1681,3 +1681,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The client requires distinct replacement sessions for both peers and exactly one application-frame response on each original and replacement session. Each target process independently verifies the old session disconnects, the replacement authenticates, and both application exchanges complete before shutdown. The client also requires the service health snapshot to retain exactly two desired peers and report both as active after reauthentication.
 - The earlier inbound multi-client rotation and two-independent-outbound-client rotation scenarios remain in the executable as regression coverage.
 - This is implementation coverage only until exact-HEAD Linux/Windows mTLS CI passes. No local build was run. No PR or merge was created; `master` remains untouched.
+
+
+### Harden exact mTLS rotation event accounting and process cleanup (2026-12-20)
+- The one-service/two-outbound-peer integration scenario now requires exactly one matching `TlsContextsRotated` completion event, rather than treating one or more matching events as success.
+- The inbound multi-client rotation scenario has the same exact-one completion-event requirement.
+- If only one of the two target server processes for the multi-peer scenario starts successfully, the test now explicitly reaps/terminates the started child instead of leaving it running until the outer test timeout.
+- The preceding exact-head CI run `50666027757` passed all six required jobs before this hardening change. The new commit requires its own exact-head CI before verification. No local build was run. No PR or merge; `master` remains untouched.

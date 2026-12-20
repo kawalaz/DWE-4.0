@@ -156,7 +156,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
     bool rotation_requested = false;
-    bool rotation_completed = false;
+    std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     const auto contains_session = [](const auto& sessions, dwe::core::SessionId session) {
         return std::find(sessions.begin(), sessions.end(), session) != sessions.end();
@@ -207,7 +207,7 @@ int run_server(const char* ca, const char* cert, const char* key,
             received_pings < client_count * 2 ||
             disconnected_original_sessions.size() < client_count ||
             (rotate_server_context &&
-             (retirement_started_sessions.size() < client_count || !rotation_completed)) ||
+             (retirement_started_sessions.size() < client_count || rotation_completed_events != 1)) ||
             registry.size() != client_count)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
@@ -261,7 +261,7 @@ int run_server(const char* ca, const char* cert, const char* key,
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
                 event.message.find("2 authenticated inbound session(s)") !=
                     std::string::npos)
-                rotation_completed = true;
+                ++rotation_completed_events;
 
             if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted) {
                 const auto original = std::find_if(
@@ -311,7 +311,7 @@ int run_server(const char* ca, const char* cert, const char* key,
         every_old_session_retired_exactly_once &&
         (!rotate_server_context ||
          (retirement_started_sessions.size() == client_count &&
-          rotation_requested && rotation_completed)) &&
+          rotation_requested && rotation_completed_events == 1)) &&
         retirement_preceded_reauthentication &&
         disconnected_original_sessions.size() == client_count &&
         registry.size() == client_count;
@@ -325,7 +325,7 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " exact_retirement_events=" << every_old_session_retired_exactly_once
                   << " per_session_exchange=" << every_peer_exchanged_once_per_session
                   << " rotation_requested=" << rotation_requested
-                  << " rotation_completed=" << rotation_completed
+                  << " rotation_completed_events=" << rotation_completed_events
                   << " retirement_preceded_reauthentication="
                   << retirement_preceded_reauthentication
                   << " registry_size=" << registry.size() << '\n';
@@ -399,7 +399,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     };
     PeerProgress peers[2]{{ServerID{10}}, {ServerID{12}}};
     bool rotation_requested = false;
-    bool rotation_completed = false;
+    std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
 
@@ -414,7 +414,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
                 event.message.find("2 authenticated outbound session(s)") !=
                     std::string::npos) {
-                rotation_completed = true;
+                ++rotation_completed_events;
                 continue;
             }
             auto peer = std::find_if(std::begin(peers), std::end(peers),
@@ -491,7 +491,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
         }
 
         const auto service_health = service.health();
-        const bool complete = rotation_requested && rotation_completed &&
+        const bool complete = rotation_requested && rotation_completed_events == 1 &&
             peers[0].original_authenticated && peers[1].original_authenticated &&
             peers[0].replacement_authenticated && peers[1].replacement_authenticated &&
             peers[0].original_ping_sent && peers[1].original_ping_sent &&
@@ -520,7 +520,8 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
               << peers[0].replacement_pongs
               << " pongs12=" << peers[1].original_pongs << "/"
               << peers[1].replacement_pongs
-              << " rotation=" << rotation_requested << "/" << rotation_completed
+              << " rotation=" << rotation_requested << "/events:"
+              << rotation_completed_events
               << " ordered=" << retirement_preceded_reauthentication << '\n';
     service.stop();
     return 53;
@@ -1035,6 +1036,14 @@ int main(int argc, char** argv) {
                   "first target observes old and replacement sessions and cleans up");
             check(second_server_finished && process_succeeded(second_server_status),
                   "second target observes old and replacement sessions and cleans up");
+        } else {
+            ProcessExitCode unused_status = 0;
+            if (first_peer_server.valid())
+                wait_for_process(first_peer_server, std::chrono::milliseconds(100),
+                                 unused_status);
+            if (second_peer_server.valid())
+                wait_for_process(second_peer_server, std::chrono::milliseconds(100),
+                                 unused_status);
         }
         std::filesystem::remove(first_peer_port_file, ignored);
         std::filesystem::remove(second_peer_port_file, ignored);
