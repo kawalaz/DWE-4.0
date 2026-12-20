@@ -4,7 +4,6 @@
 #include "dwe/world/PlayerReconnectControlPlaneAdapter.h"
 #include "dwe/world/PlayerReconnectResolver.h"
 #include "dwe/world/PlayerReconnectControlPlaneV2.h"
-#include "dwe/world/PlayerReconnectControlPlaneV2.h"
 
 #include <algorithm>
 #include <chrono>
@@ -202,8 +201,7 @@ private:
         // Reconnect admission is v2-only: unsigned DWRC v1 frames are deliberately
         // not decoded here, so there is no compatibility downgrade on this path.
         PlayerReconnectControlEnvelopeV2 envelope;
-        if (frame.kind != ServerControlFrameKind::Reconnect ||
-            !PlayerReconnectControlCodecV2::decode(frame.payload, envelope, v2_limits_))
+        if (!PlayerReconnectControlCodecV2::decode(frame.payload, envelope, v2_limits_))
             return PlayerReconnectDispatchResult::RequestRejected;
 
         const auto authenticated = identity_source_.authenticated_peer(session);
