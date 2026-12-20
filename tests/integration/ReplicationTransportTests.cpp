@@ -1,4 +1,5 @@
 #include "dwe/network/ClientConnection.h"
+#include "dwe/network/Authenticator.h"
 #include "dwe/network/Server.h"
 #include "dwe/network/UdpTransport.h"
 #include "dwe/world/ReplicationClientReceiver.h"
@@ -51,6 +52,14 @@ int main() {
     server_config.receive_timeout_ms = 0;
     server_config.echo = false;
     server_config.connection.rate = RateLimitConfig::unlimited();
+    const std::vector<std::uint8_t> login_secret{
+        0x31, 0x72, 0x19, 0xA4, 0x5C, 0xE8, 0x02, 0xD1,
+        0x93, 0x47, 0xB6, 0x28, 0xFA, 0x60, 0x0D, 0x85};
+    TokenAuthenticator::Config auth_config;
+    auth_config.secret = login_secret;
+    auth_config.unix_time = [] { return std::uint64_t{1000}; };
+    server_config.connection.security.authenticator =
+        std::make_shared<TokenAuthenticator>(std::move(auth_config));
 
     auto server_transport = std::make_unique<UdpTransport>();
     Server server(std::move(server_transport), server_config);
@@ -63,11 +72,15 @@ int main() {
     ClientConfig client_config;
     client_config.host = "127.0.0.1";
     client_config.port = server.port();
+    client_config.credentials =
+        TokenAuthenticator::issue(login_secret, 9001, 2000, 1);
     ClientConnection client(client_transport, client_config);
     client.connect();
     check(pump_until(server, client, [&] { return client.connected(); }),
           "client completes authenticated handshake");
     if (!client.connected()) return EXIT_FAILURE;
+    check(client.player_id() == 9001,
+          "initial transport session authenticates stable PlayerId");
 
     constexpr ClientID client_id{77};
     ReplicationManager manager;
@@ -407,8 +420,8 @@ int main() {
           "remove old ephemeral region interest binding");
 
     InMemoryPlayerRegionAssignmentStore player_assignments;
-    check(player_assignments.assign(9001, migrated_region),
-          "persist stable player-to-region assignment for reconnect");
+    check(player_assignments.assign(client.player_id(), migrated_region),
+          "persist authenticated stable player-to-region assignment for reconnect");
     RegionRoutingBootstrap reconnect_bootstrap(migration);
     reconnect_bootstrap.start();
     while (reconnect_bootstrap.status().state ==
@@ -417,7 +430,7 @@ int main() {
     RegionRoutingAdmissionGate reconnect_admission(reconnect_bootstrap, migration);
     PlayerReconnectResolver reconnect_resolver(
         player_assignments, reconnect_bootstrap, migration, reconnect_admission);
-    const auto reconnect_plan = reconnect_resolver.resolve(9001, {2});
+    const auto reconnect_plan = reconnect_resolver.resolve(client.player_id(), {2});
     check(reconnect_plan.status == PlayerReconnectStatus::LocalAuthority &&
               reconnect_plan.region == migrated_region &&
               reconnect_plan.owner == ServerID{2} &&
@@ -427,12 +440,17 @@ int main() {
     UdpTransport reconnect_transport;
     check(reconnect_transport.open(0, &error),
           "fresh reconnect transport opens");
-    ClientConnection reconnect_client(reconnect_transport, client_config);
+    auto reconnect_config = client_config;
+    reconnect_config.credentials =
+        TokenAuthenticator::issue(login_secret, 9001, 2000, 2);
+    ClientConnection reconnect_client(reconnect_transport, std::move(reconnect_config));
     reconnect_client.connect();
     check(pump_until(server, reconnect_client, [&] {
         return reconnect_client.connected();
     }), "same player establishes a fresh authenticated transport session");
     if (!reconnect_client.connected()) return EXIT_FAILURE;
+    check(reconnect_client.player_id() == client.player_id(),
+          "new transport session authenticates the same stable PlayerId");
 
     constexpr ClientID reconnected_client_id{78};
     check(reconnect_client.session_id() != retired_session_id,
