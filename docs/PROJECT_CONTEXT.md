@@ -1734,3 +1734,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-head CI for `7190239` exposed a compile error on both Linux and Windows: health values were declared inside the reconnect polling loop but referenced by the timeout diagnostic after the loop.
 - Moved diagnostic state to the enclosing function scope and update it from each health snapshot. The reconnect completion predicate still evaluates the current snapshot; only timeout reporting uses the retained last-observed values.
 - This is a test compile fix; fresh exact-head CI is required. No local build was run. No PR/merge; `master` remains untouched.
+
+### Exact reconnect accounting and surviving-peer health (2026-12-20)
+- Tightened the abrupt transport-loss integration regression to require exactly one retry dial and exactly one successful reauthentication, with zero connect failures for the affected desired peer. This prevents an unexpected extra retry/re-authentication from being hidden by nonzero counters.
+- The independent surviving peer must remain in the Connected state on its original session, with zero disconnects and zero connect failures; event-stream isolation alone is no longer the only proof that it stayed healthy.
+- This is test-only assertion hardening. Exact-head Linux/Windows mTLS CI is required; no local build/test was run. No PR/merge; master remains untouched.

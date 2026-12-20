@@ -542,11 +542,19 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peer10_health->retry_attempts == 0;
         last_reconnect_attempts = service_health.reconnect_attempts;
         last_successful_reauthentications = service_health.successful_reauthentications;
+        const auto peer12_health = std::find_if(peer_health.begin(), peer_health.end(),
+            [](const ControlPlanePeerHealth& value) { return value.server == ServerID{12}; });
         transport_loss_accounted = peer10_health != peer_health.end() &&
             peer10_health->disconnect_count == 1 &&
+            peer10_health->connect_failure_count == 0 &&
             peer10_health->last_failure == ControlPlanePeerFailureKind::TransportClosed &&
-            last_reconnect_attempts >= 1 &&
-            last_successful_reauthentications >= 1;
+            last_reconnect_attempts == 1 &&
+            last_successful_reauthentications == 1;
+        const bool stable_peer_health_is_clean = peer12_health != peer_health.end() &&
+            peer12_health->state == ControlPlanePeerState::Connected &&
+            peer12_health->session == peers[1].original &&
+            peer12_health->disconnect_count == 0 &&
+            peer12_health->connect_failure_count == 0;
         const bool complete = rotation_requested &&
             rotation_completed_events == (reconnect_one_peer ? 0u : 1u) &&
             peers[0].original_authenticated && peers[1].original_authenticated &&
@@ -565,7 +573,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peers[1].retirement_started == (reconnect_one_peer ? 0u : 1u) &&
             (!reconnect_one_peer ||
              (failed_peer_disconnected && !stable_peer_disconnected && retry_reset &&
-              transport_loss_accounted)) &&
+              transport_loss_accounted && stable_peer_health_is_clean)) &&
             service_health.desired_peers == 2 &&
             service_health.active_desired_peers == 2 &&
             retirement_preceded_reauthentication;
@@ -586,6 +594,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
               << " transport_loss_accounted=" << transport_loss_accounted
               << " reconnect_attempts=" << last_reconnect_attempts
               << " successful_reauthentications=" << last_successful_reauthentications
+              << " stable_peer_health_is_clean=" << stable_peer_health_is_clean
               << " stable_peer_disconnected=" << stable_peer_disconnected
               << " failed_peer_disconnected=" << failed_peer_disconnected
               << " retry_reset=" << retry_reset
