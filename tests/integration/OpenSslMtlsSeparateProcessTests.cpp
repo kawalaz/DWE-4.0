@@ -248,7 +248,10 @@ int run_server(const char* ca, const char* cert, const char* key,
                         (!rotate_server_context && !abort_first_peer &&
                          !contains_session(disconnected_original_sessions, original->second)))
                         retirement_preceded_reauthentication = false;
-                    if (replacement == replacement_sessions.end())
+                    // A repeated transport-loss scenario has more than one replacement
+                    // for the same ServerID. Preserve every distinct session so the
+                    // target-side assertions can account for each reconnect independently.
+                    if (replacement == replacement_sessions.end() || abort_first_peer)
                         replacement_sessions.emplace_back(event.server, event.session);
                 }
             }

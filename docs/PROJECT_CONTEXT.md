@@ -1764,3 +1764,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - ServerID 12 runs as an independent target and must remain connected on its original session with zero disconnects or connect failures throughout the repeated reconnect sequence.
 - The server-side test records each aborted session and validates the expected replacement-session and application-frame lifecycle; the client validates exact health counters and that old sessions are no longer authenticated.
 - No local build/test was run. Exact-head Linux/Windows mTLS CI is required before considering this scenario verified. No PR/merge; master remains untouched.
+
+### Repeated reconnect target session accounting correction (2026-12-20)
+- CI for commit `53f5157228db0cfd8a3a424a50f1e73e30ecc33a` exposed that the separate-process mTLS test target stored only one replacement session per ServerID.
+- The repeated-abort scenario intentionally needs two distinct replacement sessions for peer 10; deduplicating by ServerID kept the observed replacement count at one, causing the target server to wait until its deadline and stop accepting the final reconnect.
+- The test now records every distinct replacement session when exercising inbound transport aborts, while retaining the single-replacement-per-peer behavior for TLS context rotation and graceful reconnect scenarios.
+- This is a test-harness accounting correction; production reconnect policy and service behavior are unchanged.
+- Linux and Windows mTLS separate-process CI must pass on the exact follow-up commit before treating the scenario as verified. No local build/test was run; no PR or merge; `master` remains untouched.
