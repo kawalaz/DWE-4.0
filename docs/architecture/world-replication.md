@@ -590,3 +590,11 @@ restart, production disconnect supervision, cross-process authority consistency,
 automatic remote-owner forwarding. A production host must preserve authenticated
 PlayerId in its identity layer, retire old session state, and serialize reconnect
 orchestration with replication producers.
+
+
+The reconnect fixture's ACK must carry the same region and ownership epoch supplied by
+its trusted `PlayerReconnectPlan`. `ReplicationClientReceiver` emits an unscoped
+sequence-only control; the host must stamp the resolved region/epoch before encoding
+the DWRA v2 ACK (or use `RegionReplicationClientReceiver` where region envelopes are
+part of the transport). An unscoped ACK is intentionally rejected after
+`set_client_scope()` has bound the delivery tracker to an authority epoch.
