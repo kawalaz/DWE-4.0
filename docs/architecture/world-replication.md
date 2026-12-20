@@ -791,3 +791,14 @@ queueing. The signer is a protected-key integration seam; this repository does n
 claim to implement production Ed25519 key custody or signing. Existing v1 adapter
 behavior remains available for legacy response messages; it must not be used as a
 fallback for v2 request failures. Unit coverage uses a deterministic fake signer.
+
+### Two-server signed reconnect control integration
+
+`tests/integration/PlayerReconnectTwoServerTests.cpp` connects the origin-side
+DWRC v2 signer/adapter to a separate target-side authenticated peer directory and
+dispatcher. It verifies the emitted frame, target-side mTLS identity binding,
+credential signature/claims, routing resolution and immutable queued work, using
+deterministic test signer/verifier implementations. This is a two-server protocol
+fixture in one process, not a process-to-process TLS test and not yet the final
+gameplay admission/response round trip. The production signer, verifier/key
+registry, world-thread host queue and actual mTLS transport remain host integrations.
