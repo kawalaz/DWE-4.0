@@ -1583,3 +1583,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended peer-lifecycle ordering to rejection responses generated for replay and admission failures.
 - A rejection releases state_mutex_ before acquiring the lifecycle gate, preserving the global lock order; it then revalidates the session binding before sending. If disconnect wins first, the stale rejection is suppressed.
 - Added regression coverage proving an already retired session cannot trigger a replay rejection send. The send callback remains outside state_mutex_. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.
+### Reconnect rejection-send lifecycle race coverage — 2026-12-20
+- Replaced the stale-session-only rejection lifecycle check with a paused-send race: a replay request enters the outbound rejection callback, then a concurrent peer disconnect attempts retirement.
+- The test verifies that disconnect cannot complete while the rejection send is in progress, that the rejection returns `DuplicateRejected`, and that retirement commits after the callback is released. It then verifies that the retired session cannot emit a later rejection.
+- This directly exercises the `reject()` lifecycle gate, complementing the existing paused accepted-response race. Production dispatcher behavior is unchanged.
+- Exact-head CI is required; no local build was run. No PR/merge; `master` remains untouched.

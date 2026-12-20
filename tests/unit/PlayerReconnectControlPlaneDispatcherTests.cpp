@@ -354,15 +354,47 @@ int main() {
           dispatcher.bound_peers() == 1,
           "response send completes before peer lifecycle retirement commits");
 
-    // Rejection responses use the same lifecycle gate. A paused replay response
-    // must finish before the corresponding peer can be retired.
-    auto replay_on_79 = request;
-    replay_on_79.request_id = 779;
+    // Rejection responses share the lifecycle gate with accepted responses.
+    // Rebind the test peer and pause an actual replay rejection while disconnect races it.
+    check(dispatcher.consume(authenticated, now + std::chrono::seconds(35)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "peer can rebind before the replay-rejection lifecycle race");
     received.session = 79;
+    received.frame = make_v2_frame(concurrent_request);
+    pause_outbound.store(true, std::memory_order_release);
+    outbound_entered.store(false, std::memory_order_release);
+    release_outbound.store(false, std::memory_order_release);
+    std::atomic<PlayerReconnectDispatchResult> gated_rejection_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread gated_rejection([&] {
+        gated_rejection_result.store(
+            dispatcher.consume(received, now + std::chrono::seconds(36)),
+            std::memory_order_release);
+    });
+    while (!outbound_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    std::atomic<bool> rejection_disconnect_done{false};
+    std::thread rejection_disconnect([&] {
+        (void)dispatcher.consume(gated_disconnect_event, now + std::chrono::seconds(36));
+        rejection_disconnect_done.store(true, std::memory_order_release);
+    });
+    std::this_thread::yield();
+    check(!rejection_disconnect_done.load(std::memory_order_acquire),
+          "peer disconnect cannot overtake an in-progress replay rejection send");
+    release_outbound.store(true, std::memory_order_release);
+    gated_rejection.join();
+    rejection_disconnect.join();
+    pause_outbound.store(false, std::memory_order_release);
+    check(gated_rejection_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::DuplicateRejected &&
+          rejection_disconnect_done.load(std::memory_order_acquire) &&
+          dispatcher.bound_peers() == 1,
+          "replay rejection send completes before peer lifecycle retirement commits");
+
+    // A retired session must not emit another rejection after the lifecycle race.
     received.frame = make_v2_frame(replay_on_79);
-    // Session 79 was retired above; a stale frame must not emit a rejection.
     const auto outbound_before_stale_replay = outbound.size();
-    check(dispatcher.consume(received, now + std::chrono::seconds(35)) ==
+    check(dispatcher.consume(received, now + std::chrono::seconds(37)) ==
               PlayerReconnectDispatchResult::RequestRejected &&
           outbound.size() == outbound_before_stale_replay,
           "unbound session cannot trigger an outbound replay rejection");
