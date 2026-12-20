@@ -6,6 +6,8 @@
 #include <openssl/x509v3.h>
 
 #include <chrono>
+#include <cerrno>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -215,13 +217,51 @@ pid_t spawn(const std::filesystem::path& executable,
             const std::vector<std::string>& arguments) {
     const pid_t pid = fork();
     if (pid != 0) return pid;
-    std::vector<char*> argv;
-    argv.push_back(const_cast<char*>(executable.c_str()));
+
+    std::vector<char*> child_argv;
+    child_argv.reserve(arguments.size() + 2);
+    child_argv.push_back(const_cast<char*>(executable.c_str()));
     for (const auto& argument : arguments)
-        argv.push_back(const_cast<char*>(argument.c_str()));
-    argv.push_back(nullptr);
-    execv(executable.c_str(), argv.data());
+        child_argv.push_back(const_cast<char*>(argument.c_str()));
+    child_argv.push_back(nullptr);
+    execv(executable.c_str(), child_argv.data());
     _exit(127);
+}
+
+bool wait_for_process(pid_t pid, std::chrono::milliseconds timeout, int& status) {
+    if (pid <= 0) return false;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) return true;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Never leave a hung child or zombie behind when the integration test times out.
+    if (kill(pid, SIGTERM) != 0 && errno != ESRCH) return false;
+    const auto terminate_deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < terminate_deadline) {
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) return false;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            return errno == ECHILD;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (kill(pid, SIGKILL) != 0 && errno != ESRCH) return false;
+    while (true) {
+        const pid_t result = waitpid(pid, &status, 0);
+        if (result == pid) return false;
+        if (result < 0 && errno == EINTR) continue;
+        return result < 0 && errno == ECHILD;
+    }
 }
 #endif
 } // namespace
@@ -284,13 +324,18 @@ int main(int argc, char** argv) {
                 "--client", ca_path.string(), client_cert.string(), client_key.string(),
                 port_file.string()});
             check(client_pid > 0, "spawn independent requesting server process");
+
             int client_status = 0;
             int server_status = 0;
-            if (client_pid > 0) waitpid(client_pid, &client_status, 0);
-            waitpid(server_pid, &server_status, 0);
-            check(client_pid > 0 && WIFEXITED(client_status) && WEXITSTATUS(client_status) == 0,
-                  "requesting process authenticates target and receives encrypted response");
-            check(WIFEXITED(server_status) && WEXITSTATUS(server_status) == 0,
+            const bool client_finished = client_pid > 0 &&
+                wait_for_process(client_pid, std::chrono::seconds(20), client_status);
+            if (client_pid > 0)
+                check(client_finished && WIFEXITED(client_status) && WEXITSTATUS(client_status) == 0,
+                      "requesting process authenticates target and receives encrypted response");
+
+            const bool server_finished = wait_for_process(
+                server_pid, std::chrono::seconds(20), server_status);
+            check(server_finished && WIFEXITED(server_status) && WEXITSTATUS(server_status) == 0,
                   "target process authenticates requester, handles frame, and cleans up");
         }
     }
