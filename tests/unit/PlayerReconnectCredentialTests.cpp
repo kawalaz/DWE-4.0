@@ -1,4 +1,5 @@
 #include "dwe/world/PlayerReconnectCredential.h"
+#include "dwe/world/PlayerReconnectWorldThreadAdmission.h"
 
 #include <iostream>
 
