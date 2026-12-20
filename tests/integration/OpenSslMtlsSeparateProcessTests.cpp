@@ -115,7 +115,8 @@ OpenSslMtlsControlPlaneLimits test_limits() {
 int run_server(const char* ca, const char* cert, const char* key,
                const char* port_file, bool rotate_server_context = true,
                std::size_t client_count = 2,
-               bool expect_replacement = true) {
+               bool expect_replacement = true,
+               bool abort_first_peer = false) {
     const auto configure_server = [&](SSL_CTX* context) {
         OpenSslMtlsConfig config;
         config.certificate_chain_file = cert;
@@ -157,6 +158,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
     bool rotation_requested = false;
+    bool abrupt_disconnect_requested = false;
     std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     const auto contains_session = [](const auto& sessions, dwe::core::SessionId session) {
@@ -187,6 +189,10 @@ int run_server(const char* ca, const char* cert, const char* key,
         if (!service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
             return false;
+        if (abort_first_peer && !abrupt_disconnect_requested) {
+            if (!service.abort_inbound_peer(ServerID{11})) return false;
+            abrupt_disconnect_requested = true;
+        }
         if (rotate_server_context && !rotation_requested) {
             SSL_CTX* replacement = SSL_CTX_new(TLS_server_method());
             if (!replacement || !configure_server(replacement)) {
@@ -404,6 +410,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
     std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
     bool stable_peer_disconnected = false;
+    bool failed_peer_disconnected = false;
     bool retry_reset = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
 
@@ -450,7 +457,9 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
                     peer->original = event.session;
                     peer->original_authenticated = true;
                 } else if (event.session != peer->original) {
-                    if (peer->retirement_started != 1)
+                    if (reconnect_one_peer
+                            ? !failed_peer_disconnected
+                            : peer->retirement_started != 1)
                         retirement_preceded_reauthentication = false;
                     if (peer->replacement_authenticated) {
                         service.stop();
@@ -465,6 +474,10 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             } else if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected &&
                        peer->server == ServerID{12} && event.session == peer->original) {
                 stable_peer_disconnected = true;
+            } else if (event.kind == ControlPlaneServiceEventKind::PeerDisconnected &&
+                       reconnect_one_peer && peer->server == ServerID{10} &&
+                       event.session == peer->original) {
+                failed_peer_disconnected = true;
             } else if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
                        event.frame.kind == ServerControlFrameKind::Status &&
                        event.frame.payload ==
@@ -488,11 +501,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
         if (!rotation_requested && peers[0].original_pongs == 1 &&
             peers[1].original_pongs == 1) {
             if (reconnect_one_peer) {
-                rotation_requested = service.retire_peer(ServerID{10});
-                if (!rotation_requested) {
-                    service.stop();
-                    return 49;
-                }
+                rotation_requested = failed_peer_disconnected;
             } else {
             SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
             if (!replacement || !configure_client(replacement)) {
@@ -542,9 +551,10 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
             peers[0].replacement_pongs == 1 &&
             (reconnect_one_peer ? peers[1].replacement_pongs == 0
                                 : peers[1].replacement_pongs == 1) &&
-            peers[0].retirement_started == 1 &&
+            peers[0].retirement_started == (reconnect_one_peer ? 0u : 1u) &&
             peers[1].retirement_started == (reconnect_one_peer ? 0u : 1u) &&
-            (!reconnect_one_peer || (!stable_peer_disconnected && retry_reset)) &&
+            (!reconnect_one_peer ||
+             (failed_peer_disconnected && !stable_peer_disconnected && retry_reset)) &&
             service_health.desired_peers == 2 &&
             service_health.active_desired_peers == 2 &&
             retirement_preceded_reauthentication;
@@ -563,6 +573,7 @@ int run_client_multi_peer(const char* ca, const char* cert, const char* key,
               << " peer10_retirements=" << peers[0].retirement_started
               << " peer12_retirements=" << peers[1].retirement_started
               << " stable_peer_disconnected=" << stable_peer_disconnected
+              << " failed_peer_disconnected=" << failed_peer_disconnected
               << " retry_reset=" << retry_reset
               << " pongs10=" << peers[0].original_pongs << "/"
               << peers[0].replacement_pongs
@@ -901,6 +912,8 @@ int main(int argc, char** argv) {
         return run_server(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 6 && std::string(argv[1]) == "--server-single")
         return run_server(argv[2], argv[3], argv[4], argv[5], false, 1);
+    if (argc == 6 && std::string(argv[1]) == "--server-abort")
+        return run_server(argv[2], argv[3], argv[4], argv[5], false, 1, true, true);
     if (argc == 6 && std::string(argv[1]) == "--server-stable")
         return run_server(argv[2], argv[3], argv[4], argv[5], false, 1, false);
     if (argc == 7 && std::string(argv[1]) == "--client-multi")
@@ -1117,7 +1130,7 @@ int main(int argc, char** argv) {
         const auto reconnect_second_port_file =
             temp / ("dwe-process-peer-12-reconnect-port-" + suffix + ".txt");
         ChildProcess reconnect_first_server = spawn(executable, {
-            "--server-single", ca_path.string(), server_cert.string(),
+            "--server-abort", ca_path.string(), server_cert.string(),
             server_key.string(), reconnect_first_port_file.string()});
         ChildProcess stable_second_server = spawn(executable, {
             "--server-stable", ca_path.string(), second_client_cert.string(),

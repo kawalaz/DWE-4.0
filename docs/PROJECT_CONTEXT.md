@@ -1708,3 +1708,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Corrected the stable-target server's expected final registry size: in the no-replacement scenario, the client closes its one stable session during normal shutdown, so the registry must be empty rather than retain one peer. The server loop now waits for that expected empty state instead of timing out.
 - Added bounded peer-health details to client connect-failure diagnostics (retry count, disconnect count, connect-failure count, and last failure message) so any remaining reconnect failure identifies the service state.
 - This is a test-harness correction/diagnostic change, not a claim that the reconnect regression now passes. Exact-head Linux/Windows mTLS CI is required. No local build was run; no PR/merge and `master` remains untouched.
+
+
+### Abrupt inbound transport-loss reconnect coverage (2026-12-20)
+- Added `ControlPlaneService::abort_inbound_peer(ServerID)`, a worker-serialized operation that force-closes one authenticated inbound session without TLS `close_notify`, clears heartbeat/inbound-retirement tracking, and emits `PeerDisconnected` classified as `TransportClosed`.
+- Updated the isolated two-desired-peer integration scenario: the target for client `ServerID 10` now force-closes the first authenticated inbound transport after its application exchange. The client must observe the unexpected disconnect, automatically redial and authenticate a distinct replacement session, and complete a second exchange.
+- The independent `ServerID 12` connection remains the control peer and must not disconnect or reauthenticate. This scenario no longer calls `retire_peer()`; it does not mistake graceful retirement for abrupt transport loss.
+- This is a deterministic forced socket close at the remote service boundary, not a process crash or packet-loss simulation. Exact-head Linux/Windows mTLS CI is required; no local build was run. No PR/merge; `master` remains untouched.

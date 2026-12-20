@@ -159,6 +159,8 @@ public:
     // with bounded TLS close_notify and the desired peer reconnect policy will redial it.
     // Completion is reported as PeerRetired; initiation as PeerRetirementStarted.
     bool retire_peer(ServerID server);
+    // Force-closes one authenticated inbound peer without TLS close_notify.
+    bool abort_inbound_peer(ServerID server);
     // Queues a TLS context swap on the I/O owner thread. The service retains
     // references immediately, so callers may release their refs after this returns.
     // true means accepted; completion is TlsContextsRotated or CommandRejected.
@@ -202,6 +204,7 @@ private:
     };
     struct RemovePeerCommand { ServerID server{}; };
     struct RetirePeerCommand { ServerID server{}; };
+    struct AbortInboundPeerCommand { ServerID server{}; };
     struct PendingTlsRetirement {
         dwe::core::SessionId session{0};
         std::chrono::steady_clock::time_point deadline{};
@@ -232,7 +235,7 @@ private:
         }
     };
     using Command = std::variant<ConnectCommand, QueueCommand, RemovePeerCommand,
-                                 RetirePeerCommand, RotateContextsCommand>;
+                                 RetirePeerCommand, AbortInboundPeerCommand, RotateContextsCommand>;
 
     void run() noexcept;
     bool push_command(Command command);
