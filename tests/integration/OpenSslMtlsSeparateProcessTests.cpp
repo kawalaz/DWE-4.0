@@ -255,7 +255,8 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool server_retirement_observed = false;
     bool retirement_preceded_reauthentication = false;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
-    while (std::chrono::steady_clock::now() < stop && !replacement_authenticated) {
+    while (std::chrono::steady_clock::now() < stop &&
+           (!replacement_authenticated || pong_count < 2)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerConnectFailed) {
                 service.stop();
@@ -308,7 +309,7 @@ int run_client(const char* ca, const char* cert, const char* key,
     }
 
     const bool success = first_authenticated && first_ping_sent &&
-        pong_count >= 1 && server_retirement_observed &&
+        pong_count >= 2 && server_retirement_observed &&
         retirement_preceded_reauthentication &&
         replacement_authenticated &&
         replacement_session != first_session && replacement_ping_sent;
