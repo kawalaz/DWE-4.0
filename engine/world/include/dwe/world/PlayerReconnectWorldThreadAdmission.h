@@ -101,13 +101,12 @@ public:
             return PlayerReconnectAdmissionStatus::RouteChanged;
 
         PlayerReconnectAdmissionStatus result = PlayerReconnectAdmissionStatus::AuthorityLost;
-        const bool committed = admission_.commit_if_authoritative(
+        admission_.commit_if_authoritative(
             request.region, local_server_, request.ownership_epoch,
             [&](RegionID, ServerID, std::uint64_t) {
                 result = admit_under_current_lease(request, deadline, now);
                 return result == PlayerReconnectAdmissionStatus::Accepted;
             });
-        (void)committed;
         return result;
     }
 
