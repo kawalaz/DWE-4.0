@@ -1339,3 +1339,19 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Relevant source/test commits: `e7b5d1f0519329ee58f17c4e0b9808c79309eb98` and `4dd092bc0e5c82f0548cc9468582d3487f178725`; architecture documentation updated in `4e25ed895ada1cdb15f734ad41ca06935bc9e833`.
 - A tool-call mistake briefly created a commit on `master`; the master ref was immediately restored with a force-with-lease to its exact prior SHA `99c5bc7713e5ef9aa064345d00d0015f0228f35c`. A live branch read confirmed that exact master SHA. No dispatcher source remains on master.
 - Re-check the live feature branch tip and its exact-head CI. CI for the new dispatcher is still pending; no local build was run.
+
+
+---
+
+## 2026-12-20 — World-thread player reconnect admission
+
+- Added `engine/world/include/dwe/world/PlayerReconnectWorldThreadAdmission.h`.
+- The handler runs on the serialized world/simulation thread and re-resolves PlayerId -> region -> current owner/epoch rather than trusting the plan captured by the control-plane consumer. It enforces the request deadline and calls `RegionRoutingAdmissionGate::commit_if_authoritative` immediately before provisioning.
+- A required host `ProvisionFn` independently validates delegated end-player authorization and provides a fresh authenticated gameplay SessionId, unique ClientID, position and view distance. The server-to-server mTLS control SessionId is explicitly never used as a gameplay session.
+- Successful admission registers the gameplay client with `ReplicationSessionCoordinator`, sets region/epoch scope before publication, binds `RegionReplicationInterestRegistry`, and sends a fresh snapshot. Partial transport acceptance retains the coordinator's exact pending batch for `flush_pending()`; deltas remain gated until application ACK. Zero-chunk snapshot preparation failure rolls back registration and the provisioned gameplay session.
+- The handler tracks active stable PlayerIds, rejects duplicate admission, bounds active entries, and provides a world-thread disconnect cleanup path that removes interest and replication ACK/session state.
+- Extended `tests/integration/ReplicationTransportTests.cpp` to exercise expiry, stale epoch, delegated PlayerId mismatch, successful admission, duplicate-active rejection, fresh snapshot/ACK and cleanup over authenticated UDP loopback.
+- Updated `docs/architecture/world-replication.md`.
+- Important boundary: this is local-owner admission orchestration, not a complete cross-server reconnect. DWRC v1 currently carries PlayerId but no signed end-player credential or gameplay transport handoff. Production remote-owner reconnect still requires a trusted delegated identity assertion and real gameplay-session redirect/proxy path. Durable multi-process admission must atomically fence writes by ownership epoch.
+- Commits: `263d4dd7a64efaad95ed2972ad8a7f7886f15a8f` (handler), `ba0b2ae539b49d6cadd5545d2de7264d9f9d6630` (loopback integration), `a22f8fa7da8a6556ea0458695ab7ba5306496cf8` and `cafde6732af4a3dfdeccee99fb7f00c114e835ef` (hardening), `5a7ba2d1fbbef378c6f0ab214d7cb8fda3ffaa67` (expiry/duplicate tests), `3a8da1f89138f2f93d321a794d7c3a861c547db7` (architecture docs).
+- CI for the live branch tip must be checked before this milestone is called verified. No local build was run. No PR or merge was created; `master` remains untouched.
