@@ -1526,3 +1526,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added deterministic concurrency coverage: pause the first enqueue callback, prove a duplicate is rejected, admit a second unique request only within the remaining capacity, reject a third request while one slot is in flight, and prove callback re-entry into read-only dispatcher counters does not deadlock.
 - This change removes the dispatcher mutex from the potentially slow enqueue callback only. Resolver/verifier and outbound send callbacks still execute under the dispatcher lock and remain follow-up work; enqueue exceptions are rolled back and rethrown.
 - Exact-head CI is required; no local build was run. No PR or merge; master remains untouched.
+
+
+### Reconnect dispatcher outbound callback lock boundary — 2026-12-20
+- Changed rejection response sends to release state_mutex_ while invoking the adapter transport queue callback, then reacquire it before returning to the serialized receive path.
+- Changed world-thread respond() to validate the peer binding and remembered request under the mutex, construct an immutable response snapshot, then send after releasing the mutex.
+- The adapter still rechecks the currently authenticated live peer immediately before queueing. This reduces lock contention and allows transport callbacks to safely inspect dispatcher counters; it does not make callbacks re-entrant into arbitrary dispatcher mutations a supported contract.
+- Unit coverage now has the outbound queue callback call bound_peers() and remembered_requests() for both rejection and accepted response paths, proving those callbacks are not invoked under state_mutex_.
+- Resolver and credential verifier callbacks remain under the receive lock; they require a separate reservation/validation design before being moved.
+- Exact-head CI required; no local build run. No PR or merge; master untouched.

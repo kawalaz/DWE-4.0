@@ -83,9 +83,16 @@ int main() {
     TestCredentialVerifier credential_verifier;
     std::vector<PlayerReconnectPlan> plans;
     bool allow_enqueue = true;
+    std::atomic<bool> outbound_callback_reentered{false};
+    PlayerReconnectControlPlaneDispatcher* dispatcher_ptr = nullptr;
     PlayerReconnectControlPlaneDispatcher dispatcher(
         {2}, identities,
         [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            if (dispatcher_ptr) {
+                (void)dispatcher_ptr->bound_peers();
+                (void)dispatcher_ptr->remembered_requests();
+                outbound_callback_reentered.store(true, std::memory_order_relaxed);
+            }
             std::lock_guard lock(outbound_mutex);
             outbound.emplace_back(session, std::move(frame));
             return true;
@@ -102,6 +109,7 @@ int main() {
             plans.push_back(plan);
             return true;
         });
+    dispatcher_ptr = &dispatcher;
 
     const auto now = std::chrono::steady_clock::time_point{} + std::chrono::seconds(10);
     ControlPlaneServiceEvent authenticated;
@@ -166,7 +174,8 @@ int main() {
           queued.size() == 1 && queued.front().player == 9001,
           "same requester and request ID cannot be replayed with a different player claim");
     received.frame = frame;
-    check(outbound.size() == 1, "duplicate receives a protocol response");
+    check(outbound.size() == 1 && outbound_callback_reentered.load(std::memory_order_relaxed),
+          "outbound callback runs without dispatcher state mutex held");
     PlayerReconnectControlMessage response;
     check(outbound.size() == 1 &&
           PlayerReconnectControlCodec::decode(outbound.back().second.payload, response) &&
@@ -178,8 +187,10 @@ int main() {
     fabricated.request_id = 9999;
     check(!dispatcher.respond(77, fabricated, PlayerReconnectControlKind::Accepted),
           "cannot respond for a request that was never admitted");
-    check(dispatcher.respond(77, request, PlayerReconnectControlKind::Accepted),
-          "world thread can send accepted response after actual admission");
+    outbound_callback_reentered.store(false, std::memory_order_relaxed);
+    check(dispatcher.respond(77, request, PlayerReconnectControlKind::Accepted) &&
+          outbound_callback_reentered.load(std::memory_order_relaxed),
+          "world-thread response callback runs outside dispatcher state mutex");
     check(outbound.size() == 2 &&
           PlayerReconnectControlCodec::decode(outbound.back().second.payload, response) &&
           response.kind == PlayerReconnectControlKind::Accepted &&

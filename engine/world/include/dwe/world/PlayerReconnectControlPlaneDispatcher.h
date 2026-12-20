@@ -101,7 +101,7 @@ public:
                  const PlayerReconnectControlMessage& request,
                  PlayerReconnectControlKind response,
                  std::uint8_t reason = 0) const {
-        std::lock_guard lock(state_mutex_);
+        std::unique_lock lock(state_mutex_);
         if (request.kind != PlayerReconnectControlKind::Request ||
             (response != PlayerReconnectControlKind::Accepted &&
              response != PlayerReconnectControlKind::Rejected &&
@@ -121,6 +121,7 @@ public:
         PlayerReconnectControlMessage message = request;
         message.kind = response;
         message.reason = reason;
+        lock.unlock();
         return adapter_.send(session, message);
     }
 
@@ -187,11 +188,15 @@ private:
     }
 
     PlayerReconnectDispatchResult reject(
-        dwe::core::SessionId session, const PlayerReconnectControlMessage& request,
+        std::unique_lock<std::mutex>& lock, dwe::core::SessionId session,
+        const PlayerReconnectControlMessage& request,
         PlayerReconnectControlKind kind, PlayerReconnectRejectReason reason,
         PlayerReconnectDispatchResult result) const {
-        (void)adapter_.send(session, response_message(request, kind,
-            static_cast<std::uint8_t>(reason)));
+        const auto message = response_message(request, kind,
+            static_cast<std::uint8_t>(reason));
+        lock.unlock();
+        (void)adapter_.send(session, message);
+        lock.lock();
         return result;
     }
 
@@ -237,12 +242,12 @@ private:
 
         const RequestKey key{request.requester.value, request.request_id};
         if (seen_requests_.contains(key) || in_flight_requests_.contains(key))
-            return reject(session, request, PlayerReconnectControlKind::Rejected,
+            return reject(lock, session, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::Replay,
                           PlayerReconnectDispatchResult::DuplicateRejected);
         if (seen_requests_.size() + in_flight_requests_.size() >=
             limits_.max_pending_requests)
-            return reject(session, request, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
@@ -252,25 +257,25 @@ private:
             plan.status == PlayerReconnectStatus::RoutingNotReady ||
             plan.status == PlayerReconnectStatus::RouteMissing ||
             plan.status == PlayerReconnectStatus::LocalAdmissionDenied)
-            return reject(session, request, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::RegionTransition,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.status == PlayerReconnectStatus::AssignmentMissing ||
             plan.status == PlayerReconnectStatus::InvalidPlayer)
-            return reject(session, request, PlayerReconnectControlKind::Rejected,
+            return reject(lock, session, PlayerReconnectControlKind::Rejected,
                           PlayerReconnectRejectReason::InvalidAssignment,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.status != PlayerReconnectStatus::LocalAuthority ||
             plan.owner != local_server_)
-            return reject(session, request, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::NotCurrentOwner,
                           PlayerReconnectDispatchResult::RequestRejected);
 
         if (plan.region != request.region ||
             plan.ownership_epoch != request.ownership_epoch)
-            return reject(session, request, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::StaleRoute,
                           PlayerReconnectDispatchResult::RequestRejected);
 
@@ -302,7 +307,7 @@ private:
             return PlayerReconnectDispatchResult::RequestRejected;
         in_flight_requests_.erase(pending);
         if (!enqueued)
-            return reject(session, request, PlayerReconnectControlKind::Retry,
+            return reject(lock, session, PlayerReconnectControlKind::Retry,
                           PlayerReconnectRejectReason::QueueFull,
                           PlayerReconnectDispatchResult::CapacityRejected);
 
