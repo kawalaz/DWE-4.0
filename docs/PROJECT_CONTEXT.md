@@ -1450,3 +1450,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Replaced the Windows success-only skip with a CreateProcessW launcher, correctly quoted command-line arguments, bounded process wait and forced termination on timeout. This path remains opt-in and still needs an actual Windows+OpenSSL CI execution before it is considered verified.
 - Current source commit: `c08f5f3d37a00fa14e6934ca6166389f78eae90c`. The CMake opt-in gate remains OFF by default; source is preserved.
 - CI for current HEAD: workflow run `50620080757` is `queued` at last check. Do not claim a pass until that exact-head run completes. No local build was run. No PR/merge; `master` remains untouched.
+
+
+### Dedicated mTLS process-test CI coverage — 2026-12-20
+- The experimental separate-process test remains OFF in ordinary builds, but the dedicated OpenSSL mTLS CI jobs now explicitly enable it.
+- Linux mTLS CI configures with `DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON`, so POSIX process timeout/reaping and real process-to-process TLS are exercised.
+- Added a Windows OpenSSL mTLS job using vcpkg; it explicitly enables the test to compile and exercise the new `CreateProcessW` launcher rather than silently reporting a skip.
+- Workflow change commit: `4a2e4ef7607fa929c4a7319af0bfaec5c193e9bb`. Exact-head CI is queued/running and must be inspected before treating either platform as verified. No local build was run. No PR/merge; `master` remains untouched.
