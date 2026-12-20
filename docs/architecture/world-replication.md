@@ -777,3 +777,17 @@ still needs dedicated tests for queue-time expiry, expiry during provisioning, c
 mismatch and key revocation, plus a two-server end-to-end test. No production Ed25519
 verifier/key registry, durable shared authority backend or gameplay redirect/proxy is
 provided by this interface.
+
+## Signed DWRC v2 reconnect origin
+
+The origin-side `PlayerReconnectControlPlaneV2Adapter` binds each outbound request
+to the currently authenticated mTLS peer, constructs the exact delegated credential
+claims (issuer, key ID, player, target audience, requester, region, request ID and
+ownership epoch), applies a bounded validity lifetime, and delegates signing to the
+host-provided `IPlayerReconnectCredentialSigner`. Only a successfully signed,
+strictly bounded DWRC v2 frame is queued. A missing/stale peer, target mismatch,
+invalid policy or timestamp, signer failure, or codec rejection fails closed without
+queueing. The signer is a protected-key integration seam; this repository does not
+claim to implement production Ed25519 key custody or signing. Existing v1 adapter
+behavior remains available for legacy response messages; it must not be used as a
+fallback for v2 request failures. Unit coverage uses a deterministic fake signer.
