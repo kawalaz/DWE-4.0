@@ -148,11 +148,10 @@ private:
     PlayerReconnectDispatchResult unbind(dwe::core::SessionId session) {
         const auto found = peers_.find(session);
         if (found == peers_.end()) return PlayerReconnectDispatchResult::Ignored;
-        const auto server = found->second;
         peers_.erase(found);
-        for (auto it = seen_requests_.begin(); it != seen_requests_.end();) {
-            it = it->first.first == server ? seen_requests_.erase(it) : std::next(it);
-        }
+        // Keep deduplication entries across transport-session retirement. The key is
+        // the authenticated requester identity, not the ephemeral SessionId, so a
+        // reconnecting peer cannot replay a recently admitted request on a new session.
         return PlayerReconnectDispatchResult::PeerUnbound;
     }
 
