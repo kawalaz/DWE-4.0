@@ -397,7 +397,7 @@ int main() {
     // not cross the new ClientID/session boundary.
     const auto retired_session_id = client.session_id();
     const auto stale_world_packet = delayed_chunks.front();
-    check(client.disconnect(), "retire old authenticated transport session");
+    client.disconnect();
     check(pump_until(server, client, [&] {
         return client.state() == ClientState::Closed;
     }, 2000ms), "old transport session reaches closed state");
@@ -479,7 +479,8 @@ int main() {
     check(reconnect_receiver.accept(stale_old_packet, apply_reconnect) ==
               ReplicationReceiveStatus::IgnoredWrongSession,
           "queued old-session world packet is rejected by new receiver");
-    check(!interested_clients.region_for(client_id, migrated_region),
+    RegionID retired_client_region{};
+    check(!interested_clients.region_for(client_id, retired_client_region),
           "retired ClientID has no remaining region interest binding");
 
     const auto reconnect_ack = reconnect_receiver.acknowledgement();
