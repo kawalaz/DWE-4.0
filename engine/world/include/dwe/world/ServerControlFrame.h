@@ -14,7 +14,8 @@ namespace dwe::world {
 enum class ServerControlFrameKind : std::uint8_t {
     Heartbeat = 1,
     Handoff = 2,
-    Status = 3
+    Status = 3,
+    Reconnect = 4
 };
 
 struct ServerControlFrame {
@@ -46,7 +47,7 @@ inline std::uint32_t get_u32(std::span<const std::uint8_t> bytes, std::size_t of
 }
 inline bool valid_kind(std::uint8_t raw) {
     return raw >= static_cast<std::uint8_t>(ServerControlFrameKind::Heartbeat) &&
-           raw <= static_cast<std::uint8_t>(ServerControlFrameKind::Status);
+           raw <= static_cast<std::uint8_t>(ServerControlFrameKind::Reconnect);
 }
 } // namespace server_control_frame_detail
 
