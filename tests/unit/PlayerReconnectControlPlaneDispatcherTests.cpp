@@ -4,6 +4,7 @@
 #include <iostream>
 #include <functional>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -552,6 +553,7 @@ int main() {
     PlayerReconnectControlPlaneDispatcher* resolver_dispatcher_ptr = nullptr;
     std::atomic<bool> resolver_reentered{false}, pause_resolver{false};
     std::atomic<bool> resolver_entered{false}, release_resolver{false};
+    std::atomic<bool> throw_from_resolver{false};
     std::atomic<int> resolver_enqueues{0};
     PlayerReconnectControlPlaneDispatcher resolver_dispatcher(
         {2}, resolver_identities,
@@ -568,6 +570,8 @@ int main() {
         (void)resolver_dispatcher_ptr->bound_peers();
         (void)resolver_dispatcher_ptr->remembered_requests();
         resolver_reentered.store(true, std::memory_order_relaxed);
+        if (throw_from_resolver.load(std::memory_order_acquire))
+            throw std::runtime_error("injected resolver failure");
         if (pause_resolver.load(std::memory_order_acquire)) {
             resolver_entered.store(true, std::memory_order_release);
             while (!release_resolver.load(std::memory_order_acquire))
@@ -612,6 +616,56 @@ int main() {
               PlayerReconnectDispatchResult::RequestRejected &&
           resolver_enqueues.load(std::memory_order_relaxed) == 0,
           "resolver re-entry is safe and stale routing result cannot enqueue after disconnect");
+
+    // Expiry while resolve() is paused must invalidate the reservation just like
+    // expiry during credential verification; the authenticated peer remains bound.
+    check(resolver_dispatcher.consume(resolver_peer_up, now + std::chrono::seconds(1)) ==
+              PlayerReconnectDispatchResult::PeerBound,
+          "resolver peer can rebind after disconnect race");
+    auto expiring_resolver_request = resolver_request;
+    expiring_resolver_request.request_id = 9902;
+    received.frame = make_v2_frame(expiring_resolver_request);
+    resolver_entered.store(false, std::memory_order_release);
+    release_resolver.store(false, std::memory_order_release);
+    pause_resolver.store(true, std::memory_order_release);
+    std::atomic<PlayerReconnectDispatchResult> expiring_resolver_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread expiring_resolver_thread([&] {
+        expiring_resolver_result.store(
+            resolver_dispatcher.consume(received, now + std::chrono::seconds(2)),
+            std::memory_order_release);
+    });
+    while (!resolver_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    (void)resolver_dispatcher.expire(now + std::chrono::seconds(33));
+    release_resolver.store(true, std::memory_order_release);
+    expiring_resolver_thread.join();
+    pause_resolver.store(false, std::memory_order_release);
+    check(expiring_resolver_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::RequestRejected &&
+          resolver_dispatcher.bound_peers() == 1 &&
+          resolver_enqueues.load(std::memory_order_relaxed) == 0,
+          "expired in-flight resolver cannot enqueue and does not unbind its peer");
+
+    // Resolver exceptions propagate but release only their own reservation, allowing
+    // a retry with the same request ID after the resolver recovers.
+    auto throwing_resolver_request = resolver_request;
+    throwing_resolver_request.request_id = 9903;
+    received.frame = make_v2_frame(throwing_resolver_request);
+    throw_from_resolver.store(true, std::memory_order_release);
+    bool resolver_exception_propagated = false;
+    try {
+        (void)resolver_dispatcher.consume(received, now + std::chrono::seconds(3));
+    } catch (const std::runtime_error&) {
+        resolver_exception_propagated = true;
+    }
+    throw_from_resolver.store(false, std::memory_order_release);
+    check(resolver_exception_propagated,
+          "resolver exception propagates to the caller");
+    check(resolver_dispatcher.consume(received, now + std::chrono::seconds(4)) ==
+              PlayerReconnectDispatchResult::RequestQueued &&
+          resolver_enqueues.load(std::memory_order_relaxed) == 1,
+          "resolver exception rolls back its reservation so the request can retry");
 
 
     if (failures) std::cerr << failures << " failure(s)\n";

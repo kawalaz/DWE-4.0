@@ -1564,3 +1564,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a paused/re-entrant resolver test: read-only counters are queried during resolution, duplicate request is rejected, disconnect succeeds, and the stale result cannot enqueue.
 - The resolver mutex does not replace the host's requirement to serialize all external operations on shared routing stores; host-side migration/bootstrap/assignment operations must continue to obey their documented owner-thread synchronization contract.
 - No local build was run. Exact-head CI is required; no PR/merge and master remains untouched.
+
+
+### Reconnect resolver expiry and exception recovery coverage — 2026-12-20
+- Added deterministic coverage for expiry while the resolver callback is paused. The callback result is discarded after its in-flight reservation is expired, and the authenticated peer remains bound.
+- Added resolver-exception coverage: the exception propagates, only the matching reservation is rolled back, and the same request ID can be retried successfully after the resolver recovers.
+- These tests complement disconnect-during-resolve and duplicate-during-resolve coverage. Exact-head CI is required; no local build was run. No PR/merge; master remains untouched.
