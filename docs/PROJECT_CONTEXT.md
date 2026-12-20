@@ -1217,3 +1217,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated the authenticated loopback handoff integration fixture to enumerate the interested session through this registry and invoke the real `ReplicationSessionCoordinator::set_client_scope()` callback before target activation.
 - This is an in-memory bounded host helper, not a durable/distributed subscription store. The host still owns authenticated session lifecycle, serialized mutation, reconnect restoration, and production wiring. No local build was run; exact-HEAD CI is pending.
 - Changes remain on `feature/mtls-control-plane-service`; no PR or merge was created and `master` remains untouched.
+
+
+## 2026-12-20 update — stable player-region assignment contract
+
+- Added `PlayerRegionAssignmentStore.h`, keyed by authenticated `dwe::network::PlayerId` rather than ephemeral `ClientID`/`SessionId`. It provides idempotent assignment, compare-and-move, compare-and-unassign, reverse lookup and bounded keyset pagination by region.
+- Added a bounded deterministic in-memory reference implementation and unit tests for reconnect-stable identity lookup, conflicts, capacity, sorted pagination, compare-and-move, unassign and reverse-index consistency.
+- Reconnect design: load the player's region assignment by stable PlayerId, then resolve current owner/epoch from `IRegionAuthorityStore`; never persist or trust a cached server owner/epoch in this assignment mapping. A production backend must transactionally maintain both player and region indexes.
+- Important limitation: the in-memory implementation is not durable and no production SQL/shared backend is included. This commit establishes the backend contract and deterministic reference behavior only; durable restart recovery still requires a real backend implementation.
+- No local build was run. Exact-head GitHub Actions CI is required. Branch remains `feature/mtls-control-plane-service`; no PR or merge; `master` untouched.
