@@ -112,7 +112,8 @@ OpenSslMtlsControlPlaneLimits test_limits() {
 }
 
 int run_server(const char* ca, const char* cert, const char* key,
-               const char* port_file, bool rotate_server_context = true) {
+               const char* port_file, bool rotate_server_context = true,
+               std::size_t client_count = 2) {
     const auto configure_server = [&](SSL_CTX* context) {
         OpenSslMtlsConfig config;
         config.certificate_chain_file = cert;
@@ -145,7 +146,6 @@ int run_server(const char* ca, const char* cert, const char* key,
         port_out << port << std::endl;
     }
 
-    constexpr std::size_t client_count = 2;
     std::vector<std::pair<ServerID, dwe::core::SessionId>> original_sessions;
     std::vector<std::pair<ServerID, dwe::core::SessionId>> replacement_sessions;
     std::vector<dwe::core::SessionId> retirement_started_sessions;
@@ -332,6 +332,196 @@ int run_server(const char* ca, const char* cert, const char* key,
     service.stop();
     return success ? 0 : 19;
 }
+int run_client_multi_peer(const char* ca, const char* cert, const char* key,
+                           const char* first_port_file, const char* second_port_file) {
+    const auto read_port = [](const char* path) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::ifstream input(path);
+            unsigned value = 0;
+            if (input >> value && value > 0 && value <= 65535)
+                return static_cast<std::uint16_t>(value);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return std::uint16_t{0};
+    };
+    const auto first_port = read_port(first_port_file);
+    const auto second_port = read_port(second_port_file);
+    if (!first_port || !second_port || first_port == second_port) return 40;
+
+    const auto configure_client = [&](SSL_CTX* context) {
+        OpenSslMtlsConfig config;
+        config.certificate_chain_file = cert;
+        config.private_key_file = key;
+        config.trust_bundle_file = ca;
+        std::string error;
+        return OpenSslMtlsPeerRegistry::configure_client_context(context, config, &error);
+    };
+
+    SSL_CTX* context = SSL_CTX_new(TLS_client_method());
+    if (!context) return 41;
+    if (!configure_client(context)) {
+        SSL_CTX_free(context);
+        return 42;
+    }
+
+    OpenSslMtlsPeerRegistry registry(4);
+    const MtlsServerIdentityMap identities{
+        {"spiffe://dwe/server/10", ServerID{10}},
+        {"spiffe://dwe/server/12", ServerID{12}}};
+    auto manager = std::make_unique<OpenSslMtlsControlPlane>(
+        nullptr, context, registry, identities, test_limits());
+    SSL_CTX_free(context);
+
+    ControlPlaneServiceLimits service_limits;
+    service_limits.poll_interval = std::chrono::milliseconds(1);
+    service_limits.tls_rotation_grace_period = std::chrono::milliseconds(10);
+    ControlPlaneService service(std::move(manager), service_limits, test_limits());
+    if (!service.start()) return 43;
+    if (!service.connect_peer("127.0.0.1", first_port, ServerID{10}, "localhost") ||
+        !service.connect_peer("127.0.0.1", second_port, ServerID{12}, "localhost")) {
+        service.stop();
+        return 44;
+    }
+
+    struct PeerProgress {
+        ServerID server{};
+        dwe::core::SessionId original{0};
+        dwe::core::SessionId replacement{0};
+        bool original_authenticated{false};
+        bool replacement_authenticated{false};
+        bool original_ping_sent{false};
+        bool replacement_ping_sent{false};
+        std::size_t original_pongs{0};
+        std::size_t replacement_pongs{0};
+        std::size_t retirement_started{0};
+    };
+    PeerProgress peers[2]{{ServerID{10}}, {ServerID{12}}};
+    bool rotation_requested = false;
+    bool rotation_completed = false;
+    bool retirement_preceded_reauthentication = true;
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
+
+    while (std::chrono::steady_clock::now() < stop) {
+        for (const auto& event : service.drain_events(64)) {
+            if (event.kind == ControlPlaneServiceEventKind::PeerConnectFailed) {
+                std::cerr << "multi-peer client connect failed for ServerID "
+                          << event.server.value << ": " << event.message << '\n';
+                service.stop();
+                return 45;
+            }
+            if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
+                event.message.find("2 authenticated outbound session(s)") !=
+                    std::string::npos) {
+                rotation_completed = true;
+                continue;
+            }
+            auto peer = std::find_if(std::begin(peers), std::end(peers),
+                [&](const PeerProgress& value) { return value.server == event.server; });
+            if (peer == std::end(peers)) continue;
+
+            if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                if (event.session == 0 ||
+                    !service.authenticated_peer(event.session).has_value()) {
+                    service.stop();
+                    return 46;
+                }
+                if (!peer->original_authenticated) {
+                    peer->original = event.session;
+                    peer->original_authenticated = true;
+                } else if (event.session != peer->original) {
+                    if (peer->retirement_started != 1)
+                        retirement_preceded_reauthentication = false;
+                    if (peer->replacement_authenticated) {
+                        service.stop();
+                        return 47;
+                    }
+                    peer->replacement = event.session;
+                    peer->replacement_authenticated = true;
+                }
+            } else if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
+                       event.session == peer->original) {
+                ++peer->retirement_started;
+            } else if (event.kind == ControlPlaneServiceEventKind::FrameReceived &&
+                       event.frame.kind == ServerControlFrameKind::Status &&
+                       event.frame.payload ==
+                           std::vector<std::uint8_t>{0x50, 0x4f, 0x4e, 0x47}) {
+                if (event.session == peer->original) ++peer->original_pongs;
+                else if (event.session == peer->replacement) ++peer->replacement_pongs;
+            }
+        }
+
+        for (auto& peer : peers) {
+            if (peer.original_authenticated && !peer.original_ping_sent) {
+                peer.original_ping_sent = service.queue(peer.original, {
+                    ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
+                if (!peer.original_ping_sent) {
+                    service.stop();
+                    return 48;
+                }
+            }
+        }
+
+        if (!rotation_requested && peers[0].original_pongs == 1 &&
+            peers[1].original_pongs == 1) {
+            SSL_CTX* replacement = SSL_CTX_new(TLS_client_method());
+            if (!replacement || !configure_client(replacement)) {
+                SSL_CTX_free(replacement);
+                service.stop();
+                return 49;
+            }
+            rotation_requested = service.rotate_tls_contexts(nullptr, replacement);
+            SSL_CTX_free(replacement);
+            if (!rotation_requested) {
+                service.stop();
+                return 50;
+            }
+        }
+
+        for (auto& peer : peers) {
+            if (peer.replacement_authenticated && !peer.replacement_ping_sent) {
+                peer.replacement_ping_sent = service.queue(peer.replacement, {
+                    ServerControlFrameKind::Status, {0x50, 0x49, 0x4e, 0x47}});
+                if (!peer.replacement_ping_sent) {
+                    service.stop();
+                    return 51;
+                }
+            }
+        }
+
+        const bool complete = rotation_requested && rotation_completed &&
+            peers[0].original_authenticated && peers[1].original_authenticated &&
+            peers[0].replacement_authenticated && peers[1].replacement_authenticated &&
+            peers[0].original_ping_sent && peers[1].original_ping_sent &&
+            peers[0].replacement_ping_sent && peers[1].replacement_ping_sent &&
+            peers[0].original_pongs == 1 && peers[1].original_pongs == 1 &&
+            peers[0].replacement_pongs == 1 && peers[1].replacement_pongs == 1 &&
+            peers[0].retirement_started == 1 && peers[1].retirement_started == 1 &&
+            retirement_preceded_reauthentication;
+        if (complete) {
+            service.stop();
+            return registry.size() == 0 ? 0 : 52;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    std::cerr << "single-service multi-peer rotation diagnostics:"
+              << " peer10_auth=" << peers[0].original_authenticated
+              << " peer12_auth=" << peers[1].original_authenticated
+              << " peer10_reauth=" << peers[0].replacement_authenticated
+              << " peer12_reauth=" << peers[1].replacement_authenticated
+              << " peer10_retirements=" << peers[0].retirement_started
+              << " peer12_retirements=" << peers[1].retirement_started
+              << " pongs10=" << peers[0].original_pongs << "/"
+              << peers[0].replacement_pongs
+              << " pongs12=" << peers[1].original_pongs << "/"
+              << peers[1].replacement_pongs
+              << " rotation=" << rotation_requested << "/" << rotation_completed
+              << " ordered=" << retirement_preceded_reauthentication << '\n';
+    service.stop();
+    return 53;
+}
+
 int run_client(const char* ca, const char* cert, const char* key,
                 const char* port_file, bool rotate_client_context = false) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -656,6 +846,10 @@ bool process_succeeded(ProcessExitCode status) {
 int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--server")
         return run_server(argv[2], argv[3], argv[4], argv[5]);
+    if (argc == 6 && std::string(argv[1]) == "--server-single")
+        return run_server(argv[2], argv[3], argv[4], argv[5], false, 1);
+    if (argc == 7 && std::string(argv[1]) == "--client-multi")
+        return run_client_multi_peer(argv[2], argv[3], argv[4], argv[5], argv[6]);
     if (argc == 6 && std::string(argv[1]) == "--server-outbound")
         return run_server(argv[2], argv[3], argv[4], argv[5], false);
     if (argc == 6 && std::string(argv[1]) == "--client")
@@ -800,6 +994,46 @@ int main(int argc, char** argv) {
                   "target observes both outbound peers reconnect and exchange application frames");
         }
         std::filesystem::remove(outbound_port_file, ignored);
+        const auto first_peer_port_file =
+            temp / ("dwe-process-peer-10-port-" + suffix + ".txt");
+        const auto second_peer_port_file =
+            temp / ("dwe-process-peer-12-port-" + suffix + ".txt");
+        ChildProcess first_peer_server = spawn(executable, {
+            "--server-single", ca_path.string(), server_cert.string(),
+            server_key.string(), first_peer_port_file.string()});
+        ChildProcess second_peer_server = spawn(executable, {
+            "--server-single", ca_path.string(), second_client_cert.string(),
+            second_client_key.string(), second_peer_port_file.string()});
+        check(first_peer_server.valid(),
+              "spawn first distinct outbound target server identity");
+        check(second_peer_server.valid(),
+              "spawn second distinct outbound target server identity");
+        if (first_peer_server.valid() && second_peer_server.valid()) {
+            ChildProcess multi_peer_client = spawn(executable, {
+                "--client-multi", ca_path.string(), client_cert.string(),
+                client_key.string(), first_peer_port_file.string(),
+                second_peer_port_file.string()});
+            check(multi_peer_client.valid(),
+                  "spawn one client process managing two desired outbound peers");
+            ProcessExitCode client_status = 0;
+            ProcessExitCode first_server_status = 0;
+            ProcessExitCode second_server_status = 0;
+            const bool client_finished = multi_peer_client.valid() &&
+                wait_for_process(multi_peer_client, std::chrono::seconds(30), client_status);
+            if (multi_peer_client.valid())
+                check(client_finished && process_succeeded(client_status),
+                      "one ControlPlaneService rotates one client TLS context across both desired peers");
+            const bool first_server_finished = wait_for_process(
+                first_peer_server, std::chrono::seconds(30), first_server_status);
+            const bool second_server_finished = wait_for_process(
+                second_peer_server, std::chrono::seconds(30), second_server_status);
+            check(first_server_finished && process_succeeded(first_server_status),
+                  "first target observes old and replacement sessions and cleans up");
+            check(second_server_finished && process_succeeded(second_server_status),
+                  "second target observes old and replacement sessions and cleans up");
+        }
+        std::filesystem::remove(first_peer_port_file, ignored);
+        std::filesystem::remove(second_peer_port_file, ignored);
     }
     std::filesystem::remove(ca_path, ignored);
     std::filesystem::remove(server_cert, ignored);

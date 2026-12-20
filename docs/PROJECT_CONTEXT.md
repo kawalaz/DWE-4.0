@@ -1673,3 +1673,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 ### Next outbound TLS rotation coverage gap
 - Current outbound scenario runs two separate client service processes, each with one desired outbound peer. It verifies concurrent rotations across processes, but does not yet verify one client service rotating a context while managing multiple desired peers at once.
 - Next focused milestone: one outbound service with two distinct desired peer connections, rotate its client TLS context once, and assert one retirement/replacement per peer, exact per-session application exchanges, both desired bindings retained, and bounded cleanup. Keep the existing separate-process scenarios unchanged as regression coverage.
+
+
+### One outbound ControlPlaneService managing two desired peers (2026-12-20)
+- Added a third isolated scenario to `OpenSslMtlsSeparateProcessTests.cpp`: one client process owns one `ControlPlaneService` and registers two desired outbound peers with distinct `ServerID` values (10 and 12), each served by a separate target process with its own server certificate/SPIFFE identity.
+- The client uses one shared outbound TLS context, performs one client-context rotation after both original peers have exchanged application frames, and requires exactly one retirement-start event for each original session before either replacement is accepted.
+- The client requires distinct replacement sessions for both peers and exactly one application-frame response on each original and replacement session. Each target process independently verifies the old session disconnects, the replacement authenticates, and both application exchanges complete before shutdown.
+- The earlier inbound multi-client rotation and two-independent-outbound-client rotation scenarios remain in the executable as regression coverage.
+- This is implementation coverage only until exact-HEAD Linux/Windows mTLS CI passes. No local build was run. No PR or merge was created; `master` remains untouched.
