@@ -159,6 +159,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> ping_counts;
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
+    std::vector<dwe::core::SessionId> received_ping_sessions;
     bool rotation_requested = false;
     std::size_t rotation_completed_events = 0;
     bool retirement_preceded_reauthentication = true;
@@ -186,6 +187,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     };
     const auto process_ping = [&](dwe::core::SessionId session) {
         ++received_pings;
+        received_ping_sessions.push_back(session);
         increment_count(ping_counts, session);
         if (!service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
@@ -353,7 +355,11 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " rotation_completed_events=" << rotation_completed_events
                   << " retirement_preceded_reauthentication="
                   << retirement_preceded_reauthentication
-                  << " registry_size=" << registry.size() << '\n';
+                  << " registry_size=" << registry.size() << " ping_sessions=";
+        for (const auto session : received_ping_sessions) std::cerr << session << ',';
+        std::cerr << " aborted_sessions=";
+        for (const auto session : aborted_sessions) std::cerr << session << ',';
+        std::cerr << '\n';
     }
     service.stop();
     return success ? 0 : 19;
@@ -812,7 +818,14 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
               << " stable_peer12_clean=" << peer12_health_clean
               << " peer12_disconnect=" << unexpected_peer12_disconnect
               << " connect_failure=" << unexpected_connect_failure
-              << " peer12_pongs=" << stable_peer12_pongs << '\n';
+              << " peer12_pongs=" << stable_peer12_pongs
+              << " peer10_session_ids=";
+    for (const auto session : peer10_sessions) std::cerr << session << ',';
+    std::cerr << " pinged_session_ids=";
+    for (const auto session : pinged_sessions) std::cerr << session << ',';
+    std::cerr << " disconnected_session_ids=";
+    for (const auto session : peer10_disconnected) std::cerr << session << ',';
+    std::cerr << '\n';
     service.stop();
     return 71;
 }

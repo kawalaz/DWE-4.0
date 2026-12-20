@@ -1771,3 +1771,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The test now records every distinct replacement session when exercising inbound transport aborts, while retaining the single-replacement-per-peer behavior for TLS context rotation and graceful reconnect scenarios.
 - This is a test-harness accounting correction; production reconnect policy and service behavior are unchanged.
 - Linux and Windows mTLS separate-process CI must pass on the exact follow-up commit before treating the scenario as verified. No local build/test was run; no PR or merge; `master` remains untouched.
+
+### Repeated reconnect failure diagnostics (2026-12-20)
+- The first repeated-session accounting correction was insufficient: Linux and Windows mTLS integration runs still fail in the separate-process reconnect scenario.
+- Added failure-only session ID traces on both sides: server-observed ping sessions and aborted sessions, plus client-authenticated, pinged, and disconnected peer 10 sessions.
+- These traces are diagnostic only and do not weaken assertions or change production behavior. Use the next exact-head CI output to identify whether the missing transition is client ping dispatch, server frame receipt, or transport retirement.
+- No local build/test was run. No PR or merge; `master` remains untouched.
