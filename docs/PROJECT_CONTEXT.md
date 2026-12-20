@@ -1375,3 +1375,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Important: the credential is not yet transported in DWRC v1 and is not yet enforced by the dispatcher or world-thread admission. Next step is a versioned DWRC protocol extension with strict frame-size bounds, then verifier enforcement before enqueue/admission and two-server integration coverage. Existing DWRC v1 must not silently accept unsigned reconnects as production traffic.
 - No local build was run. CI for the new exact branch tip must be checked before calling this addition verified. No PR or merge was created; `master` was not changed.
 - Credential hardening: the signed claims also bind the authenticated requesting ServerID, preventing a valid assertion from being replayed by a different authenticated server. The canonical payload includes this field.
+
+## 2026-12-20 — DWRC v2 signed reconnect envelope
+
+- Added `engine/world/include/dwe/world/PlayerReconnectControlPlaneV2.h`: explicit DWRC v2 request-only envelope carrying key ID, nine signed claims and a 64-byte signature. Existing DWRC v1 codec remains unchanged.
+- V2 enforces exact frame length, default 512-byte maximum (configurable but never above channel payload maximum), key-ID policy bounds, reserved bytes, required IDs, request-only semantics and equality of all request routing/epoch fields with signed claims.
+- Added `tests/unit/PlayerReconnectControlPlaneV2Tests.cpp` and registered `dwe_player_reconnect_control_plane_v2_tests` in CMake. Tests cover round trip, version rejection, malformed key IDs, truncation, configured size bounds and claim mismatch. They do not perform cryptographic signature verification.
+- V2 is currently a codec boundary only. Dispatcher/admission still use the DWRC v1 path and do not yet enforce credentials. Do not enable unsigned v1 reconnects in production; next step is mandatory V2 verification in the dispatcher with explicit fail-closed handling and no downgrade.
+- CI #1122 passed on previous HEAD `0df865ed95bf607dd6d86b26ebf4527cbc157df0`; no local build was run for this new V2 change. No PR/merge; master remains untouched.
