@@ -99,6 +99,15 @@ public:
             reason > 7 ||
             (response == PlayerReconnectControlKind::Accepted && reason != 0))
             return false;
+        const auto peer = peers_.find(session);
+        const auto seen = seen_requests_.find(
+            RequestKey{request.requester.value, request.request_id});
+        if (peer == peers_.end() || peer->second != request.requester ||
+            seen == seen_requests_.end() ||
+            seen->second.player != request.player ||
+            seen->second.region != request.region ||
+            seen->second.epoch != request.ownership_epoch)
+            return false;
         PlayerReconnectControlMessage message = request;
         message.kind = response;
         message.reason = reason;
