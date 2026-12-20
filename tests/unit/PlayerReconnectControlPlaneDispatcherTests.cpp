@@ -326,6 +326,11 @@ int main() {
 
     // A small deduplication capacity must fail closed without evicting live keys.
     std::atomic<int> bounded_admissions{0};
+    std::atomic<bool> pause_first_enqueue{false};
+    std::atomic<bool> first_enqueue_entered{false};
+    std::atomic<bool> release_first_enqueue{false};
+    std::atomic<bool> enqueue_callback_reentered{false};
+    PlayerReconnectControlPlaneDispatcher* bounded_dispatcher_ptr = nullptr;
     PlayerReconnectDispatcherLimits bounded_limits;
     bounded_limits.max_peers = 1;
     bounded_limits.max_pending_requests = 2;
@@ -339,12 +344,24 @@ int main() {
         },
         resolver, credential_verifier, [] { return std::uint64_t{1010}; },
         [&](dwe::core::SessionId, ServerID,
-            const PlayerReconnectControlMessage&,
+            const PlayerReconnectControlMessage& callback_request,
             SignedPlayerReconnectCredential, const PlayerReconnectPlan&,
             std::chrono::steady_clock::time_point) {
+            if (bounded_dispatcher_ptr) {
+                (void)bounded_dispatcher_ptr->remembered_requests();
+                (void)bounded_dispatcher_ptr->bound_peers();
+                enqueue_callback_reentered.store(true, std::memory_order_relaxed);
+            }
+            if (pause_first_enqueue.load(std::memory_order_relaxed) &&
+                callback_request.request_id == 8801) {
+                first_enqueue_entered.store(true, std::memory_order_release);
+                while (!release_first_enqueue.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+            }
             bounded_admissions.fetch_add(1, std::memory_order_relaxed);
             return true;
         }, bounded_limits);
+    bounded_dispatcher_ptr = &bounded_dispatcher;
     check(bounded_dispatcher.consume(authenticated, now) ==
               PlayerReconnectDispatchResult::PeerBound,
           "bounded dispatcher binds peer within peer capacity");
@@ -361,24 +378,44 @@ int main() {
 
     auto bounded_one = request;
     bounded_one.request_id = 8801;
+    pause_first_enqueue.store(true, std::memory_order_relaxed);
+    auto first_received = received;
+    first_received.frame = make_v2_frame(bounded_one);
+    std::atomic<PlayerReconnectDispatchResult> first_result{
+        PlayerReconnectDispatchResult::Ignored};
+    std::thread first_enqueue_thread([&] {
+        first_result.store(bounded_dispatcher.consume(first_received, now),
+                           std::memory_order_release);
+    });
+    while (!first_enqueue_entered.load(std::memory_order_acquire))
+        std::this_thread::yield();
+
     received.frame = make_v2_frame(bounded_one);
     check(bounded_dispatcher.consume(received, now) ==
-              PlayerReconnectDispatchResult::RequestQueued,
-          "bounded dispatcher admits first unique request");
+              PlayerReconnectDispatchResult::DuplicateRejected,
+          "in-flight reservation rejects a concurrent duplicate");
     auto bounded_two = request;
     bounded_two.request_id = 8802;
     received.frame = make_v2_frame(bounded_two);
     check(bounded_dispatcher.consume(received, now) ==
               PlayerReconnectDispatchResult::RequestQueued,
-          "bounded dispatcher admits second unique request up to capacity");
+          "bounded dispatcher admits second unique request up to capacity while first enqueue is in flight");
     auto bounded_three = request;
     bounded_three.request_id = 8803;
     received.frame = make_v2_frame(bounded_three);
     check(bounded_dispatcher.consume(received, now) ==
               PlayerReconnectDispatchResult::CapacityRejected &&
+          bounded_dispatcher.remembered_requests() == 1 &&
+          bounded_admissions.load(std::memory_order_relaxed) == 1,
+          "in-flight reservations count against bounded deduplication capacity");
+    release_first_enqueue.store(true, std::memory_order_release);
+    first_enqueue_thread.join();
+    pause_first_enqueue.store(false, std::memory_order_relaxed);
+    check(first_result.load(std::memory_order_acquire) ==
+              PlayerReconnectDispatchResult::RequestQueued &&
           bounded_dispatcher.remembered_requests() == 2 &&
-          bounded_admissions.load(std::memory_order_relaxed) == 2,
-          "full deduplication capacity rejects new work without eviction");
+          enqueue_callback_reentered.load(std::memory_order_relaxed),
+          "enqueue callback runs outside the state mutex and commits its reservation");
     received.frame = make_v2_frame(bounded_one);
     check(bounded_dispatcher.consume(received, now) ==
               PlayerReconnectDispatchResult::DuplicateRejected &&

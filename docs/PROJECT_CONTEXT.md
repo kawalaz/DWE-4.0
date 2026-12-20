@@ -1518,3 +1518,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - With `max_peers=1`, a second independently authenticated server session is rejected while the first is bound. A disconnect releases the slot, after which the second authenticated peer can bind successfully.
 - This verifies deterministic capacity recovery through the peer lifecycle; it does not claim stress coverage for concurrent transport identity-source mutation.
 - Exact-head CI is required; no local build was run. No PR or merge; `master` remains untouched.
+
+
+### Reconnect dispatcher enqueue callback reservation — 2026-12-20
+- Changed frame consumption to use a unique_lock and reserve the replay key under state_mutex_ before releasing the lock for the host-provided enqueue callback.
+- Added bounded in-flight reservations. Duplicate requests are rejected while the original enqueue callback is running, and in-flight reservations count against max_pending_requests; successful callbacks atomically become remembered replay entries, while failed/throwing callbacks roll back only their own reservation.
+- Added deterministic concurrency coverage: pause the first enqueue callback, prove a duplicate is rejected, admit a second unique request only within the remaining capacity, reject a third request while one slot is in flight, and prove callback re-entry into read-only dispatcher counters does not deadlock.
+- This change removes the dispatcher mutex from the potentially slow enqueue callback only. Resolver/verifier and outbound send callbacks still execute under the dispatcher lock and remain follow-up work; enqueue exceptions are rolled back and rethrown.
+- Exact-head CI is required; no local build was run. No PR or merge; master remains untouched.
