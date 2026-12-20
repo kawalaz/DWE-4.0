@@ -228,6 +228,18 @@ int main() {
           "target emits acceptance only after successful world-thread admission");
     check(wire_frames.size() == 1, "origin queue is independent from target response queue");
 
+    check(world_admission.remove(request.player),
+          "world-thread cleanup retires the admitted gameplay binding");
+    gameplay_client.disconnect();
+    const auto gameplay_close_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (gameplay_client.state() != dwe::network::ClientState::Closed &&
+           std::chrono::steady_clock::now() < gameplay_close_deadline) {
+        gameplay_server.poll();
+        gameplay_client.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Two-server reconnect control integration: PASS\n";
     return failures ? 1 : 0;
