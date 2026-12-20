@@ -660,3 +660,42 @@ automatic client redirect, durable cross-process assignment store, or exactly-on
 session-creation mechanism. The in-memory resolver fixtures and dedup cache are
 process-local; production hosts still need durable/shared assignment and authority
 backends plus idempotent world-thread admission.
+
+
+## World-thread player reconnect admission
+
+`PlayerReconnectWorldThreadAdmission` is the serialized world-thread boundary after
+the control-plane dispatcher has placed an immutable request into the host queue. It
+does not trust the resolver plan captured by the control-plane consumer: it resolves
+the stable PlayerId again, requires the current local owner and exact region/epoch,
+checks the request deadline, and re-checks the live serving lease through
+`RegionRoutingAdmissionGate` immediately before provisioning the gameplay session.
+
+The host-supplied provision callback is a mandatory security boundary. It must
+independently validate the delegated end-player identity/authorization and return a
+fresh authenticated gameplay `SessionId`, a unique `ClientID`, the player's current
+replication position and a finite positive view distance. The server-to-server mTLS
+control session is never a gameplay session and must not be registered with
+`ReplicationSessionCoordinator`. A provisioner that cannot establish the player
+identity or gameplay session must reject or defer admission; it must not infer player
+authentication from the requesting server's mTLS identity.
+
+After provisioning, the handler registers the gameplay session with
+`ReplicationSessionCoordinator`, applies the current region/ownership epoch before
+publication, binds the client in `RegionReplicationInterestRegistry`, and sends a
+fresh snapshot. If snapshot transmission is partially accepted by the transport, the
+coordinator retains the exact batch for `flush_pending()`; the session remains
+admitted but deltas stay gated until the snapshot is applied and ACKed. A snapshot
+preparation failure rolls back the interest binding, replication client and provisioned
+session. The handler also tracks active stable PlayerIds to reject duplicate admissions
+and exposes a world-thread `remove()` path for disconnect cleanup.
+
+The loopback integration test now exercises expiry, stale epoch rejection, delegated
+PlayerId mismatch, successful admission, duplicate-active rejection, fresh snapshot
+delivery/ACK, and cleanup. This validates local-owner admission orchestration only.
+The current DWRC v1 control message carries a stable PlayerId but no signed end-player
+credential or gameplay transport handoff. Cross-server production reconnect still
+requires a trusted delegated identity assertion and a real gameplay-session redirect
+or proxy path; this helper does not implement that network path. A production
+multi-process authority backend must also enforce the ownership epoch atomically with
+the admission-side durable operation to close cross-process TOCTOU races.
