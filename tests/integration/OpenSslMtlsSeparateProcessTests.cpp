@@ -1486,6 +1486,16 @@ int main(int argc, char** argv) {
                     repeated_first_server, std::chrono::seconds(30), repeated_first_status);
                 const bool repeated_stable_finished = wait_for_process(
                     repeated_stable_server, std::chrono::seconds(30), repeated_stable_status);
+                if (!repeated_first_finished || !process_succeeded(repeated_first_status)) {
+                    std::cerr << "repeated reconnect peer-10 target exit diagnostics: finished="
+                              << repeated_first_finished
+                              << " exit_code=" << repeated_first_status << '\\n';
+                }
+                if (!repeated_stable_finished || !process_succeeded(repeated_stable_status)) {
+                    std::cerr << "repeated reconnect peer-12 target exit diagnostics: finished="
+                              << repeated_stable_finished
+                              << " exit_code=" << repeated_stable_status << '\\n';
+                }
                 check(repeated_first_finished && process_succeeded(repeated_first_status),
                       "peer 10 target observes three distinct sessions and two exact aborts");
                 check(repeated_stable_finished && process_succeeded(repeated_stable_status),

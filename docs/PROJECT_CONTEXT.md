@@ -1785,3 +1785,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The final CI must confirm three distinct peer-10 sessions, two aborts, and a successful pong on the surviving third session on both Linux and Windows.
 - No local build/test was run during this change. No PR or merge; `master` remains untouched.
 
+### Windows repeated reconnect target exit diagnostics (2026-12-20)
+- CI for `575a617` passed the full Linux mTLS suite and five of six Windows mTLS tests. The remaining Windows failure is the peer-10 server-process assertion after the repeated reconnect client has already succeeded.
+- Windows child processes are created with `CREATE_NO_WINDOW` and do not inherit the parent's stderr, so server-side failure diagnostics are not visible in the workflow log. Added parent-side reporting of each target process's wait result and exit code before the existing assertions.
+- This is diagnostic-only; it does not weaken the three-session/two-abort requirements or alter service behavior. The next Windows CI run will distinguish a server assertion exit (e.g. return 19) from a process wait/timeout failure.
+- No local build/test was run. No PR or merge; `master` remains untouched.
+
