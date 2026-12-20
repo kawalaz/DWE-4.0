@@ -201,7 +201,7 @@ int run_server(const char* ca, const char* cert, const char* key,
                   << " rotation_requested=" << rotation_requested
                   << " rotation_completed=" << rotation_completed
                   << " retirement_exact=" << retirement_exact
-                  << " registry_size=" << registry.size() << '\\n';
+                  << " registry_size=" << registry.size() << '\n';
     }
     service.stop();
     return success ? 0 : 19;
@@ -330,7 +330,7 @@ int run_client(const char* ca, const char* cert, const char* key,
                   << " retirement_preceded_reauthentication=" << retirement_preceded_reauthentication
                   << " replacement_authenticated=" << replacement_authenticated
                   << " same_session=" << (replacement_session == first_session)
-                  << " replacement_ping_sent=" << replacement_ping_sent << '\\n';
+                  << " replacement_ping_sent=" << replacement_ping_sent << '\n';
     }
     service.stop();
     return success ? 0 : 31;
