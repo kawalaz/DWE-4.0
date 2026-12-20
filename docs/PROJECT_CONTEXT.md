@@ -1394,3 +1394,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated docs/architecture/world-replication.md to document the mandatory v2 receive path.
 - CI #1131 passed for exact prior HEAD fc7d165a9a7fbcb8f1534c09a3a0142ace4e3b2d (Windows MSVC, GCC, GCC ASan, Clang, mTLS/OpenSSL; GNS skipped). The current dispatcher integration commits have not yet been built by CI. No local build was run. No PR/merge; master remains untouched.
 - Next: revalidate the carried credential and expiry on the world thread, then add a dedicated v2 outbound adapter/origin path and two-server integration tests. Production Ed25519 verifier/key registry and gameplay redirect remain host responsibilities.
+
+
+## 2026-12-20 — World-thread reconnect credential revalidation
+
+- Updated `PlayerReconnectWorldThreadAdmission` to require a `SignedPlayerReconnectCredential`, an injected `IPlayerReconnectCredentialVerifier` and an injected Unix-time clock. The previous unsigned `admit(request, deadline)` entry point has been removed; admission fails closed when the verifier/clock dependencies are not configured.
+- The world thread revalidates exact signed claims, issue/expiry policy, issuer/key status and signature before authority admission, then verifies again after the gameplay-session provisioner returns and before replication/interest registration. This catches expiration while queued or during provisioning and catches key revocation between checks; a provisioned binding is retired on failure.
+- Added explicit `CredentialRejected` admission status; expired credentials map to `Expired`.
+- This commit updates the header/API only. A dedicated admission test target and two-server integration test are still outstanding; no local build was run. CI must validate this commit and downstream hosts must pass the credential from the dispatcher queue to the new admission API.
+- Production Ed25519 verification, bounded trusted key registry/revocation, durable shared authority and gameplay redirect/proxy remain host/integration responsibilities. No PR or merge; `master` remains untouched.
