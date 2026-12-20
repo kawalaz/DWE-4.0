@@ -392,6 +392,8 @@ int main() {
           "replay rejection send completes before peer lifecycle retirement commits");
 
     // A retired session must not emit another rejection after the lifecycle race.
+    auto replay_on_79 = request;
+    replay_on_79.request_id = 779;
     received.frame = make_v2_frame(replay_on_79);
     const auto outbound_before_stale_replay = outbound.size();
     check(dispatcher.consume(received, now + std::chrono::seconds(37)) ==
