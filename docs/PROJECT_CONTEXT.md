@@ -1466,3 +1466,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added real-key tests generating ephemeral Ed25519 keypairs at runtime. Coverage includes valid signature, wrong issuer, unknown key, altered signature, tampered claims, key validity, duplicate registration, rotation overlap, revocation, capacity and concurrent verification. No private test key is committed.
 - Implemented in the optional `dwe_mtls` target; builds without OpenSSL remain unaffected. The production integration still needs deployment-owned secure private-key provisioning, authenticated distribution of public-key registry updates and operational rotation policy.
 - CI for the exact resulting branch HEAD must pass before this milestone is considered verified. No local build was run. No PR or merge; `master` remains untouched.
+
+
+### OpenSSL reconnect v2 wire integration coverage — 2026-12-20
+- Added an OpenSSL-only integration test that drives the actual `PlayerReconnectControlPlaneV2Adapter` with an ephemeral Ed25519 issuer key, captures its emitted DWRC v2 frame, decodes it on the receiver side and validates the credential through the receiver's issuer-scoped public keyring.
+- The same test mutates the signature, claimed issuer and player claim to prove signature integrity, issuer scoping and wire/request consistency at the serialized boundary.
+- The test is registered only under `DWE_WITH_MTLS` and links the optional `dwe_mtls` target. No production private key or test key material is stored in the repository.
+- This closes the gap between isolated signer/keyring unit tests and the v2 adapter/wire codec. The full dispatcher/world-thread two-server path still uses host-provided interfaces and needs a dedicated real-crypto end-to-end fixture before production rollout.
