@@ -177,8 +177,12 @@ public:
               const PlayerReconnectControlMessage& message,
               const PlayerReconnectControlLimits& limits = {}) const {
         const auto peer = live_peer(session);
-        if (!queue_ || !peer || message.requester != local_server_ ||
-            message.target != peer->server) return false;
+        if (!queue_ || !peer) return false;
+        const bool direction_matches =
+            message.kind == PlayerReconnectControlKind::Request
+                ? (message.requester == local_server_ && message.target == peer->server)
+                : (message.requester == peer->server && message.target == local_server_);
+        if (!direction_matches) return false;
         auto payload = PlayerReconnectControlCodec::encode(message, limits);
         if (!payload) return false;
         return queue_(session, ServerControlFrame{
