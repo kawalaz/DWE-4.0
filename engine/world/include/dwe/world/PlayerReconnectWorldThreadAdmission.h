@@ -57,6 +57,8 @@ struct PlayerReconnectWorldAdmissionLimits {
 class PlayerReconnectWorldThreadAdmission {
 public:
     using Clock = std::chrono::steady_clock;
+    // On Unauthorized/Unavailable the provisioner must leave no gameplay session
+    // or other admission side effects behind. Ready returns the fresh binding.
     using ProvisionFn = std::function<PlayerReconnectProvisionStatus(
         const PlayerReconnectControlMessage&, PlayerReconnectGameplayBinding&)>;
     using RetireFn = std::function<void(const PlayerReconnectGameplayBinding&)>;
