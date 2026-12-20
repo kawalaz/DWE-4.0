@@ -1650,3 +1650,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Add separate-process integration coverage for simultaneous client-context rotation across multiple authenticated outbound peers. Keep this distinct from the already verified inbound/server-context rotation scenario so failures identify which side's TLS context lifecycle is affected.
 - Require per-peer retirement events, distinct replacement sessions, successful application exchanges before and after rotation, exact peer registry membership, and bounded cleanup on both Linux and Windows.
 - Do not broaden to larger peer counts until the two-peer outbound scenario is stable under exact-head CI.
+
+### Concurrent outbound client-context TLS rotation test added (2026-12-20)
+- Extended `OpenSslMtlsSeparateProcessTests.cpp` with a second, isolated process scenario: two independently authenticated outbound client services rotate their client TLS contexts concurrently while the target server keeps its server context unchanged.
+- Each client must observe exactly one `PeerRetirementStarted` for its original session before a distinct replacement session authenticates, then complete a second application-frame exchange.
+- The target server verifies both original sessions disconnect before their replacements authenticate, each of the four original/replacement sessions carries exactly one application ping, and exactly two replacement peers remain authenticated.
+- The existing two-client inbound/server-context rotation scenario remains intact and runs first in the same integration executable.
+- This implementation is committed on the feature branch; exact-head Linux/Windows mTLS CI is required before treating the new outbound scenario as verified. No local build was run. No PR or merge; `master` remains untouched.

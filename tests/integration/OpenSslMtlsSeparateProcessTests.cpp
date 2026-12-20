@@ -226,8 +226,10 @@ int run_server(const char* ca, const char* cert, const char* key,
                         service.stop();
                         return 16;
                     }
-                    if (rotate_server_context &&
-                        !contains_session(retirement_started_sessions, original->second))
+                    if ((rotate_server_context &&
+                         !contains_session(retirement_started_sessions, original->second)) ||
+                        (!rotate_server_context &&
+                         !contains_session(disconnected_original_sessions, original->second)))
                         retirement_preceded_reauthentication = false;
                     replacement_sessions.emplace_back(event.server, event.session);
                 }
@@ -308,8 +310,8 @@ int run_server(const char* ca, const char* cert, const char* key,
         every_old_session_retired_exactly_once &&
         (!rotate_server_context ||
          (retirement_started_sessions.size() == client_count &&
-          rotation_requested && rotation_completed &&
-          retirement_preceded_reauthentication)) &&
+          rotation_requested && rotation_completed)) &&
+        retirement_preceded_reauthentication &&
         disconnected_original_sessions.size() == client_count &&
         registry.size() == client_count;
     if (!success) {
@@ -386,6 +388,7 @@ int run_client(const char* ca, const char* cert, const char* key,
     bool client_rotation_requested = false;
     bool client_rotation_completed = false;
     bool retirement_started = false;
+    std::size_t retirement_started_count = 0;
     bool retirement_preceded_reauthentication = true;
     std::size_t pong_count = 0;
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(22);
@@ -414,8 +417,10 @@ int run_client(const char* ca, const char* cert, const char* key,
                 }
             }
             if (event.kind == ControlPlaneServiceEventKind::PeerRetirementStarted &&
-                event.server == ServerID{10} && event.session == first_session)
+                event.server == ServerID{10} && event.session == first_session) {
                 retirement_started = true;
+                ++retirement_started_count;
+            }
             if (event.kind == ControlPlaneServiceEventKind::TlsContextsRotated &&
                 event.message.find("1 authenticated outbound session(s)") !=
                     std::string::npos)
@@ -469,7 +474,7 @@ int run_client(const char* ca, const char* cert, const char* key,
         replacement_session != first_session && replacement_ping_sent &&
         (!rotate_client_context ||
          (client_rotation_requested && client_rotation_completed &&
-          retirement_started && retirement_preceded_reauthentication));
+          retirement_started_count == 1 && retirement_preceded_reauthentication));
     if (!success) {
         std::cerr << "client rotation diagnostics: first_authenticated=" << first_authenticated
                   << " first_ping_sent=" << first_ping_sent
@@ -480,6 +485,7 @@ int run_client(const char* ca, const char* cert, const char* key,
                   << " client_rotation_requested=" << client_rotation_requested
                   << " client_rotation_completed=" << client_rotation_completed
                   << " retirement_started=" << retirement_started
+                  << " retirement_started_count=" << retirement_started_count
                   << " retirement_preceded_reauthentication="
                   << retirement_preceded_reauthentication << '\n';
     }
@@ -704,6 +710,9 @@ int main(int argc, char** argv) {
     X509_free(client);
     X509_free(second_client);
 
+    std::error_code ignored;
+    const auto outbound_port_file =
+        temp / ("dwe-process-outbound-port-" + suffix + ".txt");
     if (files_ok) {
         const auto executable = std::filesystem::absolute(argv[0]);
         ChildProcess server_process = spawn(executable, {
@@ -746,8 +755,6 @@ int main(int argc, char** argv) {
                   "target process retires both exact inbound sessions and cleans up");
         }
 
-        const auto outbound_port_file =
-            temp / ("dwe-process-outbound-port-" + suffix + ".txt");
         ChildProcess outbound_server_process = spawn(executable, {
             "--server-outbound", ca_path.string(), server_cert.string(),
             server_key.string(), outbound_port_file.string()});
@@ -794,7 +801,6 @@ int main(int argc, char** argv) {
         }
         std::filesystem::remove(outbound_port_file, ignored);
     }
-    std::error_code ignored;
     std::filesystem::remove(ca_path, ignored);
     std::filesystem::remove(server_cert, ignored);
     std::filesystem::remove(server_key, ignored);
