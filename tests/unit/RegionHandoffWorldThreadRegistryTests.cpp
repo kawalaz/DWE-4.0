@@ -68,8 +68,19 @@ int main() {
           "late duplicate interruption is harmless");
 
     // Control router binds each queued message to the exact coordinator and endpoint role.
+    RegionAuthority control_authority;
+    WorldRegionDirectory control_directory;
+    RegionMigrationCoordinator control_migration(control_authority, control_directory);
+    check(control_directory.register_server({1}) &&
+          control_directory.register_server({2}) &&
+          control_migration.assign_region({8}, {1}),
+          "prepare isolated coordinator for control routing");
+    RegionStateTransferReceiver control_receiver({2}, {1}, 1);
+    RegionHandoffCoordinator control_coordinator(control_migration, control_receiver);
+    check(control_coordinator.begin({8}, {1}, {2}, 5),
+          "begin isolated coordinator for control routing");
     RegionHandoffControlMessageRegistry control_registry({2});
-    check(control_registry.register_transfer(71, {1}, 9101, coordinator,
+    check(control_registry.register_transfer(71, {1}, 9101, control_coordinator,
           RegionHandoffRemoteRole::Source),
           "register inbound control route from authenticated source");
     int ack_calls = 0, nack_calls = 0, status_calls = 0, abort_calls = 0;
@@ -77,7 +88,7 @@ int main() {
     control_handlers.ack = [&](RegionHandoffCoordinator& routed,
         const RegionHandoffControlMessage&, const RegionHandoffSequenceReason& payload) {
         ++ack_calls;
-        return &routed == &coordinator && payload.sequence == 42 && payload.reason == 3;
+        return &routed == &control_coordinator && payload.sequence == 42 && payload.reason == 3;
     };
     control_handlers.nack = [&](RegionHandoffCoordinator&,
         const RegionHandoffControlMessage&, const RegionHandoffSequenceReason&) {
@@ -98,8 +109,8 @@ int main() {
     control_event.message.transfer_id = 9101;
     control_event.message.sender = {1};
     control_event.message.target = {2};
-    control_event.message.region = {7};
-    control_event.message.source_epoch = 1;
+    control_event.message.region = {8};
+    control_event.message.source_epoch = 5;
     control_event.message.message_sequence = 1;
     control_event.message.payload =
         RegionHandoffControlPayloadCodec::encode_sequence_reason(42, 3);
@@ -132,13 +143,13 @@ int main() {
     control_event.message.payload = RegionHandoffControlPayloadCodec::encode_abort(2);
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::Dispatched && abort_calls == 1 &&
-          coordinator.phase() == RegionHandoffPhase::Preparing,
+          control_coordinator.phase() == RegionHandoffPhase::Preparing,
           "route ABORT without applying an unsafe implicit coordinator transition");
     control_event.message.payload = {8};
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::InvalidPayload && abort_calls == 1,
           "reject malformed ABORT reason before host callback");
-    check(control_registry.unregister_coordinator(coordinator) == 1 &&
+    check(control_registry.unregister_coordinator(control_coordinator) == 1 &&
           control_registry.size() == 0,
           "control router unregisters non-owning coordinator entry");
 

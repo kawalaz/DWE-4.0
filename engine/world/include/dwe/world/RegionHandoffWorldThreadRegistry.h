@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <utility>
 namespace dwe::world {
 enum class RegionHandoffInterruptionHandleResult : std::uint8_t {
@@ -101,6 +102,7 @@ enum class RegionHandoffControlRouteResult : std::uint8_t {
 // Numeric protocol reason/phase codes remain opaque and are never mapped to phases here.
 class RegionHandoffControlMessageRegistry {
 public:
+    using Key = std::pair<dwe::core::SessionId, std::uint64_t>;
     using SequenceReasonFn = std::function<bool(
         RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
         const RegionHandoffSequenceReason&)>;
