@@ -1,3 +1,8 @@
+### Verify per-transfer snapshot evidence in startup assessment (2026-12-21)
+- Added startup-assessment regressions proving a journal/snapshot manifest mismatch and an unreadable snapshot are attributed to the matching transfer, setting its snapshot_evidence_consistent flag to false and requiring host inspection.
+- This complements the existing clean-evidence and store-wide failure coverage: snapshot findings remain transfer-scoped where an ID is known, while unreadable inventory remains an aggregate-wide condition.
+- Assessment remains read-only; no snapshot repair, adoption, deletion, replay, or authority/routing mutation is introduced. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Add per-transfer startup inspection decision (2026-12-21)
 - Added `RegionHandoffStartupTransferAssessment::requires_host_inspection()`, combining that transfer's snapshot evidence, journal-bound lease/route consistency, and terminal/non-terminal recovery disposition.
 - The aggregate assessment now delegates each transfer decision to this method, avoiding duplicated criteria and making the per-transfer result directly usable by host diagnostics.

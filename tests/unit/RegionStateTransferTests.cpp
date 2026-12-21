@@ -729,6 +729,15 @@ int main() {
                   return finding.issue == RegionSnapshotReconciliationIssue::SnapshotManifestMismatch;
               }), "report snapshot manifest inconsistent with journal");
 
+        const auto mismatched_snapshot_startup = assess_region_handoff_startup_read_only(
+            inventory, journal, mismatch_store, startup_authority, startup_directory);
+        check(mismatched_snapshot_startup.transfers.size() == 1 &&
+                  !mismatched_snapshot_startup.transfers.front().snapshot_evidence_consistent &&
+                  mismatched_snapshot_startup.transfers.front().requires_host_inspection() &&
+                  mismatched_snapshot_startup.requires_host_inspection(),
+              "attribute snapshot manifest mismatch to its startup transfer");
+
+
         inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
         inventory.files[0].verified_snapshot = false;
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
@@ -738,6 +747,13 @@ int main() {
               }) && std::none_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
                   return finding.issue == RegionSnapshotReconciliationIssue::JournalSnapshotMissing;
               }), "classify damaged snapshot once without a false missing-snapshot finding");
+
+        const auto unreadable_snapshot_startup = assess_region_handoff_startup_read_only(
+            inventory, journal, reconciliation_store, startup_authority, startup_directory);
+        check(unreadable_snapshot_startup.transfers.size() == 1 &&
+                  !unreadable_snapshot_startup.transfers.front().snapshot_evidence_consistent &&
+                  unreadable_snapshot_startup.transfers.front().requires_host_inspection(),
+              "attribute unreadable snapshot evidence to its startup transfer");
 
         inventory.health = RegionSnapshotStoreHealth::Unreadable;
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
