@@ -49,6 +49,18 @@ struct RegionSnapshotStoreFileInfo {
     bool verified_snapshot{};
 };
 
+enum class RegionSnapshotStoreHealth {
+    Healthy,
+    NeedsReconciliation,
+    Unreadable
+};
+
+struct RegionSnapshotStoreInspection {
+    RegionSnapshotStoreHealth health{RegionSnapshotStoreHealth::Unreadable};
+    std::vector<RegionSnapshotStoreFileInfo> files;
+    std::error_code error;
+};
+
 // One file per transfer ID. Writes are create-only and idempotent only for
 // identical records. Use a local filesystem honoring fsync/FlushFileBuffers
 // and atomic no-replace link/rename semantics.
@@ -228,6 +240,31 @@ public:
             entries.push_back(std::move(info));
         }
         return entries;
+    }
+
+    // Startup-safe, read-only validation. A clean store contains only verified
+    // immutable snapshots. Temporary, malformed, unknown, or non-regular
+    // entries require host/operator reconciliation; scan failures are Unreadable.
+    // This method never deletes, repairs, or adopts files.
+    RegionSnapshotStoreInspection inspect() const {
+        RegionSnapshotStoreInspection report;
+        try {
+            report.files = scan_files();
+        } catch (const std::system_error& error) {
+            report.health = RegionSnapshotStoreHealth::Unreadable;
+            report.error = error.code();
+            return report;
+        }
+
+        report.health = RegionSnapshotStoreHealth::Healthy;
+        for (const auto& file : report.files) {
+            if (file.kind != RegionSnapshotStoreFileKind::Snapshot ||
+                !file.regular_file || !file.verified_snapshot) {
+                report.health = RegionSnapshotStoreHealth::NeedsReconciliation;
+                break;
+            }
+        }
+        return report;
     }
 
 private:

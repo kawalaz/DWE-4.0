@@ -2150,3 +2150,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The Windows path now checks the destination after any failed move: a readable identical record returns Durable, a readable conflicting or existing-but-unreadable destination returns NotWritten, and only an absent destination with an otherwise unclassified error remains Indeterminate.
 - The concurrency regression now prints the returned enum value before failing, preserving the assertion while making future platform-specific failures diagnosable.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Add read-only startup health classification for snapshot storage (2026-12-21)
+- Added `inspect()` and a structured report with three explicit outcomes: Healthy, NeedsReconciliation, and Unreadable. Healthy requires every directory entry to be a verified regular snapshot; temporary, malformed, unknown, and non-regular entries require host/operator review.
+- Filesystem enumeration/metadata failures are returned as Unreadable with the original error code, rather than being mistaken for an empty or healthy store.
+- Inspection reuses the full-record verification path and never deletes, repairs, or adopts files. It is not cross-process exclusion and does not reconcile snapshots with the region journal; the host must perform that journal-aware decision.
+- Added tests for a clean verified store, unknown-file detection/preservation, and an unavailable directory. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

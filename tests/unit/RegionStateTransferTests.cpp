@@ -352,6 +352,43 @@ int main() {
     std::filesystem::remove_all(store_dir, cleanup_error);
     check(!cleanup_error, "filesystem store test directory cleanup");
 
+
+    // Startup inspection is deliberately non-destructive and distinguishes a
+    // verified store from residue/unknown files and an unreadable directory.
+    const auto health_dir = std::filesystem::temp_directory_path() /
+        ("dwe-region-snapshot-health-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        FileRegionStateSnapshotStore healthy_store(health_dir, 1024 * 1024);
+        const auto& health_payload = snapshot_store.records.at(9001).payload;
+        check(healthy_store.write(9300, next_package->manifest, health_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "write fixture for clean startup inspection");
+        const auto healthy = healthy_store.inspect();
+        check(healthy.health == RegionSnapshotStoreHealth::Healthy &&
+                  healthy.files.size() == 1 && !healthy.error,
+              "startup inspection accepts a directory containing only verified snapshots");
+
+        {
+            std::ofstream unknown(health_dir / "unexpected.bin", std::ios::binary);
+            unknown << "unclassified data";
+        }
+        const auto needs_reconciliation = healthy_store.inspect();
+        check(needs_reconciliation.health == RegionSnapshotStoreHealth::NeedsReconciliation &&
+                  needs_reconciliation.files.size() == 2,
+              "startup inspection flags unknown files without deleting them");
+        check(std::filesystem::exists(health_dir / "unexpected.bin"),
+              "startup inspection preserves unknown files");
+
+        std::error_code remove_error;
+        std::filesystem::remove_all(health_dir, remove_error);
+        check(!remove_error, "remove startup inspection fixture directory");
+        const auto unreadable = healthy_store.inspect();
+        check(unreadable.health == RegionSnapshotStoreHealth::Unreadable &&
+                  static_cast<bool>(unreadable.error),
+              "startup inspection reports directory I/O failure as unreadable");
+    }
+
     RegionStateTransferLimits tiny = limits;
     tiny.max_entities = 1;
     check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce entity count cap");
