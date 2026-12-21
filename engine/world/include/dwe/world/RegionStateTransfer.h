@@ -229,6 +229,30 @@ struct RegionStateTransferPackage {
     std::vector<std::vector<std::uint8_t>> chunks;
 };
 
+enum class RegionStateSnapshotStoreWriteResult : std::uint8_t {
+    Durable,       // The complete manifest and payload are durably stored.
+    NotWritten,    // The adapter guarantees no record was written.
+    Indeterminate  // The record may be durable; the host must inspect/recover.
+};
+
+struct StoredRegionStateSnapshot {
+    RegionStateTransferManifest manifest{};
+    std::vector<std::uint8_t> payload;
+};
+
+// The key is the globally unique handoff transfer ID. Durable write must be
+// idempotent for identical manifest+payload and reject conflicting contents.
+// read() must return only a complete, checksum-verifiable record. Implementations
+// must flush data and metadata before returning Durable.
+class IRegionStateSnapshotStore {
+public:
+    virtual ~IRegionStateSnapshotStore() = default;
+    virtual RegionStateSnapshotStoreWriteResult write(
+        std::uint64_t transfer_id, const RegionStateTransferManifest& manifest,
+        std::span<const std::uint8_t> payload) = 0;
+    virtual bool read(std::uint64_t transfer_id, StoredRegionStateSnapshot& out) const = 0;
+};
+
 inline std::optional<RegionStateTransferPackage> make_region_state_transfer(
     const RegionStateSnapshot& snapshot, ServerID target,
     const RegionStateTransferLimits& limits = {}) {
@@ -272,7 +296,7 @@ public:
 
     bool begin(const RegionStateTransferManifest& manifest,
                std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-        if (active_ || !manifest.region || manifest.source != expected_source_ ||
+        if (storage_indeterminate_ || active_ || !manifest.region || manifest.source != expected_source_ ||
             manifest.target != local_server_ || manifest.source_epoch != expected_source_epoch_ ||
             manifest.sequence == 0 || manifest.sequence <= last_activated_sequence_ ||
             manifest.entity_count > limits_.max_entities ||
@@ -320,9 +344,80 @@ public:
         return RegionTransferChunkStatus::Complete;
     }
 
+    // Persist the fully received payload before any host staging callback can run.
+    // The caller supplies the same stable transfer ID used by the handoff journal.
+    bool persist_completed_snapshot(std::uint64_t transfer_id, IRegionStateSnapshotStore& store) {
+        if (storage_indeterminate_ || !transfer_id || !active_ ||
+            received_bytes_ != manifest_.payload_bytes ||
+            std::find(received_.begin(), received_.end(), false) != received_.end())
+            return false;
+        std::vector<std::uint8_t> payload;
+        payload.reserve(manifest_.payload_bytes);
+        for (const auto& chunk : chunks_)
+            payload.insert(payload.end(), chunk.begin(), chunk.end());
+        if (region_transfer_detail::checksum(payload) != manifest_.checksum ||
+            !region_transfer_detail::decode(payload, manifest_, limits_))
+            return false;
+        const auto result = store.write(transfer_id, manifest_, payload);
+        if (result == RegionStateSnapshotStoreWriteResult::Indeterminate) {
+            storage_indeterminate_ = true;
+            return false;
+        }
+        if (result != RegionStateSnapshotStoreWriteResult::Durable) return false;
+        persisted_transfer_id_ = transfer_id;
+        return true;
+    }
+
+    // Rehydrates a complete durable snapshot after process restart. This restores
+    // bytes only; it deliberately does not invoke host staging or publish live state.
+    bool restore_persisted_snapshot(std::uint64_t transfer_id,
+                                    IRegionStateSnapshotStore& store,
+                                    const RegionStateTransferManifest& expected,
+                                    std::chrono::steady_clock::time_point now =
+                                        std::chrono::steady_clock::now()) {
+        if (storage_indeterminate_ || active_ || !transfer_id ||
+            expected.region == RegionID{} || expected.source != expected_source_ ||
+            expected.target != local_server_ || expected.source_epoch != expected_source_epoch_)
+            return false;
+        StoredRegionStateSnapshot stored;
+        if (!store.read(transfer_id, stored)) return false;
+        const auto& m = stored.manifest;
+        if (m.region != expected.region || m.source != expected.source ||
+            m.target != expected.target || m.source_epoch != expected.source_epoch ||
+            m.sequence != expected.sequence || m.checksum != expected.checksum ||
+            m.entity_count != expected.entity_count || m.payload_bytes != expected.payload_bytes ||
+            m.chunk_count != expected.chunk_count || m.sequence <= last_activated_sequence_ ||
+            stored.payload.size() != m.payload_bytes ||
+            region_transfer_detail::checksum(stored.payload) != m.checksum ||
+            !region_transfer_detail::decode(stored.payload, m, limits_))
+            return false;
+        if (m.payload_bytes == 0 || m.payload_bytes > limits_.max_payload_bytes ||
+            m.chunk_count == 0 || m.chunk_count > limits_.max_chunks ||
+            m.chunk_count != (m.payload_bytes - 1) / limits_.max_chunk_bytes + 1)
+            return false;
+        manifest_ = m;
+        chunks_.clear();
+        received_.assign(m.chunk_count, true);
+        chunks_.reserve(m.chunk_count);
+        for (std::size_t offset = 0; offset < stored.payload.size();
+             offset += limits_.max_chunk_bytes) {
+            const auto count = std::min(limits_.max_chunk_bytes, stored.payload.size() - offset);
+            chunks_.emplace_back(stored.payload.begin() + static_cast<std::ptrdiff_t>(offset),
+                                 stored.payload.begin() + static_cast<std::ptrdiff_t>(offset + count));
+        }
+        received_bytes_ = stored.payload.size();
+        deadline_ = now + limits_.timeout;
+        active_ = true;
+        persisted_transfer_id_ = transfer_id;
+        return true;
+    }
+
+    std::uint64_t persisted_transfer_id() const noexcept { return persisted_transfer_id_; }
+    bool storage_indeterminate() const noexcept { return storage_indeterminate_; }
+
     bool activate(const ActivateFn& activate_fn,
                   std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-        if (!active_ || now >= deadline_ || received_bytes_ != manifest_.payload_bytes ||
+        if (storage_indeterminate_ || !active_ || now >= deadline_ || received_bytes_ != manifest_.payload_bytes ||
             std::find(received_.begin(), received_.end(), false) != received_.end() ||
             !activate_fn) {
             if (active_ && now >= deadline_) reset();
@@ -373,6 +468,8 @@ private:
     std::size_t received_bytes_{0};
     std::chrono::steady_clock::time_point deadline_{};
     std::uint64_t last_activated_sequence_{0};
+    std::uint64_t persisted_transfer_id_{0};
+    bool storage_indeterminate_{false};
     bool active_{false};
 };
 

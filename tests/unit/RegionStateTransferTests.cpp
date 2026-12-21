@@ -4,8 +4,44 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <span>
+#include <vector>
 
 using namespace dwe::world;
+
+class MemoryRegionSnapshotStore final : public IRegionStateSnapshotStore {
+public:
+    RegionStateSnapshotStoreWriteResult next_result{RegionStateSnapshotStoreWriteResult::Durable};
+    std::map<std::uint64_t, StoredRegionStateSnapshot> records;
+
+    RegionStateSnapshotStoreWriteResult write(
+        std::uint64_t id, const RegionStateTransferManifest& manifest,
+        std::span<const std::uint8_t> payload) override {
+        const auto result = next_result;
+        next_result = RegionStateSnapshotStoreWriteResult::Durable;
+        if (result != RegionStateSnapshotStoreWriteResult::Durable) return result;
+        StoredRegionStateSnapshot candidate{manifest,
+            std::vector<std::uint8_t>(payload.begin(), payload.end())};
+        const auto it = records.find(id);
+        if (it != records.end()) {
+            const auto& old = it->second;
+            if (old.manifest.checksum != manifest.checksum ||
+                old.manifest.sequence != manifest.sequence || old.payload != candidate.payload)
+                return RegionStateSnapshotStoreWriteResult::NotWritten;
+            return RegionStateSnapshotStoreWriteResult::Durable;
+        }
+        records.emplace(id, std::move(candidate));
+        return RegionStateSnapshotStoreWriteResult::Durable;
+    }
+
+    bool read(std::uint64_t id, StoredRegionStateSnapshot& out) const override {
+        const auto it = records.find(id);
+        if (it == records.end()) return false;
+        out = it->second;
+        return true;
+    }
+};
 
 int main() {
     int failures = 0;
@@ -109,6 +145,48 @@ int main() {
     bad_snapshot.entities.push_back(bad_snapshot.entities.front());
     check(!make_region_state_transfer(bad_snapshot, {20}, limits),
           "reject duplicate entity IDs");
+
+    // Simulate process restart after durable payload write but before the
+    // coordinator can append SnapshotStaged. Recovery restores bytes only;
+    // host inspection/idempotent staging remains an explicit operation.
+    MemoryRegionSnapshotStore snapshot_store;
+    RegionStateTransferReceiver before_crash({20}, {10}, 4, limits);
+    check(before_crash.begin(next_package->manifest, now),
+          "begin durable snapshot transfer");
+    for (std::size_t i = 0; i < next_package->chunks.size(); ++i)
+        before_crash.accept_chunk(i, next_package->chunks[i], now);
+    check(before_crash.persist_completed_snapshot(9001, snapshot_store),
+          "persist complete snapshot before host staging");
+    check(snapshot_store.records.contains(9001),
+          "durable snapshot record survives receiver destruction");
+
+    RegionStateTransferReceiver after_restart({20}, {10}, 4, limits);
+    check(after_restart.restore_persisted_snapshot(
+              9001, snapshot_store, next_package->manifest, now),
+          "restore validated snapshot after simulated restart");
+    bool host_staged = false;
+    check(after_restart.active() && after_restart.persisted_transfer_id() == 9001,
+          "restored bytes remain staged but are not published");
+    check(after_restart.activate([&](const RegionStateSnapshot& restored) {
+        host_staged = true;
+        return restored.sequence == 13 && restored.entities.size() == 2;
+    }, now), "host can explicitly restage restored snapshot");
+    check(host_staged, "restaging callback is invoked only by explicit host action");
+    check(snapshot_store.records.contains(9001),
+          "snapshot remains durable until host journal-aware retention cleanup");
+
+    MemoryRegionSnapshotStore ambiguous_store;
+    ambiguous_store.next_result = RegionStateSnapshotStoreWriteResult::Indeterminate;
+    RegionStateTransferReceiver ambiguous_receiver({20}, {10}, 4, limits);
+    check(ambiguous_receiver.begin(next_package->manifest, now),
+          "begin ambiguous persistence test");
+    for (std::size_t i = 0; i < next_package->chunks.size(); ++i)
+        ambiguous_receiver.accept_chunk(i, next_package->chunks[i], now);
+    check(!ambiguous_receiver.persist_completed_snapshot(9002, ambiguous_store) &&
+              ambiguous_receiver.storage_indeterminate(),
+          "indeterminate durable write quarantines receiver");
+    check(!ambiguous_receiver.activate([](const RegionStateSnapshot&) { return true; }, now),
+          "quarantined receiver cannot publish snapshot");
 
     RegionStateTransferReceiver timed({20}, {10}, 4, limits);
     check(timed.begin(next_package->manifest, now), "begin timeout test");

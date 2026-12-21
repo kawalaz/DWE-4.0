@@ -39,6 +39,18 @@ public:
         : migration_(migration), receiver_(receiver), journal_(&journal),
           journal_store_(&store), transfer_id_(transfer_id) {}
 
+    // Durable snapshot mode: persist the verified payload before host staging.
+    // The snapshot store and journal share the same stable transfer ID.
+    RegionHandoffCoordinator(RegionMigrationCoordinator& migration,
+                             RegionStateTransferReceiver& receiver,
+                             RegionHandoffJournal& journal,
+                             IRegionHandoffJournalStore& journal_store,
+                             IRegionStateSnapshotStore& snapshot_store,
+                             std::uint64_t transfer_id)
+        : migration_(migration), receiver_(receiver), journal_(&journal),
+          journal_store_(&journal_store), snapshot_store_(&snapshot_store),
+          transfer_id_(transfer_id) {}
+
     bool begin(RegionID region, ServerID source, ServerID target,
                std::uint64_t source_epoch) {
         if (phase_ != RegionHandoffPhase::Idle || journal_failed_ || !region || !source || !target ||
@@ -89,6 +101,11 @@ public:
                             std::chrono::steady_clock::now()) {
         if (phase_ != RegionHandoffPhase::Preparing || snapshot_sequence_ == 0 || !stage)
             return false;
+        if (snapshot_store_ &&
+            !receiver_.persist_completed_snapshot(transfer_id_, *snapshot_store_)) {
+            if (receiver_.storage_indeterminate()) journal_failed_ = true;
+            return false;
+        }
         const bool staged = receiver_.activate([&](const RegionStateSnapshot& snapshot) {
             return snapshot.region == region_ && snapshot.source == source_ &&
                    snapshot.source_epoch == source_epoch_ &&
@@ -317,6 +334,7 @@ private:
     bool authority_commit_notification_required_{false};
     RegionHandoffJournal* journal_{nullptr};
     IRegionHandoffJournalStore* journal_store_{nullptr};
+    IRegionStateSnapshotStore* snapshot_store_{nullptr};
     std::uint64_t transfer_id_{0};
     bool source_freeze_intent_recorded_{false};
     bool abort_intent_recorded_{false};

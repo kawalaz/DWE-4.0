@@ -2099,3 +2099,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Corrected the test setup to set `ReconciliationRequired` immediately before the null-lease/null-route assertion. The production recovery classification was already correct; this was a regression-fixture defect.
 - The same single unit-test assertion caused failures in Linux GCC, GCC ASan, Clang, and Windows MSVC. The two dedicated OpenSSL mTLS jobs passed.
 - No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Add durable region snapshot storage contract and restart restoration (2026-12-21)
+- Added `IRegionStateSnapshotStore` with an explicit three-way write result: Durable, NotWritten, and Indeterminate. A durable adapter must flush the complete manifest and payload; identical writes for a transfer ID are idempotent and conflicting records must be rejected.
+- The receiver can persist a fully received, checksum-verified and decoded payload before a host staging callback. It can also restore a stored payload after process restart, revalidating manifest identity, bounds, checksum and snapshot decoding before making it available for explicit host staging.
+- Added an opt-in `RegionHandoffCoordinator` constructor that requires both the durable journal and snapshot store; in this mode `stage_snapshot` persists the payload before invoking host staging. An indeterminate store result quarantines the receiver and blocks the coordinator.
+- Added simulated restart coverage for the crash window after durable snapshot write but before the journal's `SnapshotStaged` milestone, plus an indeterminate-write quarantine test. Restoration deliberately does not replay host callbacks or publish live state; the host must inspect its staging state and explicitly perform idempotent staging/reconciliation. Snapshot deletion/retention is intentionally left to a journal-aware durable-store policy.
+- The in-memory test store is not a production persistence adapter. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
