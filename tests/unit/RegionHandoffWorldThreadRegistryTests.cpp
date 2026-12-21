@@ -23,6 +23,15 @@ int main() {
     }), "register transfer");
     check(!registry.register_transfer(71, {1}, 9001, coordinator, [] { return true; }),
           "reject duplicate key");
+    check(registry.register_transfer(71, {2}, 9002, coordinator, [] { return true; },
+          RegionHandoffRemoteRole::Target), "accept authenticated remote target for outbound handoff");
+    check(!registry.register_transfer(71, {99}, 9003, coordinator, [] { return true; },
+          RegionHandoffRemoteRole::Target), "reject peer that is neither selected endpoint");
+    check(registry.unregister_coordinator(coordinator) == 1 && registry.size() == 0,
+          "unregister coordinator removes all non-owning entries before destruction");
+    check(registry.register_transfer(71, {1}, 9001, coordinator, [&] {
+        ++unfreeze_attempts; return unfreeze_attempts > 1;
+    }), "register transfer after coordinator cleanup");
     std::deque<RegionHandoffWorldThreadBridge::WorkItem> world_queue;
     RegionHandoffWorldThreadBridge bridge(
         [&](RegionHandoffWorldThreadBridge::WorkItem work) {

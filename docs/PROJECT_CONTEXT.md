@@ -1875,3 +1875,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added tests for duplicate registration, peer mismatch, deferred execution, actual coordinator abort, retryable unfreeze failure, successful retry, and duplicate late events.
 - Host integration must register each transfer when its coordinator begins, construct the bridge with a handler calling registry.handle(), and invoke retry_pending_aborts() from the world-thread maintenance loop. No runtime-wide automatic wiring is claimed.
 - Exact-head CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Bidirectional handoff registry identity and coordinator lifetime (2026-12-21)
+- Extended registry registration with an explicit authenticated remote endpoint role. The default remains `Source` for inbound transfers where the local coordinator is the target; outbound transfers can identify the remote peer as `Target`. Registration now validates the peer against the selected coordinator endpoint rather than assuming every remote peer is the source.
+- Added `unregister_coordinator()` so the serialized world-thread owner can remove every non-owning registry entry before destroying a coordinator. The registry still does not own coordinators; callers must honor this lifecycle contract.
+- Added regression coverage for outbound peer identity, rejection of unrelated peers, and removal of coordinator entries before reuse/destruction.
+- This improves registry-level bidirectional identity handling but does not yet implement complete bidirectional ACK/NACK/ABORT orchestration or durable transfer recovery. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

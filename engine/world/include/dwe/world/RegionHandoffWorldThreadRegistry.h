@@ -10,18 +10,24 @@ namespace dwe::world {
 enum class RegionHandoffInterruptionHandleResult : std::uint8_t {
     Aborted, RetryPending, AlreadyFinalized, IdentityMismatch, UnknownTransfer, NotAbortable
 };
+// Identifies which endpoint of the handoff the authenticated remote peer represents.
+enum class RegionHandoffRemoteRole : std::uint8_t { Source, Target };
 // World-thread-owned registry. Every method runs on the serialized world thread.
+// The host must unregister a coordinator before destroying it; entries hold non-owning pointers.
 class RegionHandoffWorldThreadRegistry {
 public:
     using SourceFn = RegionHandoffCoordinator::SourceFn;
     using Key = std::pair<dwe::core::SessionId, std::uint64_t>;
     bool register_transfer(dwe::core::SessionId session, ServerID peer,
                            std::uint64_t transfer_id, RegionHandoffCoordinator& coordinator,
-                           SourceFn unfreeze_source) {
+                           SourceFn unfreeze_source,
+                           RegionHandoffRemoteRole remote_role = RegionHandoffRemoteRole::Source) {
+        const auto expected_peer = remote_role == RegionHandoffRemoteRole::Source
+            ? coordinator.source() : coordinator.target();
         if (session == 0 || !peer || transfer_id == 0 || !unfreeze_source ||
             coordinator.phase() == RegionHandoffPhase::Idle ||
             coordinator.phase() == RegionHandoffPhase::Aborted ||
-            coordinator.source() != peer || !coordinator.region() ||
+            peer != expected_peer || !coordinator.region() ||
             coordinator.source_epoch() == 0) return false;
         return entries_.emplace(Key{session, transfer_id},
             Entry{peer, coordinator.region(), coordinator.source_epoch(),
@@ -49,6 +55,17 @@ public:
             return RegionHandoffInterruptionHandleResult::RetryPending;
         entries_.erase(it);
         return RegionHandoffInterruptionHandleResult::NotAbortable;
+    }
+    // Call before a coordinator is destroyed to prevent dangling non-owning entries.
+    std::size_t unregister_coordinator(const RegionHandoffCoordinator& coordinator) noexcept {
+        std::size_t removed = 0;
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (it->second.coordinator == &coordinator) {
+                it = entries_.erase(it);
+                ++removed;
+            } else ++it;
+        }
+        return removed;
     }
     std::size_t retry_pending_aborts() {
         std::size_t completed = 0;
