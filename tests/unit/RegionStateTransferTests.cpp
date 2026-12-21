@@ -263,6 +263,10 @@ int main() {
     }
     {
         FileRegionStateSnapshotStore reopened_store(store_dir, 1024 * 1024);
+        StoredRegionStateSnapshot concurrent_reopened;
+        check(reopened_store.read(9101, concurrent_reopened) &&
+                  concurrent_reopened.payload == snapshot_store.records.at(9001).payload,
+              "concurrently published record is readable after restart");
         StoredRegionStateSnapshot reopened;
         check(reopened_store.read(9100, reopened) &&
                   reopened.manifest.sequence == next_package->manifest.sequence &&

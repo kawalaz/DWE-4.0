@@ -2,11 +2,20 @@
 
 #include "dwe/world/RegionStateTransfer.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -31,7 +40,9 @@ public:
     explicit FileRegionStateSnapshotStore(std::filesystem::path directory,
                                           std::size_t max_record_bytes = 64u * 1024u * 1024u)
         : directory_(std::move(directory)), max_record_bytes_(max_record_bytes) {
-        if (directory_.empty() || max_record_bytes_ < 96)
+        if (directory_.empty() || max_record_bytes_ < 97 ||
+            max_record_bytes_ > static_cast<std::size_t>(
+                std::numeric_limits<std::streamoff>::max()))
             throw std::invalid_argument("invalid snapshot store configuration");
         std::error_code ec;
         std::filesystem::create_directories(directory_, ec);
@@ -54,8 +65,10 @@ public:
             return identical(existing, manifest, payload)
                 ? RegionStateSnapshotStoreWriteResult::Durable
                 : RegionStateSnapshotStoreWriteResult::NotWritten;
-        if (std::filesystem::exists(destination))
-            return RegionStateSnapshotStoreWriteResult::NotWritten;
+        std::error_code exists_error;
+        const bool destination_exists = std::filesystem::exists(destination, exists_error);
+        if (exists_error) return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        if (destination_exists) return RegionStateSnapshotStoreWriteResult::NotWritten;
 
         const auto temporary = temporary_path(transfer_id);
 #ifdef _WIN32
@@ -73,7 +86,7 @@ public:
             offset += written;
         }
         if (ok) ok = FlushFileBuffers(file) != 0;
-        CloseHandle(file);
+        if (!CloseHandle(file)) ok = false;
         if (!ok) {
             DeleteFileW(temporary.c_str());
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
