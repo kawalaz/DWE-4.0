@@ -2192,3 +2192,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - A cross-transfer conflict forces host inspection even if each individual transfer's lease/route assessment appears plausible. The assessment does not choose a winner, mutate authority/routing, replay callbacks, or touch snapshots.
 - Added a regression with two distinct pending transfer IDs targeting the same region; it verifies conflict grouping and non-mutation of the route.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Classify conflicting transfer identities within a region startup conflict (2026-12-21)
+- Startup conflict groups now retain the first observed expected source, target, and source epoch, and separately flag disagreement in each field across unresolved transfers for the same region.
+- The region remains conflicted whenever multiple unresolved transfers exist, even if their identities match. The extra flags explain whether the ambiguity also includes competing sources, targets, or epoch expectations; they do not choose a winner or change authority/routing.
+- Extended tests to verify a target-only disagreement and a three-transfer case with source, target, and source-epoch disagreement.
+- Assessment remains read-only. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

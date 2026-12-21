@@ -501,6 +501,30 @@ int main() {
                   conflict_assessment.requires_host_inspection() &&
                   !conflict_assessment.consistent(),
               "cross-transfer region conflict requires host inspection");
+        check(conflict_assessment.conflicting_regions.front().target_conflict &&
+                  !conflict_assessment.conflicting_regions.front().source_conflict &&
+                  !conflict_assessment.conflicting_regions.front().source_epoch_conflict &&
+                  conflict_assessment.conflicting_regions.front().expected_source == ServerID{10} &&
+                  conflict_assessment.conflicting_regions.front().expected_source_epoch == 4,
+              "classify conflicting target expectation separately from source and epoch");
+        auto third_pending = first_pending;
+        third_pending.transfer_id = 9602;
+        third_pending.source = {30};
+        third_pending.target = {20};
+        third_pending.source_epoch = 5;
+        check(conflict_journal.append(conflict_journal_store, third_pending),
+              "seed transfer with conflicting source and epoch expectations");
+        check(conflict_journal.recover(conflict_journal_store),
+              "recover multi-transfer journal for identity conflict assessment");
+        const auto identity_conflict_assessment = assess_region_handoff_startup_read_only(
+            inventory, conflict_journal, reconciliation_store,
+            startup_authority, conflict_directory);
+        check(identity_conflict_assessment.conflicting_regions.size() == 1 &&
+                  identity_conflict_assessment.conflicting_regions.front().transfer_ids.size() == 3 &&
+                  identity_conflict_assessment.conflicting_regions.front().source_conflict &&
+                  identity_conflict_assessment.conflicting_regions.front().target_conflict &&
+                  identity_conflict_assessment.conflicting_regions.front().source_epoch_conflict,
+              "classify source, target and epoch disagreement across unresolved transfers");
         const auto conflict_route = conflict_directory.lookup({7});
         check(conflict_route && conflict_route->owner == ServerID{10} &&
                   conflict_route->epoch == 4 && conflict_route->status == RegionRouteStatus::Active,

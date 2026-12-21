@@ -21,6 +21,16 @@ struct RegionHandoffStartupTransferAssessment {
 struct RegionHandoffStartupRegionConflict {
     RegionID region{};
     std::vector<std::uint64_t> transfer_ids;
+    ServerID expected_source{};
+    ServerID expected_target{};
+    std::uint64_t expected_source_epoch{0};
+    bool source_conflict{false};
+    bool target_conflict{false};
+    bool source_epoch_conflict{false};
+
+    bool has_identity_conflict() const noexcept {
+        return source_conflict || target_conflict || source_epoch_conflict;
+    }
 };
 
 struct RegionHandoffStartupAssessment {
@@ -74,33 +84,44 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
             {record, disposition, snapshot_evidence_consistent});
     }
 
-    // More than one unresolved handoff for a region is ambiguous even when each
-    // individual journal/lease/route assessment looks locally plausible. Keep
-    // terminal histories out of this check so a later sequential migration is valid.
-    for (std::size_t i = 0; i < assessment.transfers.size(); ++i) {
-        const auto& first = assessment.transfers[i];
-        if (first.disposition == RegionHandoffRecoveryDisposition::TerminalAborted ||
-            first.disposition == RegionHandoffRecoveryDisposition::TerminalActivated)
+    // Group every unresolved transfer for a region and retain which parts of
+    // their expected handoff identity disagree. A shared region alone is already
+    // ambiguous; differing source, target, or source epoch makes the conflict
+    // more specific for an operator, but never selects a winning transfer.
+    for (const auto& transfer : assessment.transfers) {
+        if (transfer.disposition == RegionHandoffRecoveryDisposition::TerminalAborted ||
+            transfer.disposition == RegionHandoffRecoveryDisposition::TerminalActivated)
             continue;
 
         auto conflict = std::find_if(assessment.conflicting_regions.begin(),
                                      assessment.conflicting_regions.end(),
             [&](const RegionHandoffStartupRegionConflict& item) {
-                return item.region == first.record.region;
+                return item.region == transfer.record.region;
             });
         if (conflict == assessment.conflicting_regions.end()) {
-            std::vector<std::uint64_t> ids{first.record.transfer_id};
-            for (std::size_t j = i + 1; j < assessment.transfers.size(); ++j) {
-                const auto& other = assessment.transfers[j];
-                if (other.record.region == first.record.region &&
-                    other.disposition != RegionHandoffRecoveryDisposition::TerminalAborted &&
-                    other.disposition != RegionHandoffRecoveryDisposition::TerminalActivated)
-                    ids.push_back(other.record.transfer_id);
-            }
-            if (ids.size() > 1)
-                assessment.conflicting_regions.push_back({first.record.region, std::move(ids)});
+            assessment.conflicting_regions.push_back({
+                transfer.record.region, {transfer.record.transfer_id},
+                transfer.record.source, transfer.record.target,
+                transfer.record.source_epoch, false, false, false});
+            continue;
         }
+
+        conflict->transfer_ids.push_back(transfer.record.transfer_id);
+        conflict->source_conflict =
+            conflict->source_conflict || conflict->expected_source != transfer.record.source;
+        conflict->target_conflict =
+            conflict->target_conflict || conflict->expected_target != transfer.record.target;
+        conflict->source_epoch_conflict =
+            conflict->source_epoch_conflict ||
+            conflict->expected_source_epoch != transfer.record.source_epoch;
     }
+    assessment.conflicting_regions.erase(
+        std::remove_if(assessment.conflicting_regions.begin(),
+                       assessment.conflicting_regions.end(),
+            [](const RegionHandoffStartupRegionConflict& conflict) {
+                return conflict.transfer_ids.size() < 2;
+            }),
+        assessment.conflicting_regions.end());
     return assessment;
 }
 
