@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -31,6 +33,21 @@
 #endif
 
 namespace dwe::world {
+
+enum class RegionSnapshotStoreFileKind {
+    Snapshot,
+    Temporary,
+    Other
+};
+
+struct RegionSnapshotStoreFileInfo {
+    std::string filename;
+    RegionSnapshotStoreFileKind kind{RegionSnapshotStoreFileKind::Other};
+    std::uint64_t transfer_id{};
+    std::uintmax_t size_bytes{};
+    bool regular_file{};
+    bool verified_snapshot{};
+};
 
 // One file per transfer ID. Writes are create-only and idempotent only for
 // identical records. Use a local filesystem honoring fsync/FlushFileBuffers
@@ -142,6 +159,64 @@ public:
         if (!transfer_id) return false;
         std::lock_guard lock(mutex_);
         return read_unlocked(transfer_id, out);
+    }
+
+    // Read-only inventory for startup diagnostics and operator reconciliation.
+    // Temporary files are reported, never removed; callers must not infer that
+    // an old-looking temporary file is safe to delete while another process writes.
+    std::vector<RegionSnapshotStoreFileInfo> scan_files() const {
+        std::lock_guard lock(mutex_);
+        std::vector<RegionSnapshotStoreFileInfo> entries;
+        std::error_code ec;
+        std::filesystem::directory_iterator it(directory_, ec), end;
+        if (ec) throw std::system_error(ec, "cannot scan snapshot store directory");
+        for (; it != end; it.increment(ec)) {
+            if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
+            RegionSnapshotStoreFileInfo info;
+            info.filename = it->path().filename().string();
+            const auto status = it->symlink_status(ec);
+            if (ec) throw std::system_error(ec, "cannot inspect snapshot store entry");
+            info.regular_file = std::filesystem::is_regular_file(status);
+            if (info.regular_file) {
+                info.size_bytes = it->file_size(ec);
+                if (ec) throw std::system_error(ec, "cannot read snapshot store entry size");
+            }
+            if (!info.regular_file) {
+                entries.push_back(std::move(info));
+                continue;
+            }
+
+            const auto name = std::string_view(info.filename);
+            const auto parse_number = [](std::string_view value, std::uint64_t& parsed) {
+                if (value.empty()) return false;
+                const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+                return result.ec == std::errc{} && result.ptr == value.data() + value.size();
+            };
+            if (name.ends_with(".dwss")) {
+                const auto id_text = name.substr(0, name.size() - 5);
+                if (parse_number(id_text, info.transfer_id) && info.transfer_id != 0) {
+                    info.kind = RegionSnapshotStoreFileKind::Snapshot;
+                    StoredRegionStateSnapshot snapshot;
+                    info.verified_snapshot = read_unlocked(info.transfer_id, snapshot);
+                }
+            } else if (name.ends_with(".tmp")) {
+                const auto stem = name.substr(0, name.size() - 4);
+                const auto first = stem.find('.');
+                const auto second = first == std::string_view::npos
+                    ? std::string_view::npos : stem.find('.', first + 1);
+                std::uint64_t transfer{}, process{}, counter{};
+                if (first != std::string_view::npos && second != std::string_view::npos &&
+                    stem.find('.', second + 1) == std::string_view::npos &&
+                    parse_number(stem.substr(0, first), transfer) && transfer != 0 &&
+                    parse_number(stem.substr(first + 1, second - first - 1), process) &&
+                    parse_number(stem.substr(second + 1), counter)) {
+                    info.kind = RegionSnapshotStoreFileKind::Temporary;
+                    info.transfer_id = transfer;
+                }
+            }
+            entries.push_back(std::move(info));
+        }
+        return entries;
     }
 
 private:

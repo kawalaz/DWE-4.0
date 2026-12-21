@@ -311,6 +311,38 @@ int main() {
         StoredRegionStateSnapshot damaged;
         check(!reopened_store.read(9100, damaged),
               "file store rejects damaged record checksum");
+
+        {
+            std::ofstream stale(store_dir / "9200.123.1.tmp", std::ios::binary);
+            stale << "interrupted write";
+        }
+        {
+            std::ofstream unrelated(store_dir / "operator-notes.txt", std::ios::binary);
+            unrelated << "leave untouched";
+        }
+        {
+            std::ofstream malformed(store_dir / "9201.dwss", std::ios::binary);
+            malformed << "partial record";
+        }
+        const auto inventory = reopened_store.scan_files();
+        const auto has_entry = [&](const std::string& filename,
+                                   RegionSnapshotStoreFileKind kind,
+                                   bool verified) {
+            for (const auto& entry : inventory)
+                if (entry.filename == filename && entry.kind == kind &&
+                    entry.verified_snapshot == verified) return true;
+            return false;
+        };
+        check(has_entry("9101.dwss", RegionSnapshotStoreFileKind::Snapshot, true),
+              "diagnostic scan verifies complete immutable snapshot");
+        check(has_entry("9100.dwss", RegionSnapshotStoreFileKind::Snapshot, false),
+              "diagnostic scan reports checksum-damaged final record");
+        check(has_entry("9201.dwss", RegionSnapshotStoreFileKind::Snapshot, false),
+              "diagnostic scan reports incomplete final record");
+        check(has_entry("9200.123.1.tmp", RegionSnapshotStoreFileKind::Temporary, false),
+              "diagnostic scan inventories interrupted temporary files");
+        check(has_entry("operator-notes.txt", RegionSnapshotStoreFileKind::Other, false),
+              "diagnostic scan leaves unrelated files identifiable");
     }
     std::error_code cleanup_error;
     std::filesystem::remove_all(store_dir, cleanup_error);

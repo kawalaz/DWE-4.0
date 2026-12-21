@@ -2136,3 +2136,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Both OpenSSL mTLS jobs passed; all failures were isolated to this missing test setup, not compilation or mTLS.
 - Correction: add the missing 8-thread test using eight independent filesystem-store instances writing an identical immutable record under transfer ID 9101. Each result must be Durable, and the existing post-reopen assertion verifies the published record.
 - No local build/test was run. Exact-SHA CI for the correction is pending. No PR/merge; master remains untouched.
+
+
+### Add read-only snapshot-store inventory and verification (2026-12-21)
+- Added `scan_files()` to the filesystem snapshot adapter. It inventories regular files without deleting or modifying them, classifies recognized snapshot/temp names, records sizes and transfer IDs, and verifies final `.dwss` records using the existing complete-record and payload checksums.
+- Invalid/truncated final records remain visible as unverified snapshot entries; temporary files are listed but never automatically removed. Unrelated files and non-regular entries are not treated as snapshots.
+- Directory enumeration and metadata errors are surfaced as `std::system_error`; a partial scan is not silently reported as complete.
+- Added tests for valid, checksum-damaged, truncated, temporary, and unrelated files. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
