@@ -213,11 +213,14 @@ int run_server(const char* ca, const char* cert, const char* key,
 
     const std::size_t expected_registry_size = abort_first_peer
         ? 0 : (expect_replacement ? client_count : 0);
-    // The client-side repeated-reconnect scenario may legitimately spend up to
-    // 28 seconds waiting for two independently scheduled retries. Keep the
-    // inbound target alive beyond that window so it can observe both close events.
+    // Keep targets alive beyond the client-side retry/rotation windows. The
+    // concurrent outbound-rotation scenario can spend most of its 22-second
+    // client deadline waiting for both replacement sessions and their pongs.
+    const bool extended_observation_window =
+        (abort_first_peer && abort_reconnects > 1) ||
+        (!rotate_server_context && expect_replacement && client_count > 1);
     const auto deadline = std::chrono::steady_clock::now() +
-        (abort_first_peer && abort_reconnects > 1
+        (extended_observation_window
             ? std::chrono::seconds(35) : std::chrono::seconds(25));
     while (std::chrono::steady_clock::now() < deadline &&
            (original_sessions.size() < client_count ||
@@ -1325,8 +1328,14 @@ int main(int argc, char** argv) {
                       "second outbound peer rotates its client TLS context and reauthenticates");
 
             const bool outbound_server_finished = wait_for_process(
-                outbound_server_process, std::chrono::seconds(25),
+                outbound_server_process, std::chrono::seconds(40),
                 outbound_server_status);
+            if (!outbound_server_finished ||
+                !process_succeeded(outbound_server_status)) {
+                std::cerr << "outbound rotation target diagnostics: finished="
+                          << outbound_server_finished
+                          << " exit_code=" << outbound_server_status << '\n';
+            }
             check(outbound_server_finished &&
                   process_succeeded(outbound_server_status),
                   "target observes both outbound peers reconnect and exchange application frames");

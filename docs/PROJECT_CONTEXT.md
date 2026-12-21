@@ -1890,3 +1890,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added round-trip and malformed/unknown-code regression tests.
 - This is protocol parsing support, not a claim that remote control messages automatically drive coordinator callbacks; orchestration remains a host integration responsibility.
 - Exact-head CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Stabilize concurrent outbound mTLS rotation test on Windows (2026-12-21)
+- The Windows separate-process run showed that both outbound clients completed their TLS-context rotation, but the shared inbound target failed its independent lifecycle assertion at the shorter observation deadline.
+- Extended the target's observation window to 35 seconds only for the concurrent outbound-rotation case (the repeated-abort case keeps its existing 35-second window; unrelated scenarios retain 25 seconds). The parent now allows 40 seconds to collect the target's result.
+- Added parent-side target completion/exit-code diagnostics so a future failure distinguishes a timeout from a target-side assertion exit. Assertions still require both original and replacement sessions and one application-frame exchange per session; no lifecycle requirement was removed.
+- No local build/test was run. Exact-head Linux/Windows mTLS CI is required. No PR/merge; `master` remains untouched.
