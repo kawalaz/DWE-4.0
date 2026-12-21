@@ -1,3 +1,9 @@
+### Tighten startup authority-route consistency against journal identity (2026-12-21)
+- `authority_route_consistent()` previously accepted any lease and route that agreed with each other, even if both pointed to an owner/epoch unrelated to the journaled source or target.
+- It now requires both observations to match the same journaled endpoint (source at the source epoch or target at the next epoch), in addition to being present and mutually consistent.
+- Added a focused regression for a mutually matching but journal-unrelated authority/route pair. This is diagnostic-only and does not mutate authority or routing.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Aggregate startup journal integrity reporting (2026-12-21)
 - Startup assessment now propagates journal recovery-required state, failure classification, first failing record index, and decoded sequence where available.
 - Any unresolved journal recovery failure forces host inspection and makes the aggregate startup assessment inconsistent, even when the journal accepted no records into memory.

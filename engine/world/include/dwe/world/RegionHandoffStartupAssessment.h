@@ -26,7 +26,9 @@ struct RegionHandoffStartupTransferAssessment {
     bool lease_route_disagreement{false};
 
     bool authority_route_consistent() const noexcept {
-        return lease_present && route_present && !lease_route_disagreement;
+        return lease_present && route_present && !lease_route_disagreement &&
+               ((lease_matches_source && route_matches_source) ||
+                (lease_matches_target && route_matches_target));
     }
 };
 

@@ -617,6 +617,14 @@ int main() {
                   divergent_startup.requires_host_inspection(),
               "startup assessment exposes divergent authoritative lease and local route");
 
+        RegionHandoffStartupTransferAssessment unrelated_authority;
+        unrelated_authority.lease_present = true;
+        unrelated_authority.route_present = true;
+        // Mutual agreement is insufficient if both observations are unrelated
+        // to the source and target identities recorded in the handoff journal.
+        check(!unrelated_authority.authority_route_consistent(),
+              "authority and route must match a journaled handoff endpoint");
+
         const auto startup_lease = startup_authority.lease({7});
         const auto startup_route = startup_directory.lookup({7});
         check(startup_lease && startup_lease->owner == ServerID{10} && startup_lease->epoch == 4 &&
