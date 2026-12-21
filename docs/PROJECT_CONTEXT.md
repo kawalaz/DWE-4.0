@@ -2143,3 +2143,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Invalid/truncated final records remain visible as unverified snapshot entries; temporary files are listed but never automatically removed. Unrelated files and non-regular entries are not treated as snapshots.
 - Directory enumeration and metadata errors are surfaced as `std::system_error`; a partial scan is not silently reported as complete.
 - Added tests for valid, checksum-damaged, truncated, temporary, and unrelated files. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Resolve Windows concurrent snapshot publication conflicts from destination state (2026-12-21)
+- Windows CI exposed that concurrent identical writers could receive a failed no-replace `MoveFileExW` result whose error code was not sufficient to classify the race consistently.
+- The Windows path now checks the destination after any failed move: a readable identical record returns Durable, a readable conflicting or existing-but-unreadable destination returns NotWritten, and only an absent destination with an otherwise unclassified error remains Indeterminate.
+- The concurrency regression now prints the returned enum value before failing, preserving the assertion while making future platform-specific failures diagnosable.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

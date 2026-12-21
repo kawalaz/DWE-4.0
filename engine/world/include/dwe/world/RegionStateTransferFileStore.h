@@ -111,9 +111,20 @@ public:
         if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) {
             const DWORD error = GetLastError();
             DeleteFileW(temporary.c_str());
+
+            // Windows filesystems may report either FILE_EXISTS/ALREADY_EXISTS
+            // or ACCESS_DENIED when a no-replace move races with another
+            // publisher. Resolve the outcome from the destination itself,
+            // rather than relying on a filesystem-specific error mapping.
             StoredRegionStateSnapshot raced;
-            if (read_unlocked(transfer_id, raced) && identical(raced, manifest, payload))
-                return RegionStateSnapshotStoreWriteResult::Durable;
+            if (read_unlocked(transfer_id, raced))
+                return identical(raced, manifest, payload)
+                    ? RegionStateSnapshotStoreWriteResult::Durable
+                    : RegionStateSnapshotStoreWriteResult::NotWritten;
+
+            const DWORD attributes = GetFileAttributesW(destination.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES)
+                return RegionStateSnapshotStoreWriteResult::NotWritten;
             return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS
                 ? RegionStateSnapshotStoreWriteResult::NotWritten
                 : RegionStateSnapshotStoreWriteResult::Indeterminate;

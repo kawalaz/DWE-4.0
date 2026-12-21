@@ -264,9 +264,13 @@ int main() {
             });
         }
         for (auto& writer : writers) writer.join();
-        for (const auto result : results)
+        for (const auto result : results) {
+            if (result != RegionStateSnapshotStoreWriteResult::Durable)
+                std::cerr << "Concurrent snapshot writer returned status "
+                          << static_cast<int>(result) << '\\n';
             check(result == RegionStateSnapshotStoreWriteResult::Durable,
                   "concurrent identical publication is durable for every writer");
+        }
     }
     {
         FileRegionStateSnapshotStore file_store(store_dir, 1024 * 1024);
