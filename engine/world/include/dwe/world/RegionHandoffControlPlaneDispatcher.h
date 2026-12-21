@@ -229,17 +229,23 @@ private:
 
     using TransferKey = std::pair<dwe::core::SessionId, std::uint64_t>;
 
-    void notify_interrupted(const TransferKey& key, const Transfer& transfer, RegionHandoffInterruptionReason reason) {
+    void notify_interrupted(const TransferKey& key, const Transfer& transfer,
+                             RegionHandoffInterruptionReason reason) {
         if (!interrupted_) return;
         const auto peer = adapter_.peer_for(key.first);
-        if (peer) interrupted_(key.first, *peer, key.second, transfer.region, transfer.source_epoch, reason);
+        if (peer)
+            interrupted_(key.first, *peer, key.second, transfer.region,
+                         transfer.source_epoch, reason);
     }
 
     RegionHandoffDispatchResult unbind(dwe::core::SessionId session) {
         const auto peer = adapter_.peer_for(session);
         for (auto it = transfers_.begin(); it != transfers_.end();) {
             if (it->first.first != session) { ++it; continue; }
-            if (peer && interrupted_) interrupted_(session, *peer, it->first.second, it->second.region, it->second.source_epoch, RegionHandoffInterruptionReason::PeerUnavailable);
+            if (peer && interrupted_)
+                interrupted_(session, *peer, it->first.second, it->second.region,
+                             it->second.source_epoch,
+                             RegionHandoffInterruptionReason::PeerUnavailable);
             release(session, it->second);
             it = transfers_.erase(it);
         }
@@ -319,6 +325,7 @@ private:
         auto it = transfers_.find(key);
 
         if (it != transfers_.end() && now >= it->second.deadline) {
+            notify_interrupted(key, it->second, RegionHandoffInterruptionReason::TimedOut);
             release(session, it->second);
             transfers_.erase(it);
             inbound_sequences_.erase(key);
