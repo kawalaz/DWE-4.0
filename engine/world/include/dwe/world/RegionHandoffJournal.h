@@ -1,0 +1,121 @@
+#pragma once
+#include "dwe/world/WorldReplication.h"
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <tuple>
+#include <vector>
+
+namespace dwe::world {
+enum class RegionHandoffJournalEvent : std::uint8_t {
+    Begun=1, SnapshotStaged, SourceFrozen, FinalDeltaSealed,
+    AuthorityCommitIntent, AuthorityCommitted, Activated, Aborted, ReconciliationRequired
+};
+struct RegionHandoffJournalRecord {
+    std::uint64_t sequence{0}, transfer_id{0};
+    RegionID region{}; ServerID source{}, target{};
+    std::uint64_t source_epoch{0};
+    RegionHandoffJournalEvent event{RegionHandoffJournalEvent::Begun};
+    std::uint64_t snapshot_sequence{0}, final_delta_sequence{0};
+};
+namespace region_handoff_journal_detail {
+inline constexpr std::uint32_t magic=0x4457484A; // DWHJ
+inline constexpr std::size_t encoded_bytes=88;
+inline void put32(std::vector<std::uint8_t>& o,std::uint32_t v){for(int s=24;s>=0;s-=8)o.push_back(std::uint8_t(v>>s));}
+inline void put64(std::vector<std::uint8_t>& o,std::uint64_t v){for(int s=56;s>=0;s-=8)o.push_back(std::uint8_t(v>>s));}
+inline bool get32(std::span<const std::uint8_t> b,std::size_t& p,std::uint32_t& v){if(p>b.size()||b.size()-p<4)return false;v=0;for(int i=0;i<4;++i)v=(v<<8)|b[p++];return true;}
+inline bool get64(std::span<const std::uint8_t> b,std::size_t& p,std::uint64_t& v){if(p>b.size()||b.size()-p<8)return false;v=0;for(int i=0;i<8;++i)v=(v<<8)|b[p++];return true;}
+inline std::uint64_t checksum(std::span<const std::uint8_t> b) noexcept {std::uint64_t h=14695981039346656037ull;for(auto v:b){h^=v;h*=1099511628211ull;}return h;}
+inline auto key(const RegionHandoffJournalRecord& r){return std::tuple{r.transfer_id,r.region.value,r.source.value,r.target.value,r.source_epoch};}
+inline bool valid(const RegionHandoffJournalRecord& r) noexcept {
+    const auto e=static_cast<std::uint8_t>(r.event);
+    if(!r.sequence||!r.transfer_id||!r.region||!r.source||!r.target||r.source==r.target||!r.source_epoch||e<1||e>9)return false;
+    if(r.event==RegionHandoffJournalEvent::Begun)return !r.snapshot_sequence&&!r.final_delta_sequence;
+    if(r.event==RegionHandoffJournalEvent::Aborted||r.event==RegionHandoffJournalEvent::ReconciliationRequired)
+        return !r.final_delta_sequence||(r.snapshot_sequence&&r.final_delta_sequence>=r.snapshot_sequence);
+    if(!r.snapshot_sequence)return false;
+    if(r.event==RegionHandoffJournalEvent::SnapshotStaged||r.event==RegionHandoffJournalEvent::SourceFrozen)return !r.final_delta_sequence;
+    return r.final_delta_sequence>=r.snapshot_sequence;
+}
+inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noexcept {
+    using E=RegionHandoffJournalEvent;
+    switch(a){
+    case E::Begun:return b==E::SnapshotStaged||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::SnapshotStaged:return b==E::SourceFrozen||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::SourceFrozen:return b==E::FinalDeltaSealed||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::FinalDeltaSealed:return b==E::AuthorityCommitIntent||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::AuthorityCommitIntent:return b==E::AuthorityCommitted||b==E::ReconciliationRequired;
+    case E::AuthorityCommitted:return b==E::Activated||b==E::ReconciliationRequired;
+    default:return false;
+    }
+}
+}
+class RegionHandoffJournalCodec {
+public:
+ static std::optional<std::vector<std::uint8_t>> encode(const RegionHandoffJournalRecord& r){
+    using namespace region_handoff_journal_detail;if(!valid(r))return std::nullopt;
+    std::vector<std::uint8_t> o;o.reserve(encoded_bytes);put32(o,magic);o.push_back(1);o.insert(o.end(),3,0);
+    put64(o,r.sequence);put64(o,r.transfer_id);put64(o,r.region.value);put64(o,r.source.value);
+    put64(o,r.target.value);put64(o,r.source_epoch);o.push_back(static_cast<std::uint8_t>(r.event));
+    o.insert(o.end(),7,0);put64(o,r.snapshot_sequence);put64(o,r.final_delta_sequence);put64(o,checksum(o));return o;
+ }
+ static bool decode(std::span<const std::uint8_t> b,RegionHandoffJournalRecord& out){
+    using namespace region_handoff_journal_detail;if(b.size()!=encoded_bytes)return false;
+    const auto sum_pos=b.size()-8;std::size_t p=sum_pos;std::uint64_t sum{};
+    if(!get64(b,p,sum)||sum!=checksum(b.first(sum_pos)))return false;
+    p=0;std::uint32_t m{};if(!get32(b,p,m)||m!=magic||b[p++]!=1||b[p++]||b[p++]||b[p++])return false;
+    RegionHandoffJournalRecord r;
+    if(!get64(b,p,r.sequence)||!get64(b,p,r.transfer_id)||!get64(b,p,r.region.value)||
+       !get64(b,p,r.source.value)||!get64(b,p,r.target.value)||!get64(b,p,r.source_epoch)||p>=b.size())return false;
+    r.event=static_cast<RegionHandoffJournalEvent>(b[p++]);
+    for(int i=0;i<7;++i)if(p>=b.size()||b[p++])return false;
+    if(!get64(b,p,r.snapshot_sequence)||!get64(b,p,r.final_delta_sequence)||p!=sum_pos||!valid(r))return false;
+    out=r;return true;
+ }
+};
+// Store success means the record is durable, including the adapter's required flush.
+// read_all preserves append order and must report corruption rather than skip records.
+class IRegionHandoffJournalStore {
+public:
+ virtual ~IRegionHandoffJournalStore()=default;
+ virtual bool append_and_flush(std::span<const std::uint8_t>)=0;
+ virtual bool read_all(std::vector<std::vector<std::uint8_t>>&) =0;
+};
+// Validates history only. It never replays callbacks, mutates authority, or persists snapshot bytes.
+class RegionHandoffJournal {
+ using Key=std::tuple<std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t>;
+ std::map<Key,RegionHandoffJournalRecord> latest_;
+ std::uint64_t next_{1};
+public:
+ bool recover(IRegionHandoffJournalStore& store){
+    std::vector<std::vector<std::uint8_t>> bytes;if(!store.read_all(bytes))return false;
+    std::map<Key,RegionHandoffJournalRecord> rebuilt;std::uint64_t expected=1;
+    for(const auto& b:bytes){RegionHandoffJournalRecord r;if(!RegionHandoffJournalCodec::decode(b,r)||r.sequence!=expected++)return false;
+      const auto k=region_handoff_journal_detail::key(r);auto it=rebuilt.find(k);
+      if(it==rebuilt.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
+      else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
+              r.snapshot_sequence<it->second.snapshot_sequence||
+              r.final_delta_sequence<it->second.final_delta_sequence)return false;
+      rebuilt[k]=r;
+    }
+    latest_=std::move(rebuilt);next_=expected;return true;
+ }
+ bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r){
+    r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
+    const auto k=region_handoff_journal_detail::key(r);auto it=latest_.find(k);
+    if(it==latest_.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
+    else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
+            r.snapshot_sequence<it->second.snapshot_sequence||
+            r.final_delta_sequence<it->second.final_delta_sequence)return false;
+    auto bytes=RegionHandoffJournalCodec::encode(r);if(!bytes||!store.append_and_flush(*bytes))return false;
+    latest_[k]=r;++next_;return true;
+ }
+ std::optional<RegionHandoffJournalRecord> latest(std::uint64_t id,RegionID region,ServerID source,ServerID target,std::uint64_t epoch)const{
+    Key k{id,region.value,source.value,target.value,epoch};auto it=latest_.find(k);
+    return it==latest_.end()?std::nullopt:std::optional<RegionHandoffJournalRecord>(it->second);
+ }
+ std::uint64_t next_sequence()const noexcept{return next_;}
+ std::size_t transfer_count()const noexcept{return latest_.size();}
+};
+} // namespace dwe::world

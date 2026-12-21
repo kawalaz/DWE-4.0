@@ -1982,3 +1982,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Duplicate interruption records are keyed by session + transfer ID; control-message records by session + transfer ID + message kind + sequence. Capacity overflow is explicit (`Full` plus a dropped counter); records are never silently evicted. The host inspects the front record and removes it only after reconciliation.
 - This queue is in-memory only, not crash-durable. Production hosts needing restart recovery must persist the same event identity and coordinator reconciliation state in their own durable store. All methods are world-thread-only, not internally synchronized.
 - Added tests for insertion, deduplication, capacity overflow, explicit removal, and reuse of capacity. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Add storage-agnostic append-only handoff journal foundation (2026-12-21)
+- Added a versioned fixed-width handoff journal codec with a monotonic record sequence, transfer identity, lifecycle milestone, snapshot/final-delta cursors, and an FNV-1a checksum for accidental corruption (not authentication).
+- Added `IRegionHandoffJournalStore`: adapters may report append success only after durable flush; recovery must preserve append order and report corruption. `RegionHandoffJournal` validates sequence continuity and legal phase transitions, and does not advance memory state when durable append fails.
+- This is a storage contract and journal validator, not a production durable backend. The repository has no general persistence abstraction or filesystem/database journal adapter. It does not persist snapshot bytes, mutate authority, or replay host callbacks. Host integration must durably stage target world data and reconcile journal state with the authoritative lease store after restart.
+- Added tests for milestone recovery, sequence restoration, checksum damage, illegal transitions, and append failure. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
