@@ -213,7 +213,12 @@ int run_server(const char* ca, const char* cert, const char* key,
 
     const std::size_t expected_registry_size = abort_first_peer
         ? 0 : (expect_replacement ? client_count : 0);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+    // The client-side repeated-reconnect scenario may legitimately spend up to
+    // 28 seconds waiting for two independently scheduled retries. Keep the
+    // inbound target alive beyond that window so it can observe both close events.
+    const auto deadline = std::chrono::steady_clock::now() +
+        (abort_first_peer && abort_reconnects > 1
+            ? std::chrono::seconds(35) : std::chrono::seconds(25));
     while (std::chrono::steady_clock::now() < deadline &&
            (original_sessions.size() < client_count ||
             replacement_sessions.size() < (abort_first_peer ? abort_reconnects :

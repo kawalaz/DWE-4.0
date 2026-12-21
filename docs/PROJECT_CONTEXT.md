@@ -1852,3 +1852,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The tests assert the callback fires before state is discarded, carries the authenticated session/peer plus transfer/region/epoch identity, and distinguishes `TimedOut` from `PeerUnavailable`. They also verify reservations are released after notification.
 - The earlier late-frame timeout test remains in place. Together these cover timeout discovered by incoming traffic, explicit periodic expiry, and peer teardown; they still validate a host callback contract, not a production host-to-world-thread queue integration.
 - Exact-head CI is required; no local build/test was run. No PR or merge; `master` remains untouched.
+
+
+### Fix Windows repeated-reconnect integration-test timeout (2026-12-21)
+- The Windows mTLS job exposed a timing mismatch in the separate-process regression: the repeated-reconnect client is allowed 28 seconds to observe two retries, while the inbound test server stopped collecting events after 25 seconds.
+- Extended only the repeated-abort server scenario's observation window to 35 seconds. Other server scenarios retain the 25-second bound. This gives the target process time to observe both disconnects and replacements instead of reporting a false lifecycle-accounting failure while the client is still within its own deadline.
+- Corrected the Windows parent-process exit diagnostic newline so an exit code of 19 is not concatenated with a multi-character literal's numeric value.
+- This is a test-harness timing correction, not a relaxation of the assertions: exact session count, two disconnects, two reconnects, and stable peer isolation remain required.
