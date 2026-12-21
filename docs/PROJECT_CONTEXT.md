@@ -2277,3 +2277,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a startup-assessment regression for a `NeedsReconciliation` inventory that contains no specific findings while a journaled transfer has not yet reached `SnapshotStaged`.
 - Per-transfer snapshot evidence remains unknown/inconsistent rather than being marked clean solely because reconciliation produced an empty findings list. The aggregate continues to require host inspection based on the inventory health.
 - Test-only hardening; no automatic recovery, replay, or mutation was introduced. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover all journal-bound snapshot manifest identity mismatches (2026-12-21)
+- Extended snapshot reconciliation tests so an internally valid, durably stored snapshot is independently rejected when its manifest region, source server, target server, or source epoch differs from the durable handoff journal.
+- The existing sequence-mismatch regression remains in place. Findings are checked against the exact transfer ID, so unrelated orphan inventory entries do not satisfy the assertions.
+- Test-only coverage; reconciliation remains read-only and does not repair or adopt snapshots. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

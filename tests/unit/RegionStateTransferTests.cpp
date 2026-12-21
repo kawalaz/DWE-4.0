@@ -773,6 +773,40 @@ int main() {
               "attribute snapshot manifest mismatch and finding to its startup transfer");
 
 
+        // Verify every journal-bound manifest identity component independently.
+        // A validly stored/checksummed snapshot is still unsafe when it belongs to
+        // another region, source, target, or source epoch.
+        const auto check_manifest_identity_mismatch = [&](RegionStateTransferManifest candidate,
+                                                           const char* message) {
+            MemoryRegionSnapshotStore candidate_store;
+            check(candidate_store.write(9400, candidate, payload) ==
+                      RegionStateSnapshotStoreWriteResult::Durable,
+                  "seed independently mismatched but internally valid snapshot manifest");
+            const auto candidate_report = reconcile_region_snapshots_read_only(
+                inventory, journal, candidate_store);
+            check(std::any_of(candidate_report.findings.begin(), candidate_report.findings.end(),
+                      [](const auto& finding) {
+                          return finding.issue == RegionSnapshotReconciliationIssue::SnapshotManifestMismatch &&
+                                 finding.transfer_id == 9400;
+                      }), message);
+        };
+        auto identity_mismatch = manifest;
+        identity_mismatch.region = {8};
+        check_manifest_identity_mismatch(identity_mismatch,
+            "reject snapshot manifest for a different region");
+        identity_mismatch = manifest;
+        identity_mismatch.source = {11};
+        check_manifest_identity_mismatch(identity_mismatch,
+            "reject snapshot manifest for a different source server");
+        identity_mismatch = manifest;
+        identity_mismatch.target = {21};
+        check_manifest_identity_mismatch(identity_mismatch,
+            "reject snapshot manifest for a different target server");
+        identity_mismatch = manifest;
+        ++identity_mismatch.source_epoch;
+        check_manifest_identity_mismatch(identity_mismatch,
+            "reject snapshot manifest for a different source epoch");
+
         inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
         inventory.files[0].verified_snapshot = false;
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
