@@ -30,6 +30,12 @@ struct RegionHandoffStartupTransferAssessment {
                ((lease_matches_source && route_matches_source) ||
                 (lease_matches_target && route_matches_target));
     }
+
+    bool requires_host_inspection() const noexcept {
+        return !snapshot_evidence_consistent || !authority_route_consistent() ||
+               (disposition != RegionHandoffRecoveryDisposition::TerminalAborted &&
+                disposition != RegionHandoffRecoveryDisposition::TerminalActivated);
+    }
 };
 
 struct RegionHandoffStartupRegionConflict {
@@ -63,9 +69,7 @@ struct RegionHandoffStartupAssessment {
             has_conflicting_transfers()) return true;
         return std::any_of(transfers.begin(), transfers.end(),
             [](const RegionHandoffStartupTransferAssessment& transfer) {
-                return !transfer.authority_route_consistent() ||
-                       (transfer.disposition != RegionHandoffRecoveryDisposition::TerminalAborted &&
-                        transfer.disposition != RegionHandoffRecoveryDisposition::TerminalActivated);
+                return transfer.requires_host_inspection();
             });
     }
 

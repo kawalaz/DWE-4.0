@@ -1,3 +1,9 @@
+### Add per-transfer startup inspection decision (2026-12-21)
+- Added `RegionHandoffStartupTransferAssessment::requires_host_inspection()`, combining that transfer's snapshot evidence, journal-bound lease/route consistency, and terminal/non-terminal recovery disposition.
+- The aggregate assessment now delegates each transfer decision to this method, avoiding duplicated criteria and making the per-transfer result directly usable by host diagnostics.
+- Extended the divergent lease/route regression to assert the transfer-level decision. Global journal and snapshot-store failures remain aggregate-wide conditions.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Tighten startup authority-route consistency against journal identity (2026-12-21)
 - `authority_route_consistent()` previously accepted any lease and route that agreed with each other, even if both pointed to an owner/epoch unrelated to the journaled source or target.
 - It now requires both observations to match the same journaled endpoint (source at the source epoch or target at the next epoch), in addition to being present and mutually consistent.

@@ -614,6 +614,7 @@ int main() {
                   divergent_startup.transfers.front().route_matches_target &&
                   divergent_startup.transfers.front().lease_route_disagreement &&
                   !divergent_startup.transfers.front().authority_route_consistent() &&
+                  divergent_startup.transfers.front().requires_host_inspection() &&
                   divergent_startup.requires_host_inspection(),
               "startup assessment exposes divergent authoritative lease and local route");
 
