@@ -2283,3 +2283,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended snapshot reconciliation tests so an internally valid, durably stored snapshot is independently rejected when its manifest region, source server, target server, or source epoch differs from the durable handoff journal.
 - The existing sequence-mismatch regression remains in place. Findings are checked against the exact transfer ID, so unrelated orphan inventory entries do not satisfy the assertions.
 - Test-only coverage; reconciliation remains read-only and does not repair or adopt snapshots. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Reject duplicate snapshot identities during startup reconciliation (2026-12-21)
+- Snapshot inventory reconciliation now detects multiple regular snapshot entries that parse to the same numeric transfer ID. This can occur with distinct filenames such as the canonical `9400.dwss` and an alias `00009400.dwss`.
+- Every entry for a duplicated identity is excluded from manifest reconciliation; one transfer-scoped `StoreEntryNeedsReview` finding is emitted and the ID is still counted as observed, avoiding a misleading additional missing-snapshot finding.
+- Added a regression proving that the reconciliation report and combined startup assessment both reject the duplicate identity and require host inspection. No file is selected, adopted, repaired, or deleted.
+- No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

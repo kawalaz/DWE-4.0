@@ -598,6 +598,30 @@ int main() {
                   RegionHandoffRecoveryDisposition::PreFenceNeedsHostDecision &&
                   startup.requires_host_inspection() && !startup.consistent(),
               "combined startup assessment keeps pre-fence transfer for host decision");
+
+        // A leading-zero filename is parsed as the same numeric transfer ID as
+        // its canonical filename. Do not select either inventory entry as the
+        // authoritative snapshot when two paths claim one transfer identity.
+        auto duplicate_inventory = inventory;
+        duplicate_inventory.files.push_back({
+            "00009400.dwss", RegionSnapshotStoreFileKind::Snapshot,
+            9400, payload.size() + 96, true, true});
+        const auto duplicate_report = reconcile_region_snapshots_read_only(
+            duplicate_inventory, journal, reconciliation_store);
+        check(!duplicate_report.consistent() && duplicate_report.findings.size() == 1 &&
+                  duplicate_report.findings.front().issue ==
+                      RegionSnapshotReconciliationIssue::StoreEntryNeedsReview &&
+                  duplicate_report.findings.front().transfer_id == 9400 &&
+                  duplicate_report.findings.front().filename == "9400.dwss",
+              "reject duplicate snapshot inventory identity without selecting a file");
+        const auto duplicate_startup = assess_region_handoff_startup_read_only(
+            duplicate_inventory, journal, reconciliation_store,
+            startup_authority, startup_directory);
+        check(duplicate_startup.transfers.size() == 1 &&
+                  !duplicate_startup.transfers.front().snapshot_evidence_consistent &&
+                  duplicate_startup.transfers.front().requires_host_inspection() &&
+                  duplicate_startup.requires_host_inspection(),
+              "duplicate snapshot identity blocks clean startup evidence for its transfer");
         // A failed journal recovery must remain visible in the aggregate startup
         // report even when no transfer records were accepted into memory.
         MemoryHandoffJournalStore damaged_startup_store;

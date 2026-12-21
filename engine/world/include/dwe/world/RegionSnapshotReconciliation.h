@@ -51,11 +51,38 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
     }
 
     const auto records = journal.latest_records();
+    std::vector<std::uint64_t> snapshot_ids;
+    snapshot_ids.reserve(inspection.files.size());
+    for (const auto& file : inspection.files) {
+        if (file.kind == RegionSnapshotStoreFileKind::Snapshot && file.regular_file)
+            snapshot_ids.push_back(file.transfer_id);
+    }
+    std::sort(snapshot_ids.begin(), snapshot_ids.end());
+    std::vector<std::uint64_t> duplicate_snapshot_ids;
+    for (std::size_t i = 1; i < snapshot_ids.size(); ++i) {
+        if (snapshot_ids[i] == snapshot_ids[i - 1] &&
+            (duplicate_snapshot_ids.empty() ||
+             duplicate_snapshot_ids.back() != snapshot_ids[i])) {
+            duplicate_snapshot_ids.push_back(snapshot_ids[i]);
+        }
+    }
+
     std::vector<std::uint64_t> observed_snapshot_ids;
-    observed_snapshot_ids.reserve(inspection.files.size());
+    observed_snapshot_ids.reserve(snapshot_ids.size());
 
     for (const auto& file : inspection.files) {
         if (file.kind == RegionSnapshotStoreFileKind::Snapshot && file.regular_file) {
+            if (std::find(duplicate_snapshot_ids.begin(), duplicate_snapshot_ids.end(),
+                          file.transfer_id) != duplicate_snapshot_ids.end()) {
+                if (std::find(observed_snapshot_ids.begin(), observed_snapshot_ids.end(),
+                              file.transfer_id) == observed_snapshot_ids.end()) {
+                    observed_snapshot_ids.push_back(file.transfer_id);
+                    report.findings.push_back({
+                        RegionSnapshotReconciliationIssue::StoreEntryNeedsReview,
+                        file.transfer_id, file.filename});
+                }
+                continue;
+            }
             observed_snapshot_ids.push_back(file.transfer_id);
             if (!file.verified_snapshot) {
                 report.findings.push_back({
