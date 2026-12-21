@@ -1,6 +1,7 @@
 #include "dwe/world/RegionStateTransfer.h"
 #include "dwe/world/RegionStateTransferFileStore.h"
 #include "dwe/world/RegionSnapshotReconciliation.h"
+#include "dwe/world/RegionHandoffStartupAssessment.h"
 
 #include <chrono>
 #include <cmath>
@@ -432,6 +433,38 @@ int main() {
                                    9400, payload.size() + 96, true, true});
         auto report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
         check(report.consistent(), "matching journal milestone and snapshot reconcile cleanly");
+
+        // Combine snapshot evidence with the authoritative lease and local route.
+        // The helper must report the pre-fence state for host review without
+        // changing either source of truth or publishing a route.
+        RegionAuthority startup_authority;
+        WorldRegionDirectory startup_directory;
+        check(startup_directory.register_server({10}), "register startup source");
+        check(startup_directory.register_server({20}), "register startup target");
+        check(startup_authority.assign({7}, {20}), "seed startup lease epoch one");
+        check(startup_authority.transfer({7}, {20}, 1, {10}), "advance startup lease epoch two");
+        check(startup_authority.transfer({7}, {10}, 2, {20}), "advance startup lease epoch three");
+        check(startup_authority.transfer({7}, {20}, 3, {10}), "seed startup source lease epoch four");
+        check(startup_directory.reconcile_authority({7}, {10}, 4),
+              "seed startup route from authoritative lease");
+        check(startup_directory.begin_migration({7}, {10}, {20}, 4),
+              "seed startup migrating route");
+        const auto startup = assess_region_handoff_startup_read_only(
+            inventory, journal, reconciliation_store, startup_authority, startup_directory);
+        check(startup.snapshot_reconciliation.consistent() && startup.transfers.size() == 1 &&
+                  startup.transfers.front().snapshot_evidence_consistent,
+              "combined startup assessment accepts matching snapshot evidence");
+        check(startup.transfers.front().disposition ==
+                  RegionHandoffRecoveryDisposition::PreFenceNeedsHostDecision &&
+                  startup.requires_host_inspection() && !startup.consistent(),
+              "combined startup assessment keeps pre-fence transfer for host decision");
+        const auto startup_lease = startup_authority.lease({7});
+        const auto startup_route = startup_directory.lookup({7});
+        check(startup_lease && startup_lease->owner == ServerID{10} && startup_lease->epoch == 4 &&
+                  startup_route && startup_route->status == RegionRouteStatus::Migrating &&
+                  startup_route->owner == ServerID{10} &&
+                  reconciliation_store.records.size() == 1,
+              "combined startup assessment does not mutate lease route or snapshot store");
 
         inventory.files.push_back({"9500.dwss", RegionSnapshotStoreFileKind::Snapshot,
                                    9500, payload.size() + 96, true, true});
