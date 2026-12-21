@@ -1,0 +1,118 @@
+#pragma once
+
+#include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/RegionStateTransferFileStore.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace dwe::world {
+
+// Read-only comparison between the durable journal's latest transfer milestones
+// and the snapshot-store inventory. This produces findings only: it never stages,
+// activates, repairs, adopts, or deletes snapshot data.
+enum class RegionSnapshotReconciliationIssue : std::uint8_t {
+    StoreUnreadable,
+    StoreEntryNeedsReview,
+    OrphanSnapshot,
+    SnapshotWithoutJournalMilestone,
+    SnapshotUnreadable,
+    SnapshotManifestMismatch,
+    JournalSnapshotMissing
+};
+
+struct RegionSnapshotReconciliationFinding {
+    RegionSnapshotReconciliationIssue issue{RegionSnapshotReconciliationIssue::StoreEntryNeedsReview};
+    std::uint64_t transfer_id{};
+    std::string filename;
+};
+
+struct RegionSnapshotReconciliationReport {
+    RegionSnapshotStoreHealth store_health{RegionSnapshotStoreHealth::Unreadable};
+    std::vector<RegionSnapshotReconciliationFinding> findings;
+
+    bool consistent() const noexcept {
+        return store_health == RegionSnapshotStoreHealth::Healthy && findings.empty();
+    }
+};
+
+inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
+    const RegionSnapshotStoreInspection& inspection,
+    const RegionHandoffJournal& journal,
+    const IRegionStateSnapshotStore& snapshots) {
+    RegionSnapshotReconciliationReport report;
+    report.store_health = inspection.health;
+
+    if (inspection.health == RegionSnapshotStoreHealth::Unreadable) {
+        report.findings.push_back({RegionSnapshotReconciliationIssue::StoreUnreadable, 0, {}});
+        return report;
+    }
+
+    const auto records = journal.latest_records();
+    std::vector<std::uint64_t> observed_snapshot_ids;
+    observed_snapshot_ids.reserve(inspection.files.size());
+
+    for (const auto& file : inspection.files) {
+        if (file.kind != RegionSnapshotStoreFileKind::Snapshot ||
+            !file.regular_file || !file.verified_snapshot) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::StoreEntryNeedsReview,
+                file.transfer_id, file.filename});
+            continue;
+        }
+
+        observed_snapshot_ids.push_back(file.transfer_id);
+        const auto record_it = std::find_if(records.begin(), records.end(),
+            [&](const RegionHandoffJournalRecord& record) {
+                return record.transfer_id == file.transfer_id;
+            });
+        if (record_it == records.end()) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::OrphanSnapshot,
+                file.transfer_id, file.filename});
+            continue;
+        }
+
+        StoredRegionStateSnapshot stored;
+        if (!snapshots.read(file.transfer_id, stored)) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::SnapshotUnreadable,
+                file.transfer_id, file.filename});
+            continue;
+        }
+
+        if (record_it->snapshot_sequence == 0) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::SnapshotWithoutJournalMilestone,
+                file.transfer_id, file.filename});
+            continue;
+        }
+
+        const auto& manifest = stored.manifest;
+        if (manifest.region != record_it->region ||
+            manifest.source != record_it->source ||
+            manifest.target != record_it->target ||
+            manifest.source_epoch != record_it->source_epoch ||
+            manifest.sequence != record_it->snapshot_sequence) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::SnapshotManifestMismatch,
+                file.transfer_id, file.filename});
+        }
+    }
+
+    for (const auto& record : records) {
+        if (record.snapshot_sequence == 0) continue;
+        if (std::find(observed_snapshot_ids.begin(), observed_snapshot_ids.end(),
+                      record.transfer_id) == observed_snapshot_ids.end()) {
+            report.findings.push_back({
+                RegionSnapshotReconciliationIssue::JournalSnapshotMissing,
+                record.transfer_id, {}});
+        }
+    }
+
+    return report;
+}
+
+} // namespace dwe::world

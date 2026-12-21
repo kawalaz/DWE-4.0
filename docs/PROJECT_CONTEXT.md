@@ -2157,3 +2157,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Filesystem enumeration/metadata failures are returned as Unreadable with the original error code, rather than being mistaken for an empty or healthy store.
 - Inspection reuses the full-record verification path and never deletes, repairs, or adopts files. It is not cross-process exclusion and does not reconcile snapshots with the region journal; the host must perform that journal-aware decision.
 - Added tests for a clean verified store, unknown-file detection/preservation, and an unavailable directory. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Add read-only journal-to-snapshot reconciliation report (2026-12-21)
+- Exposed a copy of the journal's latest record per transfer so startup diagnostics can compare durable handoff milestones without exposing mutable journal state.
+- Added a read-only reconciliation helper that compares verified snapshot inventory with journal transfer identity and snapshot sequence. It reports orphan snapshots, snapshots without a journal snapshot milestone, unreadable records, manifest mismatches, journal milestones with missing snapshots, unclassified store entries, and unreadable inventory.
+- An unreadable inventory stops comparison rather than producing false missing-snapshot conclusions. The report never adopts, activates, repairs, or deletes files and does not infer that a transfer is safe to resume; host authority/route assessment remains a separate required check.
+- Added unit coverage for clean match, orphan, missing snapshot, manifest mismatch, unreadable inventory, and non-mutation. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

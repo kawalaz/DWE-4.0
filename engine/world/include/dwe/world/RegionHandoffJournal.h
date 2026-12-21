@@ -146,6 +146,12 @@ public:
     Key k{id,region.value,source.value,target.value,epoch};auto it=latest_.find(k);
     return it==latest_.end()?std::nullopt:std::optional<RegionHandoffJournalRecord>(it->second);
  }
+ std::vector<RegionHandoffJournalRecord> latest_records() const {
+    std::vector<RegionHandoffJournalRecord> records;
+    records.reserve(latest_.size());
+    for (const auto& [key, record] : latest_) { (void)key; records.push_back(record); }
+    return records;
+ }
  std::uint64_t next_sequence()const noexcept{return next_;}
  bool recovery_required()const noexcept{return recovery_required_;}
  std::size_t transfer_count()const noexcept{return latest_.size();}

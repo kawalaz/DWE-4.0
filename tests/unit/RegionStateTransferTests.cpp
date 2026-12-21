@@ -1,5 +1,6 @@
 #include "dwe/world/RegionStateTransfer.h"
 #include "dwe/world/RegionStateTransferFileStore.h"
+#include "dwe/world/RegionSnapshotReconciliation.h"
 
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,19 @@
 #include <vector>
 
 using namespace dwe::world;
+
+class MemoryHandoffJournalStore final : public IRegionHandoffJournalStore {
+public:
+    RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> bytes) override {
+        records.emplace_back(bytes.begin(), bytes.end());
+        return RegionHandoffJournalAppendResult::Durable;
+    }
+    bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+        out = records;
+        return true;
+    }
+    std::vector<std::vector<std::uint8_t>> records;
+};
 
 class MemoryRegionSnapshotStore final : public IRegionStateSnapshotStore {
 public:
@@ -387,6 +401,72 @@ int main() {
         check(unreadable.health == RegionSnapshotStoreHealth::Unreadable &&
                   static_cast<bool>(unreadable.error),
               "startup inspection reports directory I/O failure as unreadable");
+    }
+
+    // Read-only journal/snapshot reconciliation reports both directions of
+    // inconsistency and never mutates the snapshot store.
+    {
+        MemoryHandoffJournalStore journal_store;
+        RegionHandoffJournal journal;
+        RegionHandoffJournalRecord begun;
+        begun.transfer_id = 9400;
+        begun.region = next_package->manifest.region;
+        begun.source = next_package->manifest.source;
+        begun.target = next_package->manifest.target;
+        begun.source_epoch = next_package->manifest.source_epoch;
+        check(journal.append(journal_store, begun), "seed reconciliation journal begin");
+        auto staged = begun;
+        staged.event = RegionHandoffJournalEvent::SnapshotStaged;
+        staged.snapshot_sequence = next_package->manifest.sequence;
+        check(journal.append(journal_store, staged), "seed reconciliation snapshot milestone");
+
+        MemoryRegionSnapshotStore reconciliation_store;
+        const auto& manifest = next_package->manifest;
+        const auto& payload = snapshot_store.records.at(9001).payload;
+        check(reconciliation_store.write(9400, manifest, payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "seed matching durable snapshot");
+        RegionSnapshotStoreInspection inventory;
+        inventory.health = RegionSnapshotStoreHealth::Healthy;
+        inventory.files.push_back({"9400.dwss", RegionSnapshotStoreFileKind::Snapshot,
+                                   9400, payload.size() + 96, true, true});
+        auto report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
+        check(report.consistent(), "matching journal milestone and snapshot reconcile cleanly");
+
+        inventory.files.push_back({"9500.dwss", RegionSnapshotStoreFileKind::Snapshot,
+                                   9500, payload.size() + 96, true, true});
+        report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
+        check(std::any_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
+                  return finding.issue == RegionSnapshotReconciliationIssue::OrphanSnapshot &&
+                         finding.transfer_id == 9500;
+              }), "report snapshot with no journal record as orphan");
+
+        inventory.files.resize(1);
+        MemoryRegionSnapshotStore missing_store;
+        report = reconcile_region_snapshots_read_only(inventory, journal, missing_store);
+        check(std::any_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
+                  return finding.issue == RegionSnapshotReconciliationIssue::JournalSnapshotMissing &&
+                         finding.transfer_id == 9400;
+              }), "report journal milestone whose snapshot is missing");
+
+        auto mismatched_manifest = manifest;
+        mismatched_manifest.sequence += 1;
+        MemoryRegionSnapshotStore mismatch_store;
+        check(mismatch_store.write(9400, mismatched_manifest, payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "seed mismatched snapshot manifest");
+        report = reconcile_region_snapshots_read_only(inventory, journal, mismatch_store);
+        check(std::any_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
+                  return finding.issue == RegionSnapshotReconciliationIssue::SnapshotManifestMismatch;
+              }), "report snapshot manifest inconsistent with journal");
+
+        inventory.health = RegionSnapshotStoreHealth::Unreadable;
+        report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
+        check(!report.consistent() && report.findings.size() == 1 &&
+                  report.findings.front().issue == RegionSnapshotReconciliationIssue::StoreUnreadable,
+              "unreadable inventory blocks reconciliation conclusions");
+        check(reconciliation_store.records.size() == 1,
+              "read-only reconciliation leaves durable snapshot records unchanged");
     }
 
     RegionStateTransferLimits tiny = limits;
