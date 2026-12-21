@@ -334,13 +334,22 @@ int main() {
     put_u64(ack.payload, 3);
     ack.payload.push_back(0);
     event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    const auto control_sequence_start = std::chrono::steady_clock::now();
     event.frame = frame_for(ack);
-    check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
+    check(dispatcher.consume(event, control_sequence_start) ==
+              RegionHandoffDispatchResult::MessageDispatched,
           "dispatch ACK without requiring an inbound snapshot transfer");
     check(control_messages.size() == 1 && control_messages.back().kind == RegionHandoffMessageKind::Ack,
           "deliver ACK to host control callback");
-    check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
+    check(dispatcher.consume(event, control_sequence_start) == RegionHandoffDispatchResult::Rejected,
           "reject replayed ACK sequence");
+    check(dispatcher.expire(control_sequence_start + limits.transfer_timeout +
+                            std::chrono::milliseconds(1)) == 0,
+          "expire idle control-only sequence state without an active transfer");
+    check(dispatcher.consume(event, control_sequence_start + limits.transfer_timeout +
+                             std::chrono::milliseconds(2)) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "accept a fresh control sequence after idle replay state expires");
     RegionHandoffWireMessage status;
     status.kind = RegionHandoffMessageKind::Status;
     status.transfer_id = 89;

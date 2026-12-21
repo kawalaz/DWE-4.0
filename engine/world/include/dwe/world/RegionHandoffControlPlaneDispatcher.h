@@ -102,6 +102,18 @@ public:
             it = completed_transfers_.erase(it);
             inbound_sequences_.erase(key);
             outbound_sequences_.erase(key);
+            sequence_deadlines_.erase(key);
+        }
+        for (auto it = sequence_deadlines_.begin(); it != sequence_deadlines_.end();) {
+            const auto key = it->first;
+            if (now < it->second || transfers_.contains(key) ||
+                completed_transfers_.contains(key)) {
+                ++it;
+                continue;
+            }
+            inbound_sequences_.erase(key);
+            outbound_sequences_.erase(key);
+            it = sequence_deadlines_.erase(it);
         }
         return removed;
     }
@@ -120,6 +132,7 @@ public:
             transfers_.erase(it);
             inbound_sequences_.erase(key);
             outbound_sequences_.erase(key);
+            sequence_deadlines_.erase(key);
             return false;
         }
         if (it == transfers_.end() ||
@@ -131,6 +144,7 @@ public:
         release(session, it->second);
         transfers_.erase(it);
         completed_transfers_.emplace(key, now + limits_.transfer_timeout);
+        sequence_deadlines_.erase(key);
         return true;
     }
 
@@ -222,6 +236,8 @@ private:
             it = it->first.first == session ? outbound_sequences_.erase(it) : std::next(it);
         for (auto it = completed_transfers_.begin(); it != completed_transfers_.end();)
             it = it->first.first == session ? completed_transfers_.erase(it) : std::next(it);
+        for (auto it = sequence_deadlines_.begin(); it != sequence_deadlines_.end();)
+            it = it->first.first == session ? sequence_deadlines_.erase(it) : std::next(it);
         return was_bound ? RegionHandoffDispatchResult::PeerUnbound
                          : RegionHandoffDispatchResult::Ignored;
     }
@@ -262,7 +278,10 @@ private:
         message.sender = adapter_.local_server();
         message.target = *peer;
         message.message_sequence = ++next;
-        if (adapter_.send(session, message)) return true;
+        if (adapter_.send(session, message)) {
+            sequence_deadlines_[key] = std::chrono::steady_clock::now() + limits_.transfer_timeout;
+            return true;
+        }
         --next;
         if (next == 0) outbound_sequences_.erase(key);
         return false;
@@ -289,6 +308,7 @@ private:
             transfers_.erase(it);
             inbound_sequences_.erase(key);
             outbound_sequences_.erase(key);
+            sequence_deadlines_.erase(key);
             return RegionHandoffDispatchResult::Rejected;
         }
 
@@ -307,6 +327,10 @@ private:
             if (!control_(session, *peer, message))
                 return RegionHandoffDispatchResult::Rejected;
             inbound_sequences_[key] = message.message_sequence;
+            if (it == transfers_.end())
+                sequence_deadlines_[key] = now + limits_.transfer_timeout;
+            else
+                it->second.deadline = now + limits_.transfer_timeout;
             return RegionHandoffDispatchResult::MessageDispatched;
         }
 
@@ -349,6 +373,7 @@ private:
             transfer.deadline = now + limits_.transfer_timeout;
             transfers_.emplace(key, std::move(transfer));
             inbound_sequences_[key] = message.message_sequence;
+            sequence_deadlines_.erase(key);
             reserved_bytes_ += payload_bytes;
             peer_reserved_bytes_[session] += payload_bytes;
             return RegionHandoffDispatchResult::MessageDispatched;
@@ -386,12 +411,14 @@ private:
             if (!dispatch_(session, *peer, message)) return RegionHandoffDispatchResult::Rejected;
         }
         inbound_sequences_[key] = message.message_sequence;
+        sequence_deadlines_.erase(key);
         transfer.deadline = now + limits_.transfer_timeout;
         if (message.kind == RegionHandoffMessageKind::Abort) {
             release(session, transfer);
             transfers_.erase(it);
             inbound_sequences_.erase(key);
             outbound_sequences_.erase(key);
+            sequence_deadlines_.erase(key);
         }
         return RegionHandoffDispatchResult::MessageDispatched;
     }
@@ -411,6 +438,8 @@ private:
     std::map<TransferKey, std::uint64_t> inbound_sequences_;
     std::map<TransferKey, std::uint64_t> outbound_sequences_;
     std::map<TransferKey, std::chrono::steady_clock::time_point> completed_transfers_;
+    // Idle control-only sequence cursors expire; active transfers and tombstones own their lifetime.
+    std::map<TransferKey, std::chrono::steady_clock::time_point> sequence_deadlines_;
     std::size_t reserved_bytes_{0};
     std::map<dwe::core::SessionId, std::size_t> peer_reserved_bytes_;
 };
