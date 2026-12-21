@@ -2310,3 +2310,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Snapshot inventory no longer marks a numeric filename alias (for example, `00009101.dwss`) as verified merely because the canonical `9101.dwss` file is readable. Verification now requires the filename's numeric stem to match the canonical decimal representation of its transfer ID before reading the canonical record.
 - Added a filesystem regression with a byte-identical alias beside a valid canonical snapshot. The canonical entry remains verified while the alias is explicitly unverified; existing duplicate-identity reconciliation still rejects the ambiguous pair.
 - The scanner remains read-only and does not rename, adopt, or delete files. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+
+### Define snapshot startup reconciliation quiescence requirement (2026-12-22)
+- Documented the consistency boundary between snapshot inventory inspection and the later per-transfer reads used by journal reconciliation. The store mutex is instance-local and does not pin filesystem objects across those operations.
+- Startup reconciliation therefore requires snapshot writers to be stopped and the store directory to remain unchanged from inspection through reconciliation. The create-only API protects normal publishers, but external filesystem mutation is outside that guarantee.
+- This is an explicit operational contract, not a claim that the current scanner is an atomic filesystem snapshot. No automatic locking, repair, adoption, or deletion was introduced. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

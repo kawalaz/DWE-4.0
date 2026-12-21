@@ -13,6 +13,13 @@ namespace dwe::world {
 // Read-only comparison between the durable journal's latest transfer milestones
 // and the snapshot-store inventory. This produces findings only: it never stages,
 // activates, repairs, adopts, or deletes snapshot data.
+//
+// Operational consistency requirement: stop snapshot writers before collecting
+// the inspection and keep the store directory unchanged until reconciliation
+// finishes. The store mutex coordinates one object instance only; inspection and
+// subsequent reads are separate operations and do not pin filesystem objects.
+// The create-only writer API protects normal publishers, but cannot prevent an
+// external process or operator from replacing files between those operations.
 enum class RegionSnapshotReconciliationIssue : std::uint8_t {
     StoreUnreadable,
     StoreEntryNeedsReview,
