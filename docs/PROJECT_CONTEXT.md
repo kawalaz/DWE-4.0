@@ -1953,3 +1953,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Kept exactly one per-transfer unregister method on `RegionHandoffWorldThreadRegistry` and added the intended method to `RegionHandoffControlMessageRegistry`. This preserves independent cleanup of one control route while retaining sibling registrations.
 - Existing unit coverage already exercises idempotent removal and capacity reuse; this change aligns the header API with those tests.
 - CI for exact commit is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Contain and expose world-thread bridge handler exceptions (2026-12-21)
+- Both world-thread bridges now catch exceptions thrown while queued work is executed. A failing host handler can no longer unwind through the queue-drain loop or terminate the world-thread task runner unexpectedly.
+- Added a separate `handler_failures()` counter; queue-admission rejection remains independently observable through `rejected_enqueues()`.
+- This is deliberately not an automatic retry: queue admission already counts as dispatcher acceptance for control messages, and a throwing handler may have performed partial side effects. Retrying blindly could duplicate mutations. Hosts must monitor handler failures and make handlers idempotent or reconcile the affected transfer using authoritative coordinator state before scheduling recovery.
+- Added regression coverage for exceptions in both interruption and control-message handlers, including the distinction between queue rejection and execution failure.
+- Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.

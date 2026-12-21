@@ -63,6 +63,17 @@ int main() {
     check(throwing.rejected_enqueues() == 1,
           "queue admission exceptions are contained and counted");
 
+    RegionHandoffWorldThreadBridge failing_handler(
+        [](RegionHandoffWorldThreadBridge::WorkItem work) {
+            work(); return true;
+        },
+        [](const RegionHandoffInterruption&) { throw std::runtime_error("abort handler failed"); });
+    failing_handler.callback()(74, {12}, 9004, {9}, 14,
+                               RegionHandoffInterruptionReason::TimedOut);
+    check(failing_handler.rejected_enqueues() == 0 &&
+          failing_handler.handler_failures() == 1,
+          "queued interruption handler exceptions are contained and counted separately");
+
 
     // Control messages must cross to the serialized world thread as immutable work.
     std::deque<RegionHandoffControlMessageWorldThreadBridge::WorkItem> control_queue;
@@ -123,6 +134,16 @@ int main() {
     check(!control_throwing.callback()(76, {12}, control_message) &&
           control_throwing.rejected_enqueues() == 1,
           "control queue exceptions are contained and counted");
+
+    RegionHandoffControlMessageWorldThreadBridge control_failing_handler(
+        [](RegionHandoffControlMessageWorldThreadBridge::WorkItem work) {
+            work(); return true;
+        },
+        [](const RegionHandoffControlMessage&) { throw std::runtime_error("control handler failed"); });
+    check(control_failing_handler.callback()(77, {12}, control_message) &&
+          control_failing_handler.rejected_enqueues() == 0 &&
+          control_failing_handler.handler_failures() == 1,
+          "queued control handler exceptions are contained and counted separately");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff world-thread bridge tests: PASS\n";

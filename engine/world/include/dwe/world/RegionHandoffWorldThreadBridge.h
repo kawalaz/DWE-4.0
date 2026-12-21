@@ -43,7 +43,8 @@ public:
         const auto enqueue = enqueue_;
         const auto abort = abort_;
         const auto rejected = rejected_enqueues_;
-        return [enqueue, abort, rejected](
+        const auto failed = handler_failures_;
+        return [enqueue, abort, rejected, failed](
                    dwe::core::SessionId session, ServerID peer,
                    std::uint64_t transfer_id, RegionID region,
                    std::uint64_t source_epoch,
@@ -51,7 +52,10 @@ public:
             const RegionHandoffInterruption interruption{
                 session, peer, transfer_id, region, source_epoch, reason};
             try {
-                if (!enqueue([abort, interruption] { abort(interruption); }))
+                if (!enqueue([abort, interruption, failed] {
+                        try { abort(interruption); }
+                        catch (...) { failed->fetch_add(1, std::memory_order_relaxed); }
+                    }))
                     rejected->fetch_add(1, std::memory_order_relaxed);
             } catch (...) {
                 // Do not let a queue-admission exception interrupt dispatcher cleanup.
@@ -63,11 +67,16 @@ public:
     std::size_t rejected_enqueues() const noexcept {
         return rejected_enqueues_->load(std::memory_order_relaxed);
     }
+    // Counts work accepted by the queue whose world-thread handler later threw.
+    std::size_t handler_failures() const noexcept {
+        return handler_failures_->load(std::memory_order_relaxed);
+    }
 
 private:
     EnqueueFn enqueue_;
     AbortFn abort_;
     std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
+    std::shared_ptr<std::atomic<std::size_t>> handler_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
 };
 
 
@@ -98,12 +107,16 @@ public:
         const auto enqueue = enqueue_;
         const auto handle = handle_;
         const auto rejected = rejected_enqueues_;
-        return [enqueue, handle, rejected](
+        const auto failed = handler_failures_;
+        return [enqueue, handle, rejected, failed](
                    dwe::core::SessionId session, ServerID peer,
                    const RegionHandoffWireMessage& message) noexcept {
             const RegionHandoffControlMessage event{session, peer, message};
             try {
-                if (enqueue([handle, event] { handle(event); })) return true;
+                if (enqueue([handle, event, failed] {
+                        try { handle(event); }
+                        catch (...) { failed->fetch_add(1, std::memory_order_relaxed); }
+                    })) return true;
             } catch (...) {
                 // Queue admission failures are reported without escaping into dispatcher.
             }
@@ -115,11 +128,16 @@ public:
     std::size_t rejected_enqueues() const noexcept {
         return rejected_enqueues_->load(std::memory_order_relaxed);
     }
+    // Counts queued work whose handler threw after admission. Such work is not auto-retried.
+    std::size_t handler_failures() const noexcept {
+        return handler_failures_->load(std::memory_order_relaxed);
+    }
 
 private:
     EnqueueFn enqueue_;
     HandleFn handle_;
     std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
+    std::shared_ptr<std::atomic<std::size_t>> handler_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
 };
 
 } // namespace dwe::world
