@@ -31,9 +31,14 @@ public:
     using WorkItem = std::function<void()>;
     using EnqueueFn = std::function<bool(WorkItem)>;
     using AbortFn = std::function<void(const RegionHandoffInterruption&)>;
+    // Called on the world thread after AbortFn throws. The host should quarantine the
+    // event for reconciliation; it must not blindly replay a possibly partial abort.
+    using HandlerFailureFn = std::function<void(const RegionHandoffInterruption&)>;
 
-    RegionHandoffWorldThreadBridge(EnqueueFn enqueue, AbortFn abort)
+    RegionHandoffWorldThreadBridge(EnqueueFn enqueue, AbortFn abort,
+                                   HandlerFailureFn on_handler_failure = {})
         : enqueue_(std::move(enqueue)), abort_(std::move(abort)),
+          on_handler_failure_(std::move(on_handler_failure)),
           rejected_enqueues_(std::make_shared<std::atomic<std::size_t>>(0)) {
         if (!enqueue_ || !abort_)
             throw std::invalid_argument("invalid region handoff world-thread bridge");
@@ -44,7 +49,9 @@ public:
         const auto abort = abort_;
         const auto rejected = rejected_enqueues_;
         const auto failed = handler_failures_;
-        return [enqueue, abort, rejected, failed](
+        const auto failure_notifications_failed = failure_notification_failures_;
+        const auto on_handler_failure = on_handler_failure_;
+        return [enqueue, abort, rejected, failed, failure_notifications_failed, on_handler_failure](
                    dwe::core::SessionId session, ServerID peer,
                    std::uint64_t transfer_id, RegionID region,
                    std::uint64_t source_epoch,
@@ -52,9 +59,18 @@ public:
             const RegionHandoffInterruption interruption{
                 session, peer, transfer_id, region, source_epoch, reason};
             try {
-                if (!enqueue([abort, interruption, failed] {
+                if (!enqueue([abort, interruption, failed, failure_notifications_failed,
+                              on_handler_failure] {
                         try { abort(interruption); }
-                        catch (...) { failed->fetch_add(1, std::memory_order_relaxed); }
+                        catch (...) {
+                            failed->fetch_add(1, std::memory_order_relaxed);
+                            if (on_handler_failure) {
+                                try { on_handler_failure(interruption); }
+                                catch (...) {
+                                    failure_notifications_failed->fetch_add(1, std::memory_order_relaxed);
+                                }
+                            }
+                        }
                     }))
                     rejected->fetch_add(1, std::memory_order_relaxed);
             } catch (...) {
@@ -71,12 +87,17 @@ public:
     std::size_t handler_failures() const noexcept {
         return handler_failures_->load(std::memory_order_relaxed);
     }
+    std::size_t failure_notification_failures() const noexcept {
+        return failure_notification_failures_->load(std::memory_order_relaxed);
+    }
 
 private:
     EnqueueFn enqueue_;
     AbortFn abort_;
+    HandlerFailureFn on_handler_failure_;
     std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
     std::shared_ptr<std::atomic<std::size_t>> handler_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
+    std::shared_ptr<std::atomic<std::size_t>> failure_notification_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
 };
 
 
@@ -95,9 +116,14 @@ public:
     using WorkItem = std::function<void()>;
     using EnqueueFn = std::function<bool(WorkItem)>;
     using HandleFn = std::function<void(const RegionHandoffControlMessage&)>;
+    // Called on the world thread after HandleFn throws. The host should quarantine the
+    // message and reconcile coordinator state before deciding whether any action is safe.
+    using HandlerFailureFn = std::function<void(const RegionHandoffControlMessage&)>;
 
-    RegionHandoffControlMessageWorldThreadBridge(EnqueueFn enqueue, HandleFn handle)
+    RegionHandoffControlMessageWorldThreadBridge(EnqueueFn enqueue, HandleFn handle,
+                                                  HandlerFailureFn on_handler_failure = {})
         : enqueue_(std::move(enqueue)), handle_(std::move(handle)),
+          on_handler_failure_(std::move(on_handler_failure)),
           rejected_enqueues_(std::make_shared<std::atomic<std::size_t>>(0)) {
         if (!enqueue_ || !handle_)
             throw std::invalid_argument("invalid region handoff control-message bridge");
@@ -108,14 +134,25 @@ public:
         const auto handle = handle_;
         const auto rejected = rejected_enqueues_;
         const auto failed = handler_failures_;
-        return [enqueue, handle, rejected, failed](
+        const auto failure_notifications_failed = failure_notification_failures_;
+        const auto on_handler_failure = on_handler_failure_;
+        return [enqueue, handle, rejected, failed, failure_notifications_failed, on_handler_failure](
                    dwe::core::SessionId session, ServerID peer,
                    const RegionHandoffWireMessage& message) noexcept {
             const RegionHandoffControlMessage event{session, peer, message};
             try {
-                if (enqueue([handle, event, failed] {
+                if (enqueue([handle, event, failed, failure_notifications_failed,
+                             on_handler_failure] {
                         try { handle(event); }
-                        catch (...) { failed->fetch_add(1, std::memory_order_relaxed); }
+                        catch (...) {
+                            failed->fetch_add(1, std::memory_order_relaxed);
+                            if (on_handler_failure) {
+                                try { on_handler_failure(event); }
+                                catch (...) {
+                                    failure_notifications_failed->fetch_add(1, std::memory_order_relaxed);
+                                }
+                            }
+                        }
                     })) return true;
             } catch (...) {
                 // Queue admission failures are reported without escaping into dispatcher.
@@ -132,12 +169,17 @@ public:
     std::size_t handler_failures() const noexcept {
         return handler_failures_->load(std::memory_order_relaxed);
     }
+    std::size_t failure_notification_failures() const noexcept {
+        return failure_notification_failures_->load(std::memory_order_relaxed);
+    }
 
 private:
     EnqueueFn enqueue_;
     HandleFn handle_;
+    HandlerFailureFn on_handler_failure_;
     std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
     std::shared_ptr<std::atomic<std::size_t>> handler_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
+    std::shared_ptr<std::atomic<std::size_t>> failure_notification_failures_{std::make_shared<std::atomic<std::size_t>>(0)};
 };
 
 } // namespace dwe::world

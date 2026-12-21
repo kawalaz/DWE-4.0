@@ -63,16 +63,20 @@ int main() {
     check(throwing.rejected_enqueues() == 1,
           "queue admission exceptions are contained and counted");
 
+    std::vector<RegionHandoffInterruption> failed_interruptions;
     RegionHandoffWorldThreadBridge failing_handler(
         [](RegionHandoffWorldThreadBridge::WorkItem work) {
             work(); return true;
         },
-        [](const RegionHandoffInterruption&) { throw std::runtime_error("abort handler failed"); });
+        [](const RegionHandoffInterruption&) { throw std::runtime_error("abort handler failed"); },
+        [&](const RegionHandoffInterruption& event) { failed_interruptions.push_back(event); });
     failing_handler.callback()(74, {12}, 9004, {9}, 14,
                                RegionHandoffInterruptionReason::TimedOut);
     check(failing_handler.rejected_enqueues() == 0 &&
-          failing_handler.handler_failures() == 1,
-          "queued interruption handler exceptions are contained and counted separately");
+          failing_handler.handler_failures() == 1 && failed_interruptions.size() == 1 &&
+          failed_interruptions.front().transfer_id == 9004 &&
+          failing_handler.failure_notification_failures() == 0,
+          "interruption handler failures are surfaced with the original transfer identity");
 
 
     // Control messages must cross to the serialized world thread as immutable work.
@@ -135,15 +139,21 @@ int main() {
           control_throwing.rejected_enqueues() == 1,
           "control queue exceptions are contained and counted");
 
+    std::vector<RegionHandoffControlMessage> failed_control_messages;
     RegionHandoffControlMessageWorldThreadBridge control_failing_handler(
         [](RegionHandoffControlMessageWorldThreadBridge::WorkItem work) {
             work(); return true;
         },
-        [](const RegionHandoffControlMessage&) { throw std::runtime_error("control handler failed"); });
+        [](const RegionHandoffControlMessage&) { throw std::runtime_error("control handler failed"); },
+        [&](const RegionHandoffControlMessage& event) { failed_control_messages.push_back(event); });
     check(control_failing_handler.callback()(77, {12}, control_message) &&
           control_failing_handler.rejected_enqueues() == 0 &&
-          control_failing_handler.handler_failures() == 1,
-          "queued control handler exceptions are contained and counted separately");
+          control_failing_handler.handler_failures() == 1 &&
+          failed_control_messages.size() == 1 &&
+          failed_control_messages.front().session == 77 &&
+          failed_control_messages.front().message.message_sequence == 4 &&
+          control_failing_handler.failure_notification_failures() == 0,
+          "control handler failures are surfaced with the original message identity");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff world-thread bridge tests: PASS\n";

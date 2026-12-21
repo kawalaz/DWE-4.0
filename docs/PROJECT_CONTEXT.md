@@ -1968,3 +1968,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Changed the server-side assertion to track the peak concurrent authenticated registry size during the scenario. It still requires the expected number of simultaneously authenticated replacement sessions, while no longer requiring short-lived client processes to keep sockets open after successful completion.
 - Kept per-session PING/PONG counts, original-session disconnect checks, and replacement-session counts as independent assertions. This does not weaken the message-exchange or reconnect checks.
 - Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Surface world-thread handoff handler failures for reconciliation (2026-12-21)
+- Extended both world-thread bridges with an optional failure callback invoked on the serialized world thread when the queued abort/control handler throws. The callback receives the original immutable event, including authenticated session/peer and transfer/message identity, so the host can quarantine it and reconcile authoritative coordinator state.
+- Added a separate `failure_notification_failures()` counter for exceptions thrown by the host's failure callback. Existing constructors remain source-compatible because the new callback is optional.
+- This is not an automatic retry or proof that the handler made no changes. The failure callback must record/quarantine the event; it must not replay it blindly. Control-message dispatcher acceptance still occurs at queue admission, so a later handler failure requires host reconciliation rather than transport-level replay.
+- Added regressions verifying both bridge failure callbacks receive the original identity and are counted independently from queue rejection and handler exceptions. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
