@@ -120,13 +120,19 @@ public:
             if (!migration_.commit_migration(region_, source_, target_, source_epoch_))
                 return false;
             phase_ = RegionHandoffPhase::AuthorityCommitted;
+            // Decide once whether this host requires an explicit client-scope rebind.
+            // A failed required callback remains pending and cannot be bypassed by
+            // retrying commit_authority() without supplying the callback.
+            authority_commit_notification_required_ = static_cast<bool>(notify_clients);
+            authority_commit_notified_ = !authority_commit_notification_required_;
         } else if (phase_ != RegionHandoffPhase::AuthorityCommitted &&
                    phase_ != RegionHandoffPhase::Activated) {
             return false;
         }
 
-        if (notify_clients && !authority_commit_notified_) {
-            if (!notify_clients(region_, target_, source_epoch_ + 1)) return false;
+        if (authority_commit_notification_required_ && !authority_commit_notified_) {
+            if (!notify_clients || !notify_clients(region_, target_, source_epoch_ + 1))
+                return false;
             authority_commit_notified_ = true;
         }
         return true;
@@ -181,6 +187,7 @@ private:
     std::uint64_t snapshot_sequence_{0};
     std::uint64_t last_delta_sequence_{0};
     bool authority_commit_notified_{false};
+    bool authority_commit_notification_required_{false};
 };
 
 } // namespace dwe::world

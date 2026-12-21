@@ -138,6 +138,29 @@ int main() {
           "abort preserves current authority and epoch");
     check(migration.is_authority({7}, {2}, 2), "old target remains authoritative after abort");
 
+    // Omitting the optional client-rebind callback on the initial commit is a
+    // supported path and must not leave activation permanently blocked.
+    check(migration.assign_region({8}, {1}), "assign independent region for no-callback handoff");
+    RegionStateTransferReceiver receiver3({2}, {1}, 1, limits);
+    RegionHandoffCoordinator no_callback(migration, receiver3);
+    check(no_callback.begin({8}, {1}, {2}, 1), "begin handoff without client callback");
+    RegionStateSnapshot no_callback_snapshot{{8}, {1}, 1, 30, {}};
+    auto no_callback_package = make_region_state_transfer(no_callback_snapshot, {2}, limits);
+    check(no_callback_package.has_value(), "create no-callback snapshot package");
+    check(no_callback_package && no_callback.begin_snapshot(no_callback_package->manifest),
+          "begin no-callback snapshot");
+    if (no_callback_package) {
+        for (std::size_t i = 0; i < no_callback_package->chunks.size(); ++i)
+            no_callback.accept_snapshot_chunk(i, no_callback_package->chunks[i]);
+    }
+    check(no_callback.stage_snapshot([](const RegionStateSnapshot&) { return true; }),
+          "stage no-callback snapshot");
+    check(no_callback.freeze_source([] { return true; }), "freeze no-callback source");
+    check(no_callback.seal_final_delta(30), "seal no-callback final delta");
+    check(no_callback.commit_authority(), "commit authority with omitted optional callback");
+    check(no_callback.activate_target([] { return true; }),
+          "activate target when optional callback was omitted");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
     return failures ? 1 : 0;

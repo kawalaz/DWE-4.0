@@ -2010,3 +2010,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The journal now rejects a transfer ID reused with a different region/source/target/source-epoch identity, both during append and full recovery scans. This prevents a caller from accidentally creating two independent histories under one protocol transfer ID and makes recovery ambiguity explicit.
 - Added append-time and crafted-history recovery regression tests.
 - This remains journal validation only; coordinator integration and a production durable store adapter are still outstanding. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Fix optional client-rebind callback handling in handoff coordinator (2026-12-21)
+- The first authority-commit call now records whether a client replication-scope rebind callback is required. If omitted, activation is allowed; if supplied and it fails, the requirement remains pending and cannot be bypassed by retrying without the callback.
+- Added a complete handoff regression path covering commit and activation with the optional callback omitted.
+- This fixes coordinator state handling only; it does not add durable journal integration or a production journal store adapter. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
