@@ -247,8 +247,13 @@ public:
                 const auto id_text = name.substr(0, name.size() - 5);
                 if (parse_number(id_text, info.transfer_id) && info.transfer_id != 0) {
                     info.kind = RegionSnapshotStoreFileKind::Snapshot;
+                    // Inventory entries must verify the file that their name
+                    // canonically identifies. An alias such as 00009101.dwss
+                    // must not inherit verification from 9101.dwss.
                     StoredRegionStateSnapshot snapshot;
-                    info.verified_snapshot = read_unlocked(info.transfer_id, snapshot);
+                    info.verified_snapshot =
+                        id_text == std::to_string(info.transfer_id) &&
+                        read_unlocked(info.transfer_id, snapshot);
                 }
             } else if (name.ends_with(".tmp")) {
                 const auto stem = name.substr(0, name.size() - 4);

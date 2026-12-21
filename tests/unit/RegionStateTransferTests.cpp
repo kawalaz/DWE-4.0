@@ -485,6 +485,9 @@ int main() {
         }
         check(std::filesystem::create_directory(store_dir / "nested-directory"),
               "create non-regular snapshot inventory entry");
+        check(std::filesystem::copy_file(store_dir / "9101.dwss",
+                  store_dir / "00009101.dwss"),
+              "create non-canonical alias for a valid snapshot");
         const auto inventory = reopened_store.scan_files();
         const auto has_entry = [&](const std::string& filename,
                                    RegionSnapshotStoreFileKind kind,
@@ -496,6 +499,8 @@ int main() {
         };
         check(has_entry("9101.dwss", RegionSnapshotStoreFileKind::Snapshot, true),
               "diagnostic scan verifies complete immutable snapshot");
+        check(has_entry("00009101.dwss", RegionSnapshotStoreFileKind::Snapshot, false),
+              "diagnostic scan does not verify a non-canonical alias via the canonical file");
         check(has_entry("9100.dwss", RegionSnapshotStoreFileKind::Snapshot, false),
               "diagnostic scan reports checksum-damaged final record");
         check(has_entry("9201.dwss", RegionSnapshotStoreFileKind::Snapshot, false),
