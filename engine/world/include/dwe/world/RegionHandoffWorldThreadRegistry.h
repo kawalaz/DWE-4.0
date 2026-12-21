@@ -91,4 +91,131 @@ private:
     };
     std::map<Key, Entry> entries_;
 };
+
+enum class RegionHandoffControlRouteResult : std::uint8_t {
+    Dispatched, UnknownTransfer, IdentityMismatch, InvalidPayload, HandlerMissing, Rejected
+};
+
+// World-thread-owned router. It binds a queued control message to the exact registered
+// coordinator and authenticated endpoint role before invoking host-defined semantics.
+// Numeric protocol reason/phase codes remain opaque and are never mapped to phases here.
+class RegionHandoffControlMessageRegistry {
+public:
+    using SequenceReasonFn = std::function<bool(
+        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
+        const RegionHandoffSequenceReason&)>;
+    using StatusFn = std::function<bool(
+        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
+        const RegionHandoffStatusPayload&)>;
+    using AbortFn = std::function<bool(
+        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
+        const RegionHandoffAbortPayload&)>;
+
+    struct Handlers {
+        SequenceReasonFn ack;
+        SequenceReasonFn nack;
+        StatusFn status;
+        AbortFn abort;
+    };
+
+    explicit RegionHandoffControlMessageRegistry(ServerID local_server)
+        : local_server_(local_server) {
+        if (!local_server_) throw std::invalid_argument("invalid local handoff server");
+    }
+
+    bool register_transfer(dwe::core::SessionId session, ServerID peer,
+                           std::uint64_t transfer_id, RegionHandoffCoordinator& coordinator,
+                           RegionHandoffRemoteRole remote_role) {
+        const auto expected_peer = remote_role == RegionHandoffRemoteRole::Source
+            ? coordinator.source() : coordinator.target();
+        const auto expected_local = remote_role == RegionHandoffRemoteRole::Source
+            ? coordinator.target() : coordinator.source();
+        if (session == 0 || !peer || transfer_id == 0 ||
+            coordinator.phase() == RegionHandoffPhase::Idle ||
+            coordinator.phase() == RegionHandoffPhase::Aborted ||
+            peer != expected_peer || local_server_ != expected_local ||
+            !coordinator.region() || coordinator.source_epoch() == 0)
+            return false;
+        return entries_.emplace(Key{session, transfer_id},
+            Entry{peer, remote_role, coordinator.region(), coordinator.source_epoch(),
+                  &coordinator}).second;
+    }
+
+    RegionHandoffControlRouteResult dispatch(
+        const RegionHandoffControlMessage& event, const Handlers& handlers) const {
+        const auto& message = event.message;
+        const auto it = entries_.find(Key{event.session, message.transfer_id});
+        if (it == entries_.end()) return RegionHandoffControlRouteResult::UnknownTransfer;
+        const auto& entry = it->second;
+        if (event.peer != entry.peer || message.sender != entry.peer ||
+            message.target != local_server_ || message.region != entry.region ||
+            message.source_epoch != entry.source_epoch)
+            return RegionHandoffControlRouteResult::IdentityMismatch;
+        if (entry.coordinator->phase() == RegionHandoffPhase::Idle ||
+            entry.coordinator->phase() == RegionHandoffPhase::Aborted ||
+            entry.coordinator->region() != entry.region ||
+            entry.coordinator->source_epoch() != entry.source_epoch)
+            return RegionHandoffControlRouteResult::IdentityMismatch;
+
+        switch (message.kind) {
+        case RegionHandoffMessageKind::Ack:
+        case RegionHandoffMessageKind::Nack: {
+            const auto payload = RegionHandoffControlPayloadCodec::decode_sequence_reason(
+                message.payload);
+            if (!payload) return RegionHandoffControlRouteResult::InvalidPayload;
+            const auto& handler = message.kind == RegionHandoffMessageKind::Ack
+                ? handlers.ack : handlers.nack;
+            if (!handler) return RegionHandoffControlRouteResult::HandlerMissing;
+            return handler(*entry.coordinator, event, *payload)
+                ? RegionHandoffControlRouteResult::Dispatched
+                : RegionHandoffControlRouteResult::Rejected;
+        }
+        case RegionHandoffMessageKind::Status: {
+            const auto payload = RegionHandoffControlPayloadCodec::decode_status(message.payload);
+            if (!payload) return RegionHandoffControlRouteResult::InvalidPayload;
+            if (!handlers.status) return RegionHandoffControlRouteResult::HandlerMissing;
+            return handlers.status(*entry.coordinator, event, *payload)
+                ? RegionHandoffControlRouteResult::Dispatched
+                : RegionHandoffControlRouteResult::Rejected;
+        }
+        case RegionHandoffMessageKind::Abort: {
+            const auto payload = RegionHandoffControlPayloadCodec::decode_abort(message.payload);
+            if (!payload) return RegionHandoffControlRouteResult::InvalidPayload;
+            if (!handlers.abort) return RegionHandoffControlRouteResult::HandlerMissing;
+            // Deliberately host-defined: source/target role determines the safe
+            // coordinator action; this router never blindly invokes coordinator.abort().
+            return handlers.abort(*entry.coordinator, event, *payload)
+                ? RegionHandoffControlRouteResult::Dispatched
+                : RegionHandoffControlRouteResult::Rejected;
+        }
+        default:
+            return RegionHandoffControlRouteResult::InvalidPayload;
+        }
+    }
+
+    std::size_t unregister_coordinator(const RegionHandoffCoordinator& coordinator) noexcept {
+        std::size_t removed = 0;
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (it->second.coordinator == &coordinator) {
+                it = entries_.erase(it);
+                ++removed;
+            } else ++it;
+        }
+        return removed;
+    }
+
+    std::size_t size() const noexcept { return entries_.size(); }
+
+private:
+    struct Entry {
+        ServerID peer{};
+        RegionHandoffRemoteRole remote_role{RegionHandoffRemoteRole::Source};
+        RegionID region{};
+        std::uint64_t source_epoch{0};
+        RegionHandoffCoordinator* coordinator{nullptr};
+    };
+    ServerID local_server_{};
+    std::map<Key, Entry> entries_;
+};
+
 } // namespace dwe::world

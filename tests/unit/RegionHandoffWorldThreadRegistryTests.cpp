@@ -66,6 +66,82 @@ int main() {
           RegionHandoffInterruptionReason::PeerUnavailable}) ==
           RegionHandoffInterruptionHandleResult::UnknownTransfer,
           "late duplicate interruption is harmless");
+
+    // Control router binds each queued message to the exact coordinator and endpoint role.
+    RegionHandoffControlMessageRegistry control_registry({2});
+    check(control_registry.register_transfer(71, {1}, 9101, coordinator,
+          RegionHandoffRemoteRole::Source),
+          "register inbound control route from authenticated source");
+    int ack_calls = 0, nack_calls = 0, status_calls = 0, abort_calls = 0;
+    RegionHandoffControlMessageRegistry::Handlers control_handlers;
+    control_handlers.ack = [&](RegionHandoffCoordinator& routed,
+        const RegionHandoffControlMessage&, const RegionHandoffSequenceReason& payload) {
+        ++ack_calls;
+        return &routed == &coordinator && payload.sequence == 42 && payload.reason == 3;
+    };
+    control_handlers.nack = [&](RegionHandoffCoordinator&,
+        const RegionHandoffControlMessage&, const RegionHandoffSequenceReason&) {
+        ++nack_calls; return true;
+    };
+    control_handlers.status = [&](RegionHandoffCoordinator&,
+        const RegionHandoffControlMessage&, const RegionHandoffStatusPayload& payload) {
+        ++status_calls; return payload.phase == 4 && payload.last_sequence == 43;
+    };
+    control_handlers.abort = [&](RegionHandoffCoordinator&,
+        const RegionHandoffControlMessage&, const RegionHandoffAbortPayload& payload) {
+        ++abort_calls; return payload.reason == 2;
+    };
+    RegionHandoffControlMessage control_event;
+    control_event.session = 71;
+    control_event.peer = {1};
+    control_event.message.kind = RegionHandoffMessageKind::Ack;
+    control_event.message.transfer_id = 9101;
+    control_event.message.sender = {1};
+    control_event.message.target = {2};
+    control_event.message.region = {7};
+    control_event.message.source_epoch = 1;
+    control_event.message.message_sequence = 1;
+    control_event.message.payload =
+        RegionHandoffControlPayloadCodec::encode_sequence_reason(42, 3);
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::Dispatched && ack_calls == 1,
+          "route ACK with decoded sequence/reason to registered coordinator");
+    auto forged_event = control_event;
+    forged_event.peer = {99};
+    check(control_registry.dispatch(forged_event, control_handlers) ==
+          RegionHandoffControlRouteResult::IdentityMismatch && ack_calls == 1,
+          "reject control event whose authenticated peer differs from registration");
+    forged_event = control_event;
+    forged_event.message.source_epoch = 2;
+    check(control_registry.dispatch(forged_event, control_handlers) ==
+          RegionHandoffControlRouteResult::IdentityMismatch,
+          "reject control message with stale or mismatched source epoch");
+    control_event.message.kind = RegionHandoffMessageKind::Nack;
+    control_event.message.payload =
+        RegionHandoffControlPayloadCodec::encode_sequence_reason(41, 1);
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::Dispatched && nack_calls == 1,
+          "route NACK through its separate host-defined handler");
+    control_event.message.kind = RegionHandoffMessageKind::Status;
+    control_event.message.payload =
+        RegionHandoffControlPayloadCodec::encode_status(4, 43);
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::Dispatched && status_calls == 1,
+          "route STATUS with typed phase and sequence fields");
+    control_event.message.kind = RegionHandoffMessageKind::Abort;
+    control_event.message.payload = RegionHandoffControlPayloadCodec::encode_abort(2);
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::Dispatched && abort_calls == 1 &&
+          coordinator.phase() == RegionHandoffPhase::Preparing,
+          "route ABORT without applying an unsafe implicit coordinator transition");
+    control_event.message.payload = {8};
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::InvalidPayload && abort_calls == 1,
+          "reject malformed ABORT reason before host callback");
+    check(control_registry.unregister_coordinator(coordinator) == 1 &&
+          control_registry.size() == 0,
+          "control router unregisters non-owning coordinator entry");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff world-thread registry tests: PASS\n";
     return failures ? 1 : 0;

@@ -1913,3 +1913,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The bridge deliberately does not assign meanings to numeric ACK/NACK reason or STATUS phase codes, and does not directly mutate a coordinator. The host handler must validate transfer registration/endpoint role and implement the chosen protocol semantics; ABORT must remain role-aware and must not roll back authority after the fence.
 - Added tests for deferred handling, preservation of complete message identity/payload, queue rejection, and exception containment.
 - No local build/test was run. Exact-head CI is required; no PR/merge; `master` remains untouched.
+
+
+### Validate and route control messages to registered handoff coordinators (2026-12-21)
+- Added `RegionHandoffControlMessageRegistry`, owned and called on the serialized world thread. It registers a transfer against the authenticated session, remote endpoint role, local endpoint, coordinator identity, region, and source epoch.
+- Before dispatch it checks the queued event peer, wire sender/target, transfer ID, region, epoch, and coordinator lifetime/phase identity. ACK/NACK, STATUS, and ABORT payloads are decoded into typed structures before host callbacks run.
+- Host callbacks remain responsible for protocol semantics. In particular, ABORT is not mapped blindly to `coordinator.abort()`: source/target role and authority-fence state must inform the host's decision. No arbitrary meanings are assigned to numeric reason/phase codes.
+- Added tests for ACK/NACK/STATUS/ABORT routing, typed payload decoding, peer and epoch mismatch, malformed payload rejection, and coordinator unregister.
+- No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
