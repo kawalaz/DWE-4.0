@@ -99,12 +99,17 @@ public:
  bool recover(IRegionHandoffJournalStore& store){
     recovery_required_=true;
     std::vector<std::vector<std::uint8_t>> bytes;if(!store.read_all(bytes))return false;
-    std::map<Key,RegionHandoffJournalRecord> rebuilt;std::uint64_t expected=1;
+    std::map<Key,RegionHandoffJournalRecord> rebuilt;
+    std::map<std::uint64_t,Key> transfer_identities;
+    std::uint64_t expected=1;
     for(const auto& b:bytes){
       RegionHandoffJournalRecord r;
       if(!RegionHandoffJournalCodec::decode(b,r)||r.sequence!=expected||expected==std::numeric_limits<std::uint64_t>::max())return false;
       ++expected;
-      const auto k=region_handoff_journal_detail::key(r);auto it=rebuilt.find(k);
+      const auto k=region_handoff_journal_detail::key(r);
+      const auto [identity,inserted]=transfer_identities.emplace(r.transfer_id,k);
+      if(!inserted&&identity->second!=k)return false;
+      auto it=rebuilt.find(k);
       if(it==rebuilt.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
       else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
               r.snapshot_sequence<it->second.snapshot_sequence||
@@ -117,7 +122,12 @@ public:
     if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
-    const auto k=region_handoff_journal_detail::key(r);auto it=latest_.find(k);
+    const auto k=region_handoff_journal_detail::key(r);
+    for(const auto& [existing_key,record]:latest_){
+      (void)record;
+      if(std::get<0>(existing_key)==r.transfer_id&&existing_key!=k)return false;
+    }
+    auto it=latest_.find(k);
     if(it==latest_.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
     else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
             r.snapshot_sequence<it->second.snapshot_sequence||

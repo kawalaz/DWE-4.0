@@ -2004,3 +2004,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added regression tests for read failure, checksum corruption, blocked appends after failed recovery, and clearing the block only after a successful complete scan.
 - Prevented global journal sequence wraparound rather than allowing uint64_t to roll over.
 - Still no production store adapter or coordinator integration; this is validation hardening only. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Enforce globally unique handoff transfer IDs in journal history (2026-12-21)
+- The journal now rejects a transfer ID reused with a different region/source/target/source-epoch identity, both during append and full recovery scans. This prevents a caller from accidentally creating two independent histories under one protocol transfer ID and makes recovery ambiguity explicit.
+- Added append-time and crafted-history recovery regression tests.
+- This remains journal validation only; coordinator integration and a production durable store adapter are still outstanding. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

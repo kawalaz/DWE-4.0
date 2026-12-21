@@ -16,6 +16,8 @@ int main(){
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
  r.transfer_id=9001;r.region={7};r.source={10};r.target={20};r.source_epoch=12;
  check(journal.append(store,r),"append begin");
+ auto reused_id=r;reused_id.region={8};
+ check(!journal.append(store,reused_id),"reject transfer ID reuse for another region");
  auto snapshot=r;snapshot.event=RegionHandoffJournalEvent::SnapshotStaged;snapshot.snapshot_sequence=40;
  check(journal.append(store,snapshot),"append snapshot milestone");
  auto frozen=snapshot;frozen.event=RegionHandoffJournalEvent::SourceFrozen;check(journal.append(store,frozen),"append freeze");
@@ -36,6 +38,15 @@ int main(){
  check(uncertain.recover(ambiguous)&&!uncertain.recovery_required()&&uncertain.next_sequence()==2,"recovery resolves an ambiguously completed append");
  auto recovered_begin=uncertain.latest(9001,{7},{10},{20},12);
  check(recovered_begin&&recovered_begin->event==RegionHandoffJournalEvent::Begun,"recovery discovers record that reached durable store");
+ MemoryStore collision_store;RegionHandoffJournal collision_seed;
+ check(collision_seed.append(collision_store,r),"seed transfer identity for recovery collision");
+ auto collision=reused_id;collision.sequence=2;
+ auto collision_bytes=RegionHandoffJournalCodec::encode(collision);
+ check(collision_bytes.has_value(),"encode conflicting transfer identity record");
+ if(collision_bytes)collision_store.records.push_back(*collision_bytes);
+ RegionHandoffJournal collision_recovery;
+ check(!collision_recovery.recover(collision_store)&&collision_recovery.recovery_required(),
+       "reject reused transfer ID across regions during recovery");
  auto damaged=store;damaged.records.front().back()^=1;RegionHandoffJournal bad;
  check(!bad.recover(damaged)&&bad.recovery_required(),"reject checksum damage and keep writes blocked");
  check(!bad.append(damaged,r),"corrupt recovery cannot be followed by append");
