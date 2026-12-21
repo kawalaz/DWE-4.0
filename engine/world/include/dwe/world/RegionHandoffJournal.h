@@ -92,6 +92,7 @@ public:
     out=r;return true;
  }
 };
+enum class RegionHandoffJournalRecoveryIssue : std::uint8_t { None, StoreReadFailed, CorruptRecord, SequenceDiscontinuity, TransferIdentityConflict, InvalidProgression };
 enum class RegionHandoffJournalAppendResult : std::uint8_t {
  Durable,       // The complete record is durable.
  NotWritten,    // The adapter guarantees no bytes from this record were appended.
@@ -111,27 +112,32 @@ class RegionHandoffJournal {
  std::map<Key,RegionHandoffJournalRecord> latest_;
  std::uint64_t next_{1};
  bool recovery_required_{false};
+ RegionHandoffJournalRecoveryIssue recovery_issue_{RegionHandoffJournalRecoveryIssue::None};
+ std::size_t failed_record_index_{0};
+ std::uint64_t failed_sequence_{0};
 public:
  bool recover(IRegionHandoffJournalStore& store){
-    recovery_required_=true;
-    std::vector<std::vector<std::uint8_t>> bytes;if(!store.read_all(bytes))return false;
+    recovery_required_=true; recovery_issue_=RegionHandoffJournalRecoveryIssue::None; failed_record_index_=0; failed_sequence_=0;
+    std::vector<std::vector<std::uint8_t>> bytes;
+    if(!store.read_all(bytes)){recovery_issue_=RegionHandoffJournalRecoveryIssue::StoreReadFailed;return false;}
     std::map<Key,RegionHandoffJournalRecord> rebuilt;
     std::map<std::uint64_t,Key> transfer_identities;
     std::uint64_t expected=1;
     for(const auto& b:bytes){
       RegionHandoffJournalRecord r;
-      if(!RegionHandoffJournalCodec::decode(b,r)||r.sequence!=expected||expected==std::numeric_limits<std::uint64_t>::max())return false;
+      if(!RegionHandoffJournalCodec::decode(b,r)){recovery_issue_=RegionHandoffJournalRecoveryIssue::CorruptRecord;failed_record_index_=static_cast<std::size_t>(&b-&bytes.front())+1;return false;}
+      failed_record_index_=static_cast<std::size_t>(&b-&bytes.front())+1;failed_sequence_=r.sequence;
+      if(r.sequence!=expected||expected==std::numeric_limits<std::uint64_t>::max()){recovery_issue_=RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity;return false;}
       ++expected;
       const auto k=region_handoff_journal_detail::key(r);
       const auto [identity,inserted]=transfer_identities.emplace(r.transfer_id,k);
-      if(!inserted&&identity->second!=k)return false;
+      if(!inserted&&identity->second!=k){recovery_issue_=RegionHandoffJournalRecoveryIssue::TransferIdentityConflict;return false;}
       auto it=rebuilt.find(k);
-      if(it==rebuilt.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
-      else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
-              !region_handoff_journal_detail::progress_consistent(it->second,r))return false;
+      if(it==rebuilt.end()){if(r.event!=RegionHandoffJournalEvent::Begun){recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidProgression;return false;}}
+      else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||!region_handoff_journal_detail::progress_consistent(it->second,r)){recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidProgression;return false;}
       rebuilt[k]=r;
     }
-    latest_=std::move(rebuilt);next_=expected;recovery_required_=false;return true;
+    latest_=std::move(rebuilt);next_=expected;recovery_required_=false;recovery_issue_=RegionHandoffJournalRecoveryIssue::None;failed_record_index_=0;failed_sequence_=0;return true;
  }
  bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r){
     if(recovery_required_)return false;
@@ -164,6 +170,9 @@ public:
  }
  std::uint64_t next_sequence()const noexcept{return next_;}
  bool recovery_required()const noexcept{return recovery_required_;}
+ RegionHandoffJournalRecoveryIssue recovery_issue()const noexcept{return recovery_issue_;}
+ std::size_t failed_record_index()const noexcept{return failed_record_index_;}
+ std::uint64_t failed_sequence()const noexcept{return failed_sequence_;}
  std::size_t transfer_count()const noexcept{return latest_.size();}
 };
 } // namespace dwe::world

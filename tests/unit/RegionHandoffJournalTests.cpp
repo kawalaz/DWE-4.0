@@ -63,6 +63,43 @@ int main(){
  MemoryStore abort_store;RegionHandoffJournal abort_journal;check(abort_journal.append(abort_store,r),"seed abort");
  auto aborted=r;aborted.event=RegionHandoffJournalEvent::Aborted;
  check(abort_journal.append(abort_store,aborted),"allow pre-fence abort without snapshot");
+
+ // Recovery diagnostics identify the first bad physical record.
+ auto make_begin_bytes=[&](std::uint64_t seq,std::uint64_t id=9001) {
+    auto item=r;item.sequence=seq;item.transfer_id=id;
+    return RegionHandoffJournalCodec::encode(item);
+ };
+ MemoryStore gap_store;
+ auto seq1=make_begin_bytes(1);auto seq3=make_begin_bytes(3,9002);
+ if(seq1&&seq3)gap_store.records={*seq1,*seq3};
+ RegionHandoffJournal gap_recovery;
+ check(!gap_recovery.recover(gap_store)&&gap_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity&&gap_recovery.failed_record_index()==2&&gap_recovery.failed_sequence()==3,"diagnose non-contiguous global sequence at second record");
+ MemoryStore duplicate_sequence_store;
+ auto duplicate1=make_begin_bytes(1);auto duplicate_again=make_begin_bytes(1,9002);
+ if(duplicate1&&duplicate_again)duplicate_sequence_store.records={*duplicate1,*duplicate_again};
+ RegionHandoffJournal duplicate_sequence_recovery;
+ check(!duplicate_sequence_recovery.recover(duplicate_sequence_store)&&duplicate_sequence_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity&&duplicate_sequence_recovery.failed_record_index()==2,"diagnose duplicate global sequence");
+ MemoryStore truncated_store;
+ if(seq1)truncated_store.records.push_back(*seq1);
+ truncated_store.records.push_back(std::vector<std::uint8_t>{0x44,0x57,0x48});
+ RegionHandoffJournal truncated_recovery;
+ check(!truncated_recovery.recover(truncated_store)&&truncated_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::CorruptRecord&&truncated_recovery.failed_record_index()==2,"diagnose truncated journal record after valid prefix");
+ MemoryStore identity_store;
+ auto identity1=make_begin_bytes(1,9001);
+ auto identity2_record=r;identity2_record.sequence=2;identity2_record.region={8};
+ auto identity2=RegionHandoffJournalCodec::encode(identity2_record);
+ if(identity1&&identity2)identity_store.records={*identity1,*identity2};
+ RegionHandoffJournal identity_recovery;
+ check(!identity_recovery.recover(identity_store)&&identity_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::TransferIdentityConflict&&identity_recovery.failed_record_index()==2,"diagnose transfer identity mutation");
+ MemoryStore interrupted_prefix;
+ auto prefix_begin=make_begin_bytes(1);
+ auto prefix_snapshot=r;prefix_snapshot.sequence=2;prefix_snapshot.event=RegionHandoffJournalEvent::SnapshotStaged;prefix_snapshot.snapshot_sequence=40;
+ auto prefix_snapshot_bytes=RegionHandoffJournalCodec::encode(prefix_snapshot);
+ if(prefix_begin&&prefix_snapshot_bytes)interrupted_prefix.records={*prefix_begin,*prefix_snapshot_bytes};
+ RegionHandoffJournal prefix_recovery;
+ const auto prefix_ok=prefix_recovery.recover(interrupted_prefix);
+ const auto prefix_latest=prefix_recovery.latest(9001,{7},{10},{20},12);
+ check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;
 }

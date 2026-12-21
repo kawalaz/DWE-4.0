@@ -1,3 +1,10 @@
+### Journal recovery diagnostics (2026-12-21)
+- Added read-only recovery failure classification for store-read failure, corrupt/truncated record, global sequence discontinuity, transfer identity conflict, and invalid event progression.
+- Recovery exposes the first failing 1-based record index and decoded sequence where available; successful recovery clears diagnostics. A valid interrupted prefix remains recoverable and appendable, while a damaged suffix fails closed.
+- Added tests for sequence gaps, duplicate global sequence, truncated record after a valid prefix, transfer identity mutation, and a valid interrupted prefix.
+- Recovery remains validation-only: no replay, repair, authority mutation, or route activation.
+- CI pending; no local build/test was run.
+
 ### Fix control registry per-transfer unregister API (2026-12-21)
 - CI exposed that unregister_transfer(session, transfer_id) had been placed on the interruption registry instead of RegionHandoffControlMessageRegistry, while the new bounded-registry test called the latter.
 - Added the method to the correct control-message registry. It removes only the matching (session, transfer_id) entry and returns whether an entry existed.
