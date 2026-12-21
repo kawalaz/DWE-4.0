@@ -85,22 +85,24 @@ int main() {
           "register inbound control route from authenticated source");
     int ack_calls = 0, nack_calls = 0, status_calls = 0, abort_calls = 0;
     RegionHandoffControlMessageRegistry::Handlers control_handlers;
-    control_handlers.ack = [&](RegionHandoffCoordinator& routed,
+    control_handlers.ack = [&](RegionHandoffCoordinator& routed, RegionHandoffRemoteRole role,
         const RegionHandoffControlMessage&, const RegionHandoffSequenceReason& payload) {
         ++ack_calls;
-        return &routed == &control_coordinator && payload.sequence == 42 && payload.reason == 3;
+        return &routed == &control_coordinator && role == RegionHandoffRemoteRole::Source &&
+               payload.sequence == 42 && payload.reason == 3;
     };
-    control_handlers.nack = [&](RegionHandoffCoordinator&,
+    control_handlers.nack = [&](RegionHandoffCoordinator&, RegionHandoffRemoteRole role,
         const RegionHandoffControlMessage&, const RegionHandoffSequenceReason&) {
-        ++nack_calls; return true;
+        ++nack_calls; return role == RegionHandoffRemoteRole::Source;
     };
-    control_handlers.status = [&](RegionHandoffCoordinator&,
+    control_handlers.status = [&](RegionHandoffCoordinator&, RegionHandoffRemoteRole role,
         const RegionHandoffControlMessage&, const RegionHandoffStatusPayload& payload) {
-        ++status_calls; return payload.phase == 4 && payload.last_sequence == 43;
+        ++status_calls; return role == RegionHandoffRemoteRole::Source &&
+            payload.phase == 4 && payload.last_sequence == 43;
     };
-    control_handlers.abort = [&](RegionHandoffCoordinator&,
+    control_handlers.abort = [&](RegionHandoffCoordinator&, RegionHandoffRemoteRole role,
         const RegionHandoffControlMessage&, const RegionHandoffAbortPayload& payload) {
-        ++abort_calls; return payload.reason == 2;
+        ++abort_calls; return role == RegionHandoffRemoteRole::Source && payload.reason == 2;
     };
     RegionHandoffControlMessage control_event;
     control_event.session = 71;

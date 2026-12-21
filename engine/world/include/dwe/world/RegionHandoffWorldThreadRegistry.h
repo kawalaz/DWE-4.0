@@ -104,14 +104,14 @@ class RegionHandoffControlMessageRegistry {
 public:
     using Key = std::pair<dwe::core::SessionId, std::uint64_t>;
     using SequenceReasonFn = std::function<bool(
-        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
-        const RegionHandoffSequenceReason&)>;
+        RegionHandoffCoordinator&, RegionHandoffRemoteRole,
+        const RegionHandoffControlMessage&, const RegionHandoffSequenceReason&)>;
     using StatusFn = std::function<bool(
-        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
-        const RegionHandoffStatusPayload&)>;
+        RegionHandoffCoordinator&, RegionHandoffRemoteRole,
+        const RegionHandoffControlMessage&, const RegionHandoffStatusPayload&)>;
     using AbortFn = std::function<bool(
-        RegionHandoffCoordinator&, const RegionHandoffControlMessage&,
-        const RegionHandoffAbortPayload&)>;
+        RegionHandoffCoordinator&, RegionHandoffRemoteRole,
+        const RegionHandoffControlMessage&, const RegionHandoffAbortPayload&)>;
 
     struct Handlers {
         SequenceReasonFn ack;
@@ -168,7 +168,7 @@ public:
             const auto& handler = message.kind == RegionHandoffMessageKind::Ack
                 ? handlers.ack : handlers.nack;
             if (!handler) return RegionHandoffControlRouteResult::HandlerMissing;
-            return handler(*entry.coordinator, event, *payload)
+            return handler(*entry.coordinator, entry.remote_role, event, *payload)
                 ? RegionHandoffControlRouteResult::Dispatched
                 : RegionHandoffControlRouteResult::Rejected;
         }
@@ -176,7 +176,7 @@ public:
             const auto payload = RegionHandoffControlPayloadCodec::decode_status(message.payload);
             if (!payload) return RegionHandoffControlRouteResult::InvalidPayload;
             if (!handlers.status) return RegionHandoffControlRouteResult::HandlerMissing;
-            return handlers.status(*entry.coordinator, event, *payload)
+            return handlers.status(*entry.coordinator, entry.remote_role, event, *payload)
                 ? RegionHandoffControlRouteResult::Dispatched
                 : RegionHandoffControlRouteResult::Rejected;
         }
@@ -186,7 +186,7 @@ public:
             if (!handlers.abort) return RegionHandoffControlRouteResult::HandlerMissing;
             // Deliberately host-defined: source/target role determines the safe
             // coordinator action; this router never blindly invokes coordinator.abort().
-            return handlers.abort(*entry.coordinator, event, *payload)
+            return handlers.abort(*entry.coordinator, entry.remote_role, event, *payload)
                 ? RegionHandoffControlRouteResult::Dispatched
                 : RegionHandoffControlRouteResult::Rejected;
         }

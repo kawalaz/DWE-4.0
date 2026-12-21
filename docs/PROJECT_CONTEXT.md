@@ -1921,3 +1921,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Host callbacks remain responsible for protocol semantics. In particular, ABORT is not mapped blindly to `coordinator.abort()`: source/target role and authority-fence state must inform the host's decision. No arbitrary meanings are assigned to numeric reason/phase codes.
 - Added tests for ACK/NACK/STATUS/ABORT routing, typed payload decoding, peer and epoch mismatch, malformed payload rejection, and coordinator unregister.
 - No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Expose authenticated endpoint role to handoff control handlers (2026-12-21)
+- The control-message registry already stored whether the authenticated remote peer represented the source or target, but the ACK/NACK/STATUS/ABORT handler signatures did not receive that role. This contradicted the documented requirement that ABORT and other control semantics be role-aware.
+- Passed the registered `RegionHandoffRemoteRole` into every host handler. The router still leaves protocol code semantics to the host, but the host can now distinguish inbound-from-source and inbound-from-target messages without inferring role from untrusted wire fields.
+- Updated unit handlers to assert the expected source role for all four message kinds. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
