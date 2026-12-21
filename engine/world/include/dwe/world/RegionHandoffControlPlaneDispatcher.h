@@ -358,16 +358,15 @@ private:
                 return RegionHandoffDispatchResult::Rejected;
             inbound_sequences_[key] = message.message_sequence;
             if (message.kind == RegionHandoffMessageKind::Abort) {
-                if (it != transfers_.end()) {
+                const bool had_active_transfer = it != transfers_.end();
+                if (had_active_transfer) {
                     release(session, it->second);
                     transfers_.erase(it);
                 }
                 outbound_sequences_.erase(key);
-                sequence_deadlines_.erase(key);
-                if (it == transfers_.end())
-                    sequence_deadlines_[key] = now + limits_.transfer_timeout;
-                else
-                    inbound_sequences_.erase(key);
+                // Retain the accepted inbound sequence as a short-lived tombstone:
+                // otherwise a replayed ABORT would look like a fresh control-only message.
+                sequence_deadlines_[key] = now + limits_.transfer_timeout;
             } else if (it == transfers_.end()) {
                 sequence_deadlines_[key] = now + limits_.transfer_timeout;
             } else {
