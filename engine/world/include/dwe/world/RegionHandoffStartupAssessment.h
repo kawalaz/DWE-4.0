@@ -17,6 +17,7 @@ struct RegionHandoffStartupTransferAssessment {
     RegionHandoffRecoveryDisposition disposition{
         RegionHandoffRecoveryDisposition::StateMismatch};
     bool snapshot_evidence_consistent{false};
+    std::vector<RegionSnapshotReconciliationFinding> snapshot_findings;
     bool lease_present{false};
     bool route_present{false};
     bool lease_matches_source{false};
@@ -125,6 +126,10 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
         transfer.record = record;
         transfer.disposition = disposition;
         transfer.snapshot_evidence_consistent = snapshot_evidence_consistent;
+        for (const auto& finding : assessment.snapshot_reconciliation.findings) {
+            if (finding.transfer_id == record.transfer_id)
+                transfer.snapshot_findings.push_back(finding);
+        }
         transfer.lease_present = lease.has_value();
         transfer.route_present = route.has_value();
         transfer.lease_matches_source = lease_matches_source;

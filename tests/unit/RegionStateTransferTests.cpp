@@ -733,9 +733,13 @@ int main() {
             inventory, journal, mismatch_store, startup_authority, startup_directory);
         check(mismatched_snapshot_startup.transfers.size() == 1 &&
                   !mismatched_snapshot_startup.transfers.front().snapshot_evidence_consistent &&
+                  mismatched_snapshot_startup.transfers.front().snapshot_findings.size() == 1 &&
+                  mismatched_snapshot_startup.transfers.front().snapshot_findings.front().issue ==
+                      RegionSnapshotReconciliationIssue::SnapshotManifestMismatch &&
+                  mismatched_snapshot_startup.transfers.front().snapshot_findings.front().transfer_id == 9400 &&
                   mismatched_snapshot_startup.transfers.front().requires_host_inspection() &&
                   mismatched_snapshot_startup.requires_host_inspection(),
-              "attribute snapshot manifest mismatch to its startup transfer");
+              "attribute snapshot manifest mismatch and finding to its startup transfer");
 
 
         inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
@@ -752,8 +756,12 @@ int main() {
             inventory, journal, reconciliation_store, startup_authority, startup_directory);
         check(unreadable_snapshot_startup.transfers.size() == 1 &&
                   !unreadable_snapshot_startup.transfers.front().snapshot_evidence_consistent &&
+                  unreadable_snapshot_startup.transfers.front().snapshot_findings.size() == 1 &&
+                  unreadable_snapshot_startup.transfers.front().snapshot_findings.front().issue ==
+                      RegionSnapshotReconciliationIssue::SnapshotUnreadable &&
+                  unreadable_snapshot_startup.transfers.front().snapshot_findings.front().transfer_id == 9400 &&
                   unreadable_snapshot_startup.transfers.front().requires_host_inspection(),
-              "attribute unreadable snapshot evidence to its startup transfer");
+              "attribute unreadable snapshot finding to its startup transfer");
 
         inventory.health = RegionSnapshotStoreHealth::Unreadable;
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);

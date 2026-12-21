@@ -1,3 +1,8 @@
+### Expose per-transfer snapshot reconciliation findings (2026-12-21)
+- Each RegionHandoffStartupTransferAssessment now carries the exact snapshot reconciliation findings associated with its transfer ID, in addition to the consistency flag.
+- Added assertions that manifest mismatch and unreadable snapshot findings retain their issue type and transfer ID in the per-transfer startup view.
+- Store-wide findings remain aggregate-level; this does not copy them onto every transfer. Assessment remains read-only. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Verify per-transfer snapshot evidence in startup assessment (2026-12-21)
 - Added startup-assessment regressions proving a journal/snapshot manifest mismatch and an unreadable snapshot are attributed to the matching transfer, setting its snapshot_evidence_consistent flag to false and requiring host inspection.
 - This complements the existing clean-evidence and store-wide failure coverage: snapshot findings remain transfer-scoped where an ID is known, while unreadable inventory remains an aggregate-wide condition.
