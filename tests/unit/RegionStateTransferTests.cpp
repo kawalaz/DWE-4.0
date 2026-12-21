@@ -1,7 +1,11 @@
 #include "dwe/world/RegionStateTransfer.h"
+#include "dwe/world/RegionStateTransferFileStore.h"
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -237,6 +241,54 @@ int main() {
     check(timed.begin(next_package->manifest, now), "begin timeout test");
     timed.expire(now + std::chrono::milliseconds(101));
     check(!timed.active() && timed.received_bytes() == 0, "expired transfer releases staged memory");
+
+    // Exercise the real filesystem adapter and a fresh instance after restart.
+    const auto store_dir = std::filesystem::temp_directory_path() /
+        ("dwe-region-snapshot-store-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        FileRegionStateSnapshotStore file_store(store_dir, 1024 * 1024);
+        const auto& durable_payload = snapshot_store.records.at(9001).payload;
+        check(file_store.write(9100, next_package->manifest, durable_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "file store durably writes a complete snapshot record");
+        check(file_store.write(9100, next_package->manifest, durable_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "file store accepts exact idempotent retry");
+        auto conflict = next_package->manifest;
+        ++conflict.source_epoch;
+        check(file_store.write(9100, conflict, durable_payload) ==
+                  RegionStateSnapshotStoreWriteResult::NotWritten,
+              "file store rejects conflicting transfer ID reuse");
+    }
+    {
+        FileRegionStateSnapshotStore reopened_store(store_dir, 1024 * 1024);
+        StoredRegionStateSnapshot reopened;
+        check(reopened_store.read(9100, reopened) &&
+                  reopened.manifest.sequence == next_package->manifest.sequence &&
+                  reopened.payload == snapshot_store.records.at(9001).payload,
+              "new store instance reads durable snapshot after restart");
+        RegionStateTransferReceiver file_restore({20}, {10}, 4, limits);
+        check(file_restore.restore_persisted_snapshot(
+                  9100, reopened_store, next_package->manifest, now),
+              "receiver restores snapshot from filesystem adapter");
+        const auto record_path = store_dir / "9100.dwss";
+        {
+            std::fstream corrupt_file(record_path, std::ios::binary | std::ios::in | std::ios::out);
+            corrupt_file.seekg(-1, std::ios::end);
+            char byte{};
+            corrupt_file.read(&byte, 1);
+            byte ^= static_cast<char>(0x5a);
+            corrupt_file.seekp(-1, std::ios::end);
+            corrupt_file.write(&byte, 1);
+        }
+        StoredRegionStateSnapshot damaged;
+        check(!reopened_store.read(9100, damaged),
+              "file store rejects damaged record checksum");
+    }
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(store_dir, cleanup_error);
+    check(!cleanup_error, "filesystem store test directory cleanup");
 
     RegionStateTransferLimits tiny = limits;
     tiny.max_entities = 1;

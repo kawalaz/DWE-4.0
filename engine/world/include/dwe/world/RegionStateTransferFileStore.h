@@ -1,0 +1,231 @@
+#pragma once
+
+#include "dwe/world/RegionStateTransfer.h"
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+namespace dwe::world {
+
+// One file per transfer ID. Writes are create-only and idempotent only for
+// identical records. Use a local filesystem honoring fsync/FlushFileBuffers
+// and atomic no-replace link/rename semantics.
+class FileRegionStateSnapshotStore final : public IRegionStateSnapshotStore {
+public:
+    explicit FileRegionStateSnapshotStore(std::filesystem::path directory,
+                                          std::size_t max_record_bytes = 64u * 1024u * 1024u)
+        : directory_(std::move(directory)), max_record_bytes_(max_record_bytes) {
+        if (directory_.empty() || max_record_bytes_ < 96)
+            throw std::invalid_argument("invalid snapshot store configuration");
+        std::error_code ec;
+        std::filesystem::create_directories(directory_, ec);
+        if (ec || !std::filesystem::is_directory(directory_, ec) || ec)
+            throw std::runtime_error("cannot create snapshot store directory");
+    }
+
+    RegionStateSnapshotStoreWriteResult write(
+        std::uint64_t transfer_id, const RegionStateTransferManifest& manifest,
+        std::span<const std::uint8_t> payload) override {
+        if (!transfer_id || payload.empty() || payload.size() > max_record_bytes_ - 96 ||
+            manifest.payload_bytes != payload.size() ||
+            region_transfer_detail::checksum(payload) != manifest.checksum)
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
+        const auto bytes = encode(transfer_id, manifest, payload);
+        const auto destination = record_path(transfer_id);
+        std::lock_guard lock(mutex_);
+        StoredRegionStateSnapshot existing;
+        if (read_unlocked(transfer_id, existing))
+            return identical(existing, manifest, payload)
+                ? RegionStateSnapshotStoreWriteResult::Durable
+                : RegionStateSnapshotStoreWriteResult::NotWritten;
+        if (std::filesystem::exists(destination))
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
+
+        const auto temporary = temporary_path(transfer_id);
+#ifdef _WIN32
+        HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return RegionStateSnapshotStoreWriteResult::NotWritten;
+        bool ok = true;
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            DWORD written = 0;
+            const auto amount = static_cast<DWORD>(std::min<std::size_t>(
+                bytes.size() - offset, static_cast<std::size_t>(1u << 20)));
+            if (!WriteFile(file, bytes.data() + offset, amount, &written, nullptr) ||
+                written == 0) { ok = false; break; }
+            offset += written;
+        }
+        if (ok) ok = FlushFileBuffers(file) != 0;
+        CloseHandle(file);
+        if (!ok) {
+            DeleteFileW(temporary.c_str());
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        }
+        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            const DWORD error = GetLastError();
+            DeleteFileW(temporary.c_str());
+            StoredRegionStateSnapshot raced;
+            if (read_unlocked(transfer_id, raced) && identical(raced, manifest, payload))
+                return RegionStateSnapshotStoreWriteResult::Durable;
+            return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS
+                ? RegionStateSnapshotStoreWriteResult::NotWritten
+                : RegionStateSnapshotStoreWriteResult::Indeterminate;
+        }
+#else
+        const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0) return RegionStateSnapshotStoreWriteResult::NotWritten;
+        bool ok = true;
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            const auto n = ::write(fd, bytes.data() + offset, bytes.size() - offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { ok = false; break; }
+            offset += static_cast<std::size_t>(n);
+        }
+        if (ok && ::fsync(fd) != 0) ok = false;
+        if (::close(fd) != 0) ok = false;
+        if (!ok) {
+            ::unlink(temporary.c_str());
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        }
+        if (::link(temporary.c_str(), destination.c_str()) != 0) {
+            const int error = errno;
+            ::unlink(temporary.c_str());
+            StoredRegionStateSnapshot raced;
+            if (read_unlocked(transfer_id, raced) && identical(raced, manifest, payload))
+                return RegionStateSnapshotStoreWriteResult::Durable;
+            return error == EEXIST ? RegionStateSnapshotStoreWriteResult::NotWritten
+                                   : RegionStateSnapshotStoreWriteResult::Indeterminate;
+        }
+        if (::unlink(temporary.c_str()) != 0)
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        const int dir = ::open(directory_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0) return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        const bool directory_synced = ::fsync(dir) == 0;
+        ::close(dir);
+        if (!directory_synced) return RegionStateSnapshotStoreWriteResult::Indeterminate;
+#endif
+        return RegionStateSnapshotStoreWriteResult::Durable;
+    }
+
+    bool read(std::uint64_t transfer_id, StoredRegionStateSnapshot& out) const override {
+        if (!transfer_id) return false;
+        std::lock_guard lock(mutex_);
+        return read_unlocked(transfer_id, out);
+    }
+
+private:
+    static constexpr std::size_t header_bytes_ = 88;
+    static void put(std::vector<std::uint8_t>& out, std::uint64_t value) {
+        for (int shift = 56; shift >= 0; shift -= 8)
+            out.push_back(static_cast<std::uint8_t>(value >> shift));
+    }
+    static bool get(std::span<const std::uint8_t> in, std::size_t& pos, std::uint64_t& value) {
+        if (pos > in.size() || in.size() - pos < 8) return false;
+        value = 0;
+        for (int i = 0; i < 8; ++i) value = (value << 8) | in[pos++];
+        return true;
+    }
+    static std::vector<std::uint8_t> encode(
+        std::uint64_t id, const RegionStateTransferManifest& m,
+        std::span<const std::uint8_t> payload) {
+        std::vector<std::uint8_t> out;
+        out.reserve(96 + payload.size());
+        out.insert(out.end(), {'D','W','S','S'});
+        out.push_back(1); out.insert(out.end(), 3, 0);
+        put(out, id); put(out, m.region.value); put(out, m.source.value);
+        put(out, m.target.value); put(out, m.source_epoch); put(out, m.sequence);
+        put(out, m.checksum); put(out, m.entity_count); put(out, m.payload_bytes);
+        put(out, m.chunk_count);
+        out.insert(out.end(), payload.begin(), payload.end());
+        put(out, region_transfer_detail::checksum(out));
+        return out;
+    }
+    static bool identical(const StoredRegionStateSnapshot& old,
+                          const RegionStateTransferManifest& m,
+                          std::span<const std::uint8_t> payload) {
+        const auto& a = old.manifest;
+        return a.region == m.region && a.source == m.source && a.target == m.target &&
+            a.source_epoch == m.source_epoch && a.sequence == m.sequence &&
+            a.checksum == m.checksum && a.entity_count == m.entity_count &&
+            a.payload_bytes == m.payload_bytes && a.chunk_count == m.chunk_count &&
+            old.payload.size() == payload.size() &&
+            std::equal(old.payload.begin(), old.payload.end(), payload.begin());
+    }
+    std::filesystem::path record_path(std::uint64_t id) const {
+        return directory_ / (std::to_string(id) + ".dwss");
+    }
+    std::filesystem::path temporary_path(std::uint64_t id) const {
+        static std::atomic<std::uint64_t> counter{0};
+#ifdef _WIN32
+        const auto process = static_cast<std::uint64_t>(GetCurrentProcessId());
+#else
+        const auto process = static_cast<std::uint64_t>(::getpid());
+#endif
+        return directory_ / (std::to_string(id) + "." + std::to_string(process) + "." +
+                             std::to_string(counter.fetch_add(1)) + ".tmp");
+    }
+    bool read_unlocked(std::uint64_t id, StoredRegionStateSnapshot& out) const {
+        std::ifstream file(record_path(id), std::ios::binary | std::ios::ate);
+        if (!file) return false;
+        const auto end = file.tellg();
+        if (end < static_cast<std::streamoff>(96) ||
+            end > static_cast<std::streamoff>(max_record_bytes_)) return false;
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(bytes.data()),
+                       static_cast<std::streamsize>(bytes.size()))) return false;
+        if (bytes[0] != 'D' || bytes[1] != 'W' || bytes[2] != 'S' || bytes[3] != 'S' ||
+            bytes[4] != 1 || bytes[5] || bytes[6] || bytes[7]) return false;
+        const auto checksum_offset = bytes.size() - 8;
+        std::size_t checksum_pos = checksum_offset;
+        std::uint64_t stored_checksum{};
+        if (!get(bytes, checksum_pos, stored_checksum) ||
+            stored_checksum != region_transfer_detail::checksum(
+                std::span<const std::uint8_t>(bytes).first(checksum_offset))) return false;
+        std::size_t pos = 8;
+        std::uint64_t stored_id{}, region{}, source{}, target{}, epoch{}, sequence{},
+                      payload_checksum{}, entities{}, payload_size{}, chunks{};
+        if (!get(bytes, pos, stored_id) || !get(bytes, pos, region) ||
+            !get(bytes, pos, source) || !get(bytes, pos, target) ||
+            !get(bytes, pos, epoch) || !get(bytes, pos, sequence) ||
+            !get(bytes, pos, payload_checksum) || !get(bytes, pos, entities) ||
+            !get(bytes, pos, payload_size) || !get(bytes, pos, chunks) ||
+            stored_id != id || payload_size != checksum_offset - header_bytes_ ||
+            payload_size > max_record_bytes_ - 96 ||
+            entities > std::numeric_limits<std::size_t>::max() ||
+            chunks > std::numeric_limits<std::size_t>::max()) return false;
+        StoredRegionStateSnapshot candidate;
+        candidate.manifest = {RegionID{region}, ServerID{source}, ServerID{target},
+            epoch, sequence, payload_checksum, static_cast<std::size_t>(entities),
+            static_cast<std::size_t>(payload_size), static_cast<std::size_t>(chunks)};
+        candidate.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(header_bytes_),
+                                 bytes.begin() + static_cast<std::ptrdiff_t>(checksum_offset));
+        if (region_transfer_detail::checksum(candidate.payload) != payload_checksum) return false;
+        out = std::move(candidate);
+        return true;
+    }
+
+    std::filesystem::path directory_;
+    std::size_t max_record_bytes_;
+    mutable std::mutex mutex_;
+};
+
+} // namespace dwe::world

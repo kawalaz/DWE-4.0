@@ -2118,3 +2118,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The Windows process launcher does not inherit stdout/stderr handles, so failing child-server assertions were invisible in CTest output.
 - Repeated-reconnect server failures now persist their bounded summary beside the ephemeral port file; the parent prints it when the child exits unsuccessfully and removes the diagnostic file during cleanup.
 - This improves failure observability without changing control-plane behavior or weakening assertions. Exact-head CI is required; no local build/test was run.
+
+
+### Add atomic filesystem-backed region snapshot store (2026-12-21)
+- Added FileRegionStateSnapshotStore, a concrete IRegionStateSnapshotStore adapter with one immutable record per transfer ID. The versioned record stores the complete manifest, payload, payload checksum, and a second checksum covering the complete on-disk record.
+- POSIX writes use an exclusive temporary file, complete-write loop, fsync on the file, atomic no-replace link, temporary-file removal, and fsync on the containing directory. Windows writes use CREATE_NEW, complete WriteFile loops, FlushFileBuffers, and MoveFileExW(MOVEFILE_WRITE_THROUGH) without replace semantics.
+- Repeated writes are accepted only when every manifest field and payload byte match. Conflicting transfer-ID reuse is rejected; malformed, truncated, oversized, or checksum-damaged records are not returned by read. The adapter enforces a configurable maximum record size.
+- Added filesystem tests for durable write/read across store-instance recreation, exact idempotent retry, conflicting identity rejection, receiver restore, and record corruption detection.
+- This is a local-filesystem adapter, not a distributed/replicated storage system. Deployments must use a filesystem with the documented atomicity and flush guarantees; network filesystems and unusual mount configurations are not assumed safe. Directory provisioning and backup/retention policy remain host responsibilities. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
