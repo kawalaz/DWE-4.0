@@ -1975,3 +1975,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a separate `failure_notification_failures()` counter for exceptions thrown by the host's failure callback. Existing constructors remain source-compatible because the new callback is optional.
 - This is not an automatic retry or proof that the handler made no changes. The failure callback must record/quarantine the event; it must not replay it blindly. Control-message dispatcher acceptance still occurs at queue admission, so a later handler failure requires host reconciliation rather than transport-level replay.
 - Added regressions verifying both bridge failure callbacks receive the original identity and are counted independently from queue rejection and handler exceptions. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Add bounded in-memory quarantine for failed handoff handlers (2026-12-21)
+- Added `RegionHandoffFailureQuarantine`, a serialized-world-thread-owned bounded FIFO for failed interruption and control-message events. It retains immutable event identity for later reconciliation and never replays work automatically.
+- Duplicate interruption records are keyed by session + transfer ID; control-message records by session + transfer ID + message kind + sequence. Capacity overflow is explicit (`Full` plus a dropped counter); records are never silently evicted. The host inspects the front record and removes it only after reconciliation.
+- This queue is in-memory only, not crash-durable. Production hosts needing restart recovery must persist the same event identity and coordinator reconciliation state in their own durable store. All methods are world-thread-only, not internally synchronized.
+- Added tests for insertion, deduplication, capacity overflow, explicit removal, and reuse of capacity. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.

@@ -4,10 +4,12 @@
 
 #include <atomic>
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 namespace dwe::world {
 
@@ -106,6 +108,72 @@ struct RegionHandoffControlMessage {
     dwe::core::SessionId session{0};
     ServerID peer{};
     RegionHandoffWireMessage message;
+};
+
+// Bounded, in-memory quarantine for failed world-thread handoff handlers.
+// World-thread owned: all methods must be called from the serialized world thread.
+// This is deliberately not a durable journal and never executes/replays quarantined work.
+enum class RegionHandoffQuarantineResult : std::uint8_t { Stored, Duplicate, Full };
+
+class RegionHandoffFailureQuarantine {
+public:
+    using Event = std::variant<RegionHandoffInterruption, RegionHandoffControlMessage>;
+    struct Record { Event event; };
+
+    explicit RegionHandoffFailureQuarantine(std::size_t capacity = 1024)
+        : capacity_(capacity) {
+        if (capacity_ == 0)
+            throw std::invalid_argument("handoff failure quarantine capacity must be non-zero");
+    }
+
+    RegionHandoffQuarantineResult record(const RegionHandoffInterruption& event) {
+        for (const auto& item : records_) {
+            if (const auto* existing = std::get_if<RegionHandoffInterruption>(&item.event);
+                existing && existing->session == event.session &&
+                existing->transfer_id == event.transfer_id)
+                return RegionHandoffQuarantineResult::Duplicate;
+        }
+        if (records_.size() >= capacity_) {
+            ++dropped_;
+            return RegionHandoffQuarantineResult::Full;
+        }
+        records_.push_back(Record{event});
+        return RegionHandoffQuarantineResult::Stored;
+    }
+
+    RegionHandoffQuarantineResult record(const RegionHandoffControlMessage& event) {
+        for (const auto& item : records_) {
+            if (const auto* existing = std::get_if<RegionHandoffControlMessage>(&item.event);
+                existing && existing->session == event.session &&
+                existing->message.transfer_id == event.message.transfer_id &&
+                existing->message.message_sequence == event.message.message_sequence &&
+                existing->message.kind == event.message.kind)
+                return RegionHandoffQuarantineResult::Duplicate;
+        }
+        if (records_.size() >= capacity_) {
+            ++dropped_;
+            return RegionHandoffQuarantineResult::Full;
+        }
+        records_.push_back(Record{event});
+        return RegionHandoffQuarantineResult::Stored;
+    }
+
+    const Record* front() const noexcept {
+        return records_.empty() ? nullptr : &records_.front();
+    }
+    bool discard_front() noexcept {
+        if (records_.empty()) return false;
+        records_.pop_front();
+        return true;
+    }
+    std::size_t size() const noexcept { return records_.size(); }
+    std::size_t capacity() const noexcept { return capacity_; }
+    std::size_t dropped() const noexcept { return dropped_; }
+
+private:
+    std::size_t capacity_;
+    std::size_t dropped_{0};
+    std::deque<Record> records_;
 };
 
 // Queues validated ACK/NACK/STATUS/ABORT messages for serialized world-thread handling.

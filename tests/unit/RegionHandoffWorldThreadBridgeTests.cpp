@@ -97,6 +97,30 @@ int main() {
     control_message.source_epoch = 12;
     control_message.message_sequence = 4;
     control_message.payload = {3, 0, 0, 0, 0, 0, 0, 0, 4};
+
+    RegionHandoffFailureQuarantine quarantine(2);
+    const RegionHandoffInterruption quarantined_interruption{
+        88, {10}, 9100, {7}, 12, RegionHandoffInterruptionReason::TimedOut};
+    check(quarantine.record(quarantined_interruption) == RegionHandoffQuarantineResult::Stored,
+          "quarantine stores a failed interruption");
+    check(quarantine.record(quarantined_interruption) == RegionHandoffQuarantineResult::Duplicate &&
+          quarantine.size() == 1,
+          "quarantine deduplicates interruption by session and transfer identity");
+    RegionHandoffControlMessage quarantined_control{89, {10}, control_message};
+    check(quarantine.record(quarantined_control) == RegionHandoffQuarantineResult::Stored,
+          "quarantine stores a failed control message");
+    check(quarantine.record(quarantined_control) == RegionHandoffQuarantineResult::Duplicate,
+          "quarantine deduplicates control message by session, transfer, kind and sequence");
+    auto distinct_control = quarantined_control;
+    distinct_control.message.message_sequence = 5;
+    check(quarantine.record(distinct_control) == RegionHandoffQuarantineResult::Full &&
+          quarantine.size() == 2 && quarantine.dropped() == 1,
+          "quarantine enforces capacity and exposes overflow without eviction");
+    check(quarantine.front() != nullptr && quarantine.discard_front() &&
+          quarantine.size() == 1,
+          "host can inspect and explicitly discard a reconciled quarantine record");
+    check(quarantine.record(distinct_control) == RegionHandoffQuarantineResult::Stored,
+          "quarantine accepts new records after explicit reconciliation and removal");
     const auto dispatch_control = control_bridge.callback();
     check(dispatch_control(74, {10}, control_message),
           "control callback accepts message after asynchronous queue admission");
