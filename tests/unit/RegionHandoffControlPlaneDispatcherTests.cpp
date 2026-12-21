@@ -475,6 +475,58 @@ int main() {
           control_expiry_dispatcher.reserved_bytes() == 0,
           "late control message cannot dispatch and releases expired transfer quota");
 
+
+    // The host lifecycle callback must also cover the periodic-expire path and
+    // peer teardown, not only late frames and completion attempts.
+    TestIdentitySource lifecycle_identities;
+    lifecycle_identities.peers.emplace(45, AuthenticatedServerPeer{45, {10}});
+    std::vector<std::pair<std::uint64_t, RegionHandoffInterruptionReason>> lifecycle_interruptions;
+    RegionHandoffControlPlaneDispatcher lifecycle_dispatcher(
+        {20}, lifecycle_identities,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage&) { return true; },
+        limits, {},
+        [&](dwe::core::SessionId session, ServerID peer, std::uint64_t transfer_id,
+            RegionID region, std::uint64_t epoch, RegionHandoffInterruptionReason reason) {
+            check(session == 45 && peer == ServerID{10} && region == RegionID{7} && epoch == 3,
+                  "lifecycle interruption callback preserves authenticated peer and region identity");
+            lifecycle_interruptions.emplace_back(transfer_id, reason);
+        });
+    ControlPlaneServiceEvent lifecycle_event;
+    lifecycle_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    lifecycle_event.session = 45;
+    check(lifecycle_dispatcher.consume(lifecycle_event) == RegionHandoffDispatchResult::PeerBound,
+          "bind peer for lifecycle interruption coverage");
+    const auto lifecycle_start = std::chrono::steady_clock::now();
+    lifecycle_event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    lifecycle_event.frame = frame_for(manifest(201, 5));
+    check(lifecycle_dispatcher.consume(lifecycle_event, lifecycle_start) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "admit transfer for periodic expiry callback");
+    const auto lifecycle_expiry = lifecycle_start + limits.transfer_timeout +
+                                  std::chrono::milliseconds(1);
+    check(lifecycle_dispatcher.expire(lifecycle_expiry) == 1 &&
+          lifecycle_interruptions.size() == 1 &&
+          lifecycle_interruptions.back().first == 201 &&
+          lifecycle_interruptions.back().second == RegionHandoffInterruptionReason::TimedOut,
+          "periodic expire notifies host before discarding timed-out transfer");
+
+    lifecycle_event.frame = frame_for(manifest(202, 5));
+    check(lifecycle_dispatcher.consume(lifecycle_event, lifecycle_expiry +
+                                       std::chrono::milliseconds(1)) ==
+              RegionHandoffDispatchResult::MessageDispatched,
+          "admit another transfer before peer teardown");
+    lifecycle_event.kind = ControlPlaneServiceEventKind::PeerDisconnected;
+    check(lifecycle_dispatcher.consume(lifecycle_event) == RegionHandoffDispatchResult::PeerUnbound,
+          "unbind peer with active handoff transfer");
+    check(lifecycle_interruptions.size() == 2 &&
+          lifecycle_interruptions.back().first == 202 &&
+          lifecycle_interruptions.back().second == RegionHandoffInterruptionReason::PeerUnavailable,
+          "peer disconnect notifies host before discarding active handoff transfer");
+    check(lifecycle_dispatcher.active_transfers() == 0 &&
+          lifecycle_dispatcher.reserved_bytes() == 0,
+          "peer teardown releases transfer reservations after lifecycle notification");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff control-plane dispatcher tests: PASS\n";
     return failures ? 1 : 0;

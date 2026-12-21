@@ -1845,3 +1845,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added an optional TransferInterruptedFn callback with authenticated session/peer identity, transfer ID, region, source epoch, and a typed reason (peer unavailable or timeout). It is invoked before dispatcher transfer state is discarded; hosts must enqueue immutable cleanup work for the serialized world thread and perform any coordinator abort there.
 - Added a timeout regression validating the callback identity and reason. Existing constructors remain source-compatible because the callback is optional and appended after the existing control callback.
 - Exact-head CI is required; no local build/test was run. No PR or merge; master remains untouched.
+
+
+### Verify all handoff interruption lifecycle paths (2026-12-21)
+- Added dispatcher regressions for both remaining host-notification paths: periodic `expire()` of an inactive transfer and peer disconnect while a transfer is active.
+- The tests assert the callback fires before state is discarded, carries the authenticated session/peer plus transfer/region/epoch identity, and distinguishes `TimedOut` from `PeerUnavailable`. They also verify reservations are released after notification.
+- The earlier late-frame timeout test remains in place. Together these cover timeout discovered by incoming traffic, explicit periodic expiry, and peer teardown; they still validate a host callback contract, not a production host-to-world-thread queue integration.
+- Exact-head CI is required; no local build/test was run. No PR or merge; `master` remains untouched.
