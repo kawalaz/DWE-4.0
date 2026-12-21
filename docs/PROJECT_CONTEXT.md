@@ -1946,3 +1946,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Zero, duplicate, and out-of-order message sequences are rejected as `Replay`. The cursor advances only after the selected host callback accepts the message; missing/rejecting handlers do not consume the sequence, so handler retry remains possible.
 - Extended unit coverage for callback rejection followed by retry, duplicate ACK replay, and monotonically increasing sequence across NACK/STATUS/ABORT.
 - This is an in-memory per-registration replay guard, not durable replay protection across process restart or transfer re-registration. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Correct per-transfer unregister placement in handoff registries (2026-12-21)
+- Corrected the prior control-registry capacity patch after exact-head CI exposed a class-placement error: the control-message registry was missing `unregister_transfer(session, transfer_id)`, while the interruption registry contained a duplicate declaration.
+- Kept exactly one per-transfer unregister method on `RegionHandoffWorldThreadRegistry` and added the intended method to `RegionHandoffControlMessageRegistry`. This preserves independent cleanup of one control route while retaining sibling registrations.
+- Existing unit coverage already exercises idempotent removal and capacity reuse; this change aligns the header API with those tests.
+- CI for exact commit is required; no local build/test was run. No PR/merge; `master` remains untouched.
