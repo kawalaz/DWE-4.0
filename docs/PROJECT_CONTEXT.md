@@ -1815,3 +1815,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The dispatcher checks the active transfer deadline before dispatching any transfer-scoped control frame (ACK/NACK/STATUS/Abort). Previously the control-message branch ran before expiry enforcement, allowing late ACK/NACK/STATUS to reach the host callback.
 - Regression coverage verifies a late ACK is rejected without invoking the control callback and that expired transfer quota is released.
 - CI validates the exact commit; no local build/test was run.
+
+
+### Unified inbound sequence protection for handoff frames (2026-12-21)
+- The control-plane dispatcher now uses one bounded per-session/transfer inbound sequence cursor for manifest, snapshot chunks, final-delta frames, and ACK/NACK/STATUS/Abort control messages.
+- Previously, data frames and control frames advanced separate cursors. A peer could submit a control message at sequence N and then have a data frame with the same or lower sequence accepted, despite both arriving from the same authenticated sender for the same transfer.
+- Added a regression that interleaves an ACK with snapshot/final-delta traffic and verifies a repeated sequence is rejected while the next sequence is accepted. Active transfers now consume an entry in the configured bounded sequence table.
+- Exact-head CI is required; no local build/test was run. No PR or merge; master remains untouched.

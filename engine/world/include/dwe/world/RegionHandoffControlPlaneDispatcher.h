@@ -92,7 +92,7 @@ public:
             const auto key = it->first;
             release(key.first, it->second);
             it = transfers_.erase(it);
-            inbound_control_sequences_.erase(key);
+            inbound_sequences_.erase(key);
             outbound_sequences_.erase(key);
             ++removed;
         }
@@ -200,7 +200,6 @@ private:
     struct Transfer {
         RegionID region{};
         std::uint64_t source_epoch{0};
-        std::uint64_t last_message_sequence{0};
         std::size_t declared_payload_bytes{0};
         std::size_t received_chunk_bytes{0};
         std::vector<bool> received_chunks;
@@ -314,6 +313,12 @@ private:
         if (message.kind == RegionHandoffMessageKind::Manifest) {
             if (it != transfers_.end() || transfers_.size() >= limits_.max_active_transfers)
                 return RegionHandoffDispatchResult::Rejected;
+            const auto previous = inbound_sequences_.find(key);
+            if ((previous == inbound_sequences_.end() &&
+                 inbound_sequences_.size() >= limits_.max_control_sequence_entries) ||
+                (previous != inbound_sequences_.end() &&
+                 message.message_sequence <= previous->second))
+                return RegionHandoffDispatchResult::Rejected;
             std::size_t pos = 16; // snapshot sequence + checksum
             auto read_u32 = [&]() -> std::uint32_t {
                 const auto& p = message.payload;
@@ -339,19 +344,21 @@ private:
             Transfer transfer;
             transfer.region = message.region;
             transfer.source_epoch = message.source_epoch;
-            transfer.last_message_sequence = message.message_sequence;
             transfer.declared_payload_bytes = payload_bytes;
             transfer.received_chunks.assign(chunk_count, false);
             transfer.deadline = now + limits_.transfer_timeout;
             transfers_.emplace(key, std::move(transfer));
+            inbound_sequences_[key] = message.message_sequence;
             reserved_bytes_ += payload_bytes;
             peer_reserved_bytes_[session] += payload_bytes;
             return RegionHandoffDispatchResult::MessageDispatched;
         }
 
+        const auto previous = inbound_sequences_.find(key);
         if (it == transfers_.end() || it->second.region != message.region ||
             it->second.source_epoch != message.source_epoch ||
-            message.message_sequence <= it->second.last_message_sequence)
+            previous == inbound_sequences_.end() ||
+            message.message_sequence <= previous->second)
             return RegionHandoffDispatchResult::Rejected;
 
         auto& transfer = it->second;
@@ -378,7 +385,7 @@ private:
                 return RegionHandoffDispatchResult::Rejected;
             if (!dispatch_(session, *peer, message)) return RegionHandoffDispatchResult::Rejected;
         }
-        transfer.last_message_sequence = message.message_sequence;
+        inbound_sequences_[key] = message.message_sequence;
         transfer.deadline = now + limits_.transfer_timeout;
         if (message.kind == RegionHandoffMessageKind::Abort) {
             release(session, transfer);

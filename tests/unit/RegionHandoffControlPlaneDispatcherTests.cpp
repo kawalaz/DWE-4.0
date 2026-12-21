@@ -215,7 +215,7 @@ int main() {
     limits.max_reserved_bytes_per_peer = 10;
     limits.max_active_transfers = 4;
     limits.max_transfers_per_peer = 2;
-    limits.max_control_sequence_entries = 1;
+    limits.max_control_sequence_entries = 2;
 
     RegionHandoffControlPlaneDispatcher dispatcher(
         {20}, identities,
@@ -287,9 +287,28 @@ int main() {
     delta.message_sequence = 3;
     put_u64(delta.payload, 13);
     delta.payload.push_back(0xaa);
+    RegionHandoffWireMessage interleaved_ack;
+    interleaved_ack.kind = RegionHandoffMessageKind::Ack;
+    interleaved_ack.transfer_id = 77;
+    interleaved_ack.sender = {10};
+    interleaved_ack.target = {20};
+    interleaved_ack.region = {7};
+    interleaved_ack.source_epoch = 3;
+    interleaved_ack.message_sequence = 3;
+    put_u64(interleaved_ack.payload, 2);
+    interleaved_ack.payload.push_back(0);
+    event.frame = frame_for(interleaved_ack);
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
+          "accept control message in the same inbound transfer sequence");
+
+    delta.message_sequence = 3;
+    event.frame = frame_for(delta);
+    check(dispatcher.consume(event) == RegionHandoffDispatchResult::Rejected,
+          "reject data frame replayed behind an accepted control sequence");
+    delta.message_sequence = 4;
     event.frame = frame_for(delta);
     check(dispatcher.consume(event) == RegionHandoffDispatchResult::MessageDispatched,
-          "accept final delta only after all snapshot bytes arrive");
+          "accept final delta after the shared inbound sequence advances");
     check(delivered.size() == 3, "dispatch manifest, chunk and final delta to host callback");
     check(dispatcher.complete_transfer(42, 77),
           "complete committed transfer and release its reservation immediately");
