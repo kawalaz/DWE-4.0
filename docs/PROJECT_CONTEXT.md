@@ -2324,3 +2324,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The test now carries the authenticated server identity alongside deferred ping events and only records/requests an abort when the ping belongs to ServerID 11. Pongs and per-session accounting remain active for both peers.
 - Also corrected a malformed combined include directive so <sstream> is included on its own preprocessing line.
 - This is test-harness correction; production mTLS behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Add a durable append-only filesystem adapter for region handoff journal (2026-12-22)
+- Added `FileRegionHandoffJournalStore`, a local append-only journal implementation for the existing `IRegionHandoffJournalStore` contract. Appends validate the fixed record size, serialize access with an OS file lock, flush record data before returning Durable, and report ambiguous partial/flush failures as Indeterminate.
+- Recovery reads the complete byte stream and splits it into fixed-size records. A torn final record is preserved as a short record so the journal codec reports CorruptRecord; it is never silently discarded as a valid shorter history.
+- The adapter enforces a configurable maximum journal size (default 256 MiB). Retention/compaction and backup remain host responsibilities. No automatic truncation or repair is performed.
+- Added reopen/recovery and torn-tail tests. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

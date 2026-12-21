@@ -1,4 +1,8 @@
 #include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/FileRegionHandoffJournalStore.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 using namespace dwe::world;
 class MemoryStore final:public IRegionHandoffJournalStore{
@@ -100,6 +104,42 @@ int main(){
  const auto prefix_ok=prefix_recovery.recover(interrupted_prefix);
  const auto prefix_latest=prefix_recovery.latest(9001,{7},{10},{20},12);
  check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
+ // Exercise the file-backed adapter across reopen and preserve a torn tail for
+ // the journal codec to reject instead of silently accepting a truncated history.
+ const auto journal_path = std::filesystem::temp_directory_path() /
+     ("dwe-handoff-journal-" + std::to_string(
+         std::chrono::steady_clock::now().time_since_epoch().count())) / "handoff.log";
+ {
+  FileRegionHandoffJournalStore file_store(journal_path);
+  RegionHandoffJournal file_writer;
+  check(file_writer.append(file_store,r),"file journal durably appends begin record");
+  auto staged=r;staged.event=RegionHandoffJournalEvent::SnapshotStaged;staged.snapshot_sequence=40;
+  check(file_writer.append(file_store,staged),"file journal durably appends next milestone");
+ }
+ {
+  FileRegionHandoffJournalStore reopened(journal_path);
+  RegionHandoffJournal file_recovery;
+  auto restored=file_recovery.recover(reopened);
+  auto file_latest=file_recovery.latest(9001,{7},{10},{20},12);
+  check(restored&&file_recovery.next_sequence()==3&&file_latest&&
+        file_latest->event==RegionHandoffJournalEvent::SnapshotStaged,
+        "file journal restores ordered milestones after reopen");
+  std::ofstream tail(journal_path,std::ios::binary|std::ios::app);
+  const char torn[]={char(0x44),char(0x57),char(0x48)};
+  tail.write(torn,sizeof(torn));
+ }
+ {
+  FileRegionHandoffJournalStore reopened(journal_path);
+  RegionHandoffJournal damaged_file_recovery;
+  check(!damaged_file_recovery.recover(reopened)&&
+        damaged_file_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::CorruptRecord&&
+        damaged_file_recovery.failed_record_index()==3,
+        "file journal exposes torn tail as a corrupt final record");
+ }
+ std::error_code journal_cleanup_error;
+ std::filesystem::remove_all(journal_path.parent_path(),journal_cleanup_error);
+ check(!journal_cleanup_error,"remove file journal test directory");
+
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;
 }

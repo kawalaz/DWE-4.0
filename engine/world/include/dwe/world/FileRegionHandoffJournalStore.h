@@ -1,0 +1,197 @@
+#pragma once
+
+#include "dwe/world/RegionHandoffJournal.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+namespace dwe::world {
+
+// Append-only local journal adapter. Use one instance as the serialized writer.
+// The OS file lock coordinates readers/writers across processes; each append is
+// flushed before Durable is returned. A torn final record is retained so journal
+// recovery reports CorruptRecord instead of silently accepting a shorter history.
+class FileRegionHandoffJournalStore final : public IRegionHandoffJournalStore {
+public:
+    explicit FileRegionHandoffJournalStore(
+        std::filesystem::path file,
+        std::size_t max_bytes = 256u * 1024u * 1024u)
+        : file_(std::move(file)), max_bytes_(max_bytes) {
+        if (file_.empty() || max_bytes_ < region_handoff_journal_detail::encoded_bytes ||
+            max_bytes_ > static_cast<std::size_t>(
+                std::numeric_limits<std::streamoff>::max()))
+            throw std::invalid_argument("invalid handoff journal store configuration");
+        auto parent = file_.parent_path();
+        if (parent.empty()) parent = std::filesystem::current_path();
+        std::error_code ec;
+        std::filesystem::create_directories(parent, ec);
+        if (ec || !std::filesystem::is_directory(parent, ec) || ec)
+            throw std::runtime_error("cannot create handoff journal directory");
+    }
+
+    RegionHandoffJournalAppendResult append_and_flush(
+        std::span<const std::uint8_t> record) override {
+        if (record.size() != region_handoff_journal_detail::encoded_bytes)
+            return RegionHandoffJournalAppendResult::NotWritten;
+        std::lock_guard lock(mutex_);
+#ifdef _WIN32
+        HANDLE file = CreateFileW(file_.c_str(), FILE_APPEND_DATA | GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return RegionHandoffJournalAppendResult::NotWritten;
+        OVERLAPPED overlap{};
+        if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap)) {
+            CloseHandle(file);
+            return RegionHandoffJournalAppendResult::NotWritten;
+        }
+        LARGE_INTEGER size{};
+        bool ok = GetFileSizeEx(file, &size) != 0 && size.QuadPart >= 0 &&
+                  static_cast<unsigned long long>(size.QuadPart) <= max_bytes_ &&
+                  record.size() <= max_bytes_ - static_cast<std::size_t>(
+                      std::max<LONGLONG>(0, size.QuadPart));
+        std::size_t offset = 0;
+        while (ok && offset < record.size()) {
+            DWORD written = 0;
+            const auto amount = static_cast<DWORD>(record.size() - offset);
+            if (!WriteFile(file, record.data() + offset, amount, &written, nullptr) ||
+                written == 0) { ok = false; break; }
+            offset += written;
+        }
+        if (ok) ok = FlushFileBuffers(file) != 0;
+        UnlockFileEx(file, 0, MAXDWORD, MAXDWORD, &overlap);
+        const bool closed = CloseHandle(file) != 0;
+        if (!ok) return offset == 0 ? RegionHandoffJournalAppendResult::NotWritten
+                                    : RegionHandoffJournalAppendResult::Indeterminate;
+        return closed ? RegionHandoffJournalAppendResult::Durable
+                      : RegionHandoffJournalAppendResult::Indeterminate;
+#else
+        const int fd = ::open(file_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+        if (fd < 0) return RegionHandoffJournalAppendResult::NotWritten;
+        if (::flock(fd, LOCK_EX) != 0) {
+            ::close(fd);
+            return RegionHandoffJournalAppendResult::NotWritten;
+        }
+        struct stat st{};
+        bool ok = ::fstat(fd, &st) == 0 && st.st_size >= 0 &&
+                  static_cast<unsigned long long>(st.st_size) <= max_bytes_ &&
+                  record.size() <= max_bytes_ - static_cast<std::size_t>(
+                      std::max<off_t>(0, st.st_size));
+        std::size_t offset = 0;
+        while (ok && offset < record.size()) {
+            const auto written = ::write(fd, record.data() + offset, record.size() - offset);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) { ok = false; break; }
+            offset += static_cast<std::size_t>(written);
+        }
+        if (ok && ::fsync(fd) != 0) ok = false;
+        ::flock(fd, LOCK_UN);
+        const bool closed = ::close(fd) == 0;
+        if (!ok) return offset == 0 ? RegionHandoffJournalAppendResult::NotWritten
+                                    : RegionHandoffJournalAppendResult::Indeterminate;
+        if (!closed) return RegionHandoffJournalAppendResult::Indeterminate;
+        auto parent = file_.parent_path();
+        if (parent.empty()) parent = std::filesystem::current_path();
+        const int dir = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0) return RegionHandoffJournalAppendResult::Indeterminate;
+        const bool synced = ::fsync(dir) == 0;
+        ::close(dir);
+        return synced ? RegionHandoffJournalAppendResult::Durable
+                      : RegionHandoffJournalAppendResult::Indeterminate;
+#endif
+    }
+
+    bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+        std::lock_guard lock(mutex_);
+        out.clear();
+#ifdef _WIN32
+        HANDLE file = CreateFileW(file_.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return GetLastError() == ERROR_FILE_NOT_FOUND;
+        OVERLAPPED overlap{};
+        if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap)) {
+            CloseHandle(file);
+            return false;
+        }
+        LARGE_INTEGER size{};
+        bool ok = GetFileSizeEx(file, &size) != 0 && size.QuadPart >= 0 &&
+                  static_cast<unsigned long long>(size.QuadPart) <= max_bytes_;
+        std::vector<std::uint8_t> bytes;
+        if (ok) bytes.resize(static_cast<std::size_t>(size.QuadPart));
+        std::size_t offset = 0;
+        while (ok && offset < bytes.size()) {
+            DWORD received = 0;
+            const auto amount = static_cast<DWORD>(std::min<std::size_t>(
+                bytes.size() - offset, static_cast<std::size_t>(1u << 20)));
+            if (!ReadFile(file, bytes.data() + offset, amount, &received, nullptr) ||
+                received == 0) { ok = false; break; }
+            offset += received;
+        }
+        UnlockFileEx(file, 0, MAXDWORD, MAXDWORD, &overlap);
+        if (!CloseHandle(file)) ok = false;
+        if (!ok) return false;
+        split_records(bytes, out);
+        return true;
+#else
+        const int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return errno == ENOENT;
+        if (::flock(fd, LOCK_EX) != 0) { ::close(fd); return false; }
+        struct stat st{};
+        bool ok = ::fstat(fd, &st) == 0 && st.st_size >= 0 &&
+                  static_cast<unsigned long long>(st.st_size) <= max_bytes_;
+        std::vector<std::uint8_t> bytes;
+        if (ok) bytes.resize(static_cast<std::size_t>(st.st_size));
+        std::size_t offset = 0;
+        while (ok && offset < bytes.size()) {
+            const auto received = ::read(fd, bytes.data() + offset, bytes.size() - offset);
+            if (received < 0 && errno == EINTR) continue;
+            if (received <= 0) { ok = false; break; }
+            offset += static_cast<std::size_t>(received);
+        }
+        ::flock(fd, LOCK_UN);
+        if (::close(fd) != 0) ok = false;
+        if (!ok) return false;
+        split_records(bytes, out);
+        return true;
+#endif
+    }
+
+private:
+    static void split_records(const std::vector<std::uint8_t>& bytes,
+                              std::vector<std::vector<std::uint8_t>>& out) {
+        constexpr auto record_bytes = region_handoff_journal_detail::encoded_bytes;
+        for (std::size_t offset = 0; offset < bytes.size(); offset += record_bytes) {
+            const auto count = std::min(record_bytes, bytes.size() - offset);
+            out.emplace_back(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                             bytes.begin() + static_cast<std::ptrdiff_t>(offset + count));
+        }
+    }
+
+    std::filesystem::path file_;
+    std::size_t max_bytes_;
+    std::mutex mutex_;
+};
+
+} // namespace dwe::world
