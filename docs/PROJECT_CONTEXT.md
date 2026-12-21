@@ -2107,3 +2107,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added an opt-in `RegionHandoffCoordinator` constructor that requires both the durable journal and snapshot store; in this mode `stage_snapshot` persists the payload before invoking host staging. An indeterminate store result quarantines the receiver and blocks the coordinator.
 - Added simulated restart coverage for the crash window after durable snapshot write but before the journal's `SnapshotStaged` milestone, plus an indeterminate-write quarantine test. Restoration deliberately does not replay host callbacks or publish live state; the host must inspect its staging state and explicitly perform idempotent staging/reconciliation. Snapshot deletion/retention is intentionally left to a journal-aware durable-store policy.
 - The in-memory test store is not a production persistence adapter. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Tighten durable snapshot store idempotency regressions (2026-12-21)
+- Strengthened the in-memory snapshot-store test adapter so an existing transfer ID is idempotent only when every manifest field and the payload match exactly; a reused ID with any changed identity/size/count field returns `NotWritten`.
+- Added regressions for conflicting source epoch, entity count and chunk count, plus exact retry acceptance.
+- Added restart-restore tests proving corrupted payload bytes and a stored manifest targeting a different server are rejected.
+- This is test-adapter and validation coverage only. It does not provide a production durable backend; no local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.

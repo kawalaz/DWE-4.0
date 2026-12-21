@@ -26,8 +26,14 @@ public:
         const auto it = records.find(id);
         if (it != records.end()) {
             const auto& old = it->second;
-            if (old.manifest.checksum != manifest.checksum ||
-                old.manifest.sequence != manifest.sequence || old.payload != candidate.payload)
+            const auto& a = old.manifest;
+            const auto& b = manifest;
+            const bool same_manifest =
+                a.region == b.region && a.source == b.source && a.target == b.target &&
+                a.source_epoch == b.source_epoch && a.sequence == b.sequence &&
+                a.checksum == b.checksum && a.entity_count == b.entity_count &&
+                a.payload_bytes == b.payload_bytes && a.chunk_count == b.chunk_count;
+            if (!same_manifest || old.payload != candidate.payload)
                 return RegionStateSnapshotStoreWriteResult::NotWritten;
             return RegionStateSnapshotStoreWriteResult::Durable;
         }
@@ -159,6 +165,45 @@ int main() {
           "persist complete snapshot before host staging");
     check(snapshot_store.records.contains(9001),
           "durable snapshot record survives receiver destruction");
+
+    // A transfer ID is immutable across every manifest field, not just
+    // sequence/checksum. Conflicting retries must never be treated as idempotent.
+    auto conflicting_manifest = next_package->manifest;
+    ++conflicting_manifest.source_epoch;
+    check(snapshot_store.write(9001, conflicting_manifest,
+              snapshot_store.records.at(9001).payload) ==
+              RegionStateSnapshotStoreWriteResult::NotWritten,
+          "reject transfer ID reuse with a different source epoch");
+    conflicting_manifest = next_package->manifest;
+    ++conflicting_manifest.entity_count;
+    check(snapshot_store.write(9001, conflicting_manifest,
+              snapshot_store.records.at(9001).payload) ==
+              RegionStateSnapshotStoreWriteResult::NotWritten,
+          "reject transfer ID reuse with a different entity count");
+    conflicting_manifest = next_package->manifest;
+    ++conflicting_manifest.chunk_count;
+    check(snapshot_store.write(9001, conflicting_manifest,
+              snapshot_store.records.at(9001).payload) ==
+              RegionStateSnapshotStoreWriteResult::NotWritten,
+          "reject transfer ID reuse with a different chunk count");
+    check(snapshot_store.write(9001, next_package->manifest,
+              snapshot_store.records.at(9001).payload) ==
+              RegionStateSnapshotStoreWriteResult::Durable,
+          "accept exact idempotent snapshot retry");
+
+    MemoryRegionSnapshotStore corrupt_store = snapshot_store;
+    corrupt_store.records.at(9001).payload.front() ^= 0x80;
+    RegionStateTransferReceiver corrupt_restore({20}, {10}, 4, limits);
+    check(!corrupt_restore.restore_persisted_snapshot(
+              9001, corrupt_store, next_package->manifest, now),
+          "reject corrupted durable snapshot bytes during restart restore");
+
+    MemoryRegionSnapshotStore mismatched_store = snapshot_store;
+    mismatched_store.records.at(9001).manifest.target = ServerID{21};
+    RegionStateTransferReceiver mismatched_restore({20}, {10}, 4, limits);
+    check(!mismatched_restore.restore_persisted_snapshot(
+              9001, mismatched_store, next_package->manifest, now),
+          "reject durable record with mismatched stored manifest");
 
     RegionStateTransferReceiver after_restart({20}, {10}, 4, limits);
     check(after_restart.restore_persisted_snapshot(
