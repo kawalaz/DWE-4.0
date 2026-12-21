@@ -8,8 +8,8 @@ public:
     records.emplace_back(b.begin(),b.end());
     return outcome;
  }
- bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{out=records;return true;}
- std::vector<std::vector<std::uint8_t>> records;RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
+ bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{if(!read_ok)return false;out=records;return true;}
+ std::vector<std::vector<std::uint8_t>> records;bool read_ok{true};RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
 };
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
@@ -37,7 +37,12 @@ int main(){
  auto recovered_begin=uncertain.latest(9001,{7},{10},{20},12);
  check(recovered_begin&&recovered_begin->event==RegionHandoffJournalEvent::Begun,"recovery discovers record that reached durable store");
  auto damaged=store;damaged.records.front().back()^=1;RegionHandoffJournal bad;
- check(!bad.recover(damaged),"reject checksum damage");
+ check(!bad.recover(damaged)&&bad.recovery_required(),"reject checksum damage and keep writes blocked");
+ check(!bad.append(damaged,r),"corrupt recovery cannot be followed by append");
+ MemoryStore unreadable;unreadable.read_ok=false;RegionHandoffJournal read_failure;
+ check(!read_failure.recover(unreadable)&&read_failure.recovery_required(),"failed recovery read poisons journal");
+ unreadable.read_ok=true;
+ check(read_failure.recover(unreadable)&&!read_failure.recovery_required(),"successful full scan clears recovery block");
  MemoryStore invalid;RegionHandoffJournal transitions;check(transitions.append(invalid,r),"seed legal begin");
  auto skipped=r;skipped.event=RegionHandoffJournalEvent::AuthorityCommitted;skipped.snapshot_sequence=1;
  check(!transitions.append(invalid,skipped),"reject illegal transition");

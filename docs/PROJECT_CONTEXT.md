@@ -1996,3 +1996,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - An indeterminate append now poisons the in-memory journal instance: later appends are rejected until a complete successful recovery scan establishes the actual durable tail and next sequence. This prevents a retry from reusing a sequence number when the prior record may already exist on disk.
 - Added tests for definite non-write, ambiguous append that actually reached the store, blocked duplicate retry, and recovery clearing the blocked state.
 - Still no production store adapter or host/coordinator integration. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Keep handoff journal writes blocked after failed recovery scans (2026-12-21)
+- Recovery now enters a blocked state before reading the store and clears it only after the entire append-only history has been read, decoded, sequence-checked, and transition-validated. Read errors, checksum damage, malformed records, gaps, or illegal transitions leave writes blocked.
+- This closes a safety hole where a failed recovery on a fresh journal instance could previously return false but still permit a subsequent append at sequence 1 over an unknown or corrupt durable tail.
+- Added regression tests for read failure, checksum corruption, blocked appends after failed recovery, and clearing the block only after a successful complete scan.
+- Prevented global journal sequence wraparound rather than allowing uint64_t to roll over.
+- Still no production store adapter or coordinator integration; this is validation hardening only. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
