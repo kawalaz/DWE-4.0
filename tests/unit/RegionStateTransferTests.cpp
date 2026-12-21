@@ -460,6 +460,16 @@ int main() {
                   return finding.issue == RegionSnapshotReconciliationIssue::SnapshotManifestMismatch;
               }), "report snapshot manifest inconsistent with journal");
 
+        inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
+        inventory.files[0].verified_snapshot = false;
+        report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
+        check(std::any_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
+                  return finding.issue == RegionSnapshotReconciliationIssue::SnapshotUnreadable &&
+                         finding.transfer_id == 9400;
+              }) && std::none_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
+                  return finding.issue == RegionSnapshotReconciliationIssue::JournalSnapshotMissing;
+              }), "classify damaged snapshot once without a false missing-snapshot finding");
+
         inventory.health = RegionSnapshotStoreHealth::Unreadable;
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);
         check(!report.consistent() && report.findings.size() == 1 &&

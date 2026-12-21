@@ -55,15 +55,20 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
     observed_snapshot_ids.reserve(inspection.files.size());
 
     for (const auto& file : inspection.files) {
-        if (file.kind != RegionSnapshotStoreFileKind::Snapshot ||
-            !file.regular_file || !file.verified_snapshot) {
+        if (file.kind == RegionSnapshotStoreFileKind::Snapshot && file.regular_file) {
+            observed_snapshot_ids.push_back(file.transfer_id);
+            if (!file.verified_snapshot) {
+                report.findings.push_back({
+                    RegionSnapshotReconciliationIssue::SnapshotUnreadable,
+                    file.transfer_id, file.filename});
+                continue;
+            }
+        } else {
             report.findings.push_back({
                 RegionSnapshotReconciliationIssue::StoreEntryNeedsReview,
                 file.transfer_id, file.filename});
             continue;
         }
-
-        observed_snapshot_ids.push_back(file.transfer_id);
         const auto record_it = std::find_if(records.begin(), records.end(),
             [&](const RegionHandoffJournalRecord& record) {
                 return record.transfer_id == file.transfer_id;
