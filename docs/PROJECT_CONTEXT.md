@@ -2016,3 +2016,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The first authority-commit call now records whether a client replication-scope rebind callback is required. If omitted, activation is allowed; if supplied and it fails, the requirement remains pending and cannot be bypassed by retrying without the callback.
 - Added a complete handoff regression path covering commit and activation with the optional callback omitted.
 - This fixes coordinator state handling only; it does not add durable journal integration or a production journal store adapter. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Add explicit source-freeze intent to handoff journal schema (2026-12-21)
+- Added the append-only `SourceFreezeIntent` event (numeric value 10) so a host can durably record its intention before freezing source-region mutations.
+- Legal transition: `SnapshotStaged -> SourceFreezeIntent -> SourceFrozen`; the previous direct `SnapshotStaged -> SourceFrozen` history remains accepted for compatibility with existing journal records.
+- Added a journal test that persists the intent before the completed-freeze milestone.
+- This is schema/test groundwork only: `RegionHandoffCoordinator` is not yet wired to the journal, and no production store adapter or restart replay exists. No local build/test was run.

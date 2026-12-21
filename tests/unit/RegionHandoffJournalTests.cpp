@@ -20,7 +20,10 @@ int main(){
  check(!journal.append(store,reused_id),"reject transfer ID reuse for another region");
  auto snapshot=r;snapshot.event=RegionHandoffJournalEvent::SnapshotStaged;snapshot.snapshot_sequence=40;
  check(journal.append(store,snapshot),"append snapshot milestone");
- auto frozen=snapshot;frozen.event=RegionHandoffJournalEvent::SourceFrozen;check(journal.append(store,frozen),"append freeze");
+ auto freeze_intent=snapshot;freeze_intent.event=RegionHandoffJournalEvent::SourceFreezeIntent;
+ check(journal.append(store,freeze_intent),"persist source-freeze intent before source mutation");
+ auto frozen=freeze_intent;frozen.event=RegionHandoffJournalEvent::SourceFrozen;
+ check(journal.append(store,frozen),"append completed source freeze");
  auto sealed=frozen;sealed.event=RegionHandoffJournalEvent::FinalDeltaSealed;sealed.final_delta_sequence=44;
  check(journal.append(store,sealed),"append final delta seal");
  auto intent=sealed;intent.event=RegionHandoffJournalEvent::AuthorityCommitIntent;check(journal.append(store,intent),"append commit intent");

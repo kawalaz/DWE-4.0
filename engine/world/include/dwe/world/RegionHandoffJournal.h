@@ -37,7 +37,7 @@ inline bool valid(const RegionHandoffJournalRecord& r) noexcept {
     if(r.event==RegionHandoffJournalEvent::Aborted||r.event==RegionHandoffJournalEvent::ReconciliationRequired)
         return !r.final_delta_sequence||(r.snapshot_sequence&&r.final_delta_sequence>=r.snapshot_sequence);
     if(!r.snapshot_sequence)return false;
-    if(r.event==RegionHandoffJournalEvent::SnapshotStaged||r.event==RegionHandoffJournalEvent::SourceFrozen)return !r.final_delta_sequence;
+    if(r.event==RegionHandoffJournalEvent::SnapshotStaged||r.event==RegionHandoffJournalEvent::SourceFreezeIntent||r.event==RegionHandoffJournalEvent::SourceFrozen)return !r.final_delta_sequence;
     return r.final_delta_sequence>=r.snapshot_sequence;
 }
 inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noexcept {
