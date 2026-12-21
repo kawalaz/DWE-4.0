@@ -15,7 +15,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <string>\n#include <sstream>
+#include <string>
+#include <sstream>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -155,7 +156,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     std::vector<dwe::core::SessionId> retirement_started_sessions;
     std::vector<dwe::core::SessionId> disconnected_original_sessions;
     std::vector<dwe::core::SessionId> aborted_sessions;
-    std::vector<dwe::core::SessionId> pending_ping_sessions;
+    std::vector<std::pair<ServerID, dwe::core::SessionId>> pending_ping_sessions;
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> ping_counts;
     std::vector<std::pair<dwe::core::SessionId, std::size_t>> retirement_event_counts;
     std::size_t received_pings = 0;
@@ -185,14 +186,15 @@ int run_server(const char* ca, const char* cert, const char* key,
             [&](const auto& entry) { return entry.first == session; });
         return found == counts.end() ? std::size_t{0} : found->second;
     };
-    const auto process_ping = [&](dwe::core::SessionId session) {
+    const auto process_ping = [&](ServerID server, dwe::core::SessionId session) {
         ++received_pings;
         received_ping_sessions.push_back(session);
         increment_count(ping_counts, session);
         if (!service.queue(session, {
                 ServerControlFrameKind::Status, {0x50, 0x4f, 0x4e, 0x47}}))
             return false;
-        if (abort_first_peer && aborted_sessions.size() < abort_reconnects &&
+        if (abort_first_peer && server == ServerID{11} &&
+            aborted_sessions.size() < abort_reconnects &&
             !contains_session(aborted_sessions, session)) {
             if (!service.abort_inbound_peer(ServerID{11})) return false;
             aborted_sessions.push_back(session);
@@ -276,8 +278,8 @@ int run_server(const char* ca, const char* cert, const char* key,
                 event.frame.kind == ServerControlFrameKind::Status &&
                 event.frame.payload == std::vector<std::uint8_t>{0x50, 0x49, 0x4e, 0x47}) {
                 if (original_sessions.size() < client_count) {
-                    pending_ping_sessions.push_back(event.session);
-                } else if (!process_ping(event.session)) {
+                    pending_ping_sessions.emplace_back(event.server, event.session);
+                } else if (!process_ping(event.server, event.session)) {
                     service.stop();
                     return 17;
                 }
@@ -286,8 +288,8 @@ int run_server(const char* ca, const char* cert, const char* key,
             if (original_sessions.size() == client_count && !pending_ping_sessions.empty()) {
                 auto pending = std::move(pending_ping_sessions);
                 pending_ping_sessions.clear();
-                for (const auto session : pending) {
-                    if (!process_ping(session)) {
+                for (const auto& [server, session] : pending) {
+                    if (!process_ping(server, session)) {
                         service.stop();
                         return 18;
                     }

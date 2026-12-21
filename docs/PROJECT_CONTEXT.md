@@ -2317,3 +2317,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Documented the consistency boundary between snapshot inventory inspection and the later per-transfer reads used by journal reconciliation. The store mutex is instance-local and does not pin filesystem objects across those operations.
 - Startup reconciliation therefore requires snapshot writers to be stopped and the store directory to remain unchanged from inspection through reconciliation. The create-only API protects normal publishers, but external filesystem mutation is outside that guarantee.
 - This is an explicit operational contract, not a claim that the current scanner is an atomic filesystem snapshot. No automatic locking, repair, adoption, or deletion was introduced. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fix repeated mTLS reconnect test to abort only the intended peer (2026-12-22)
+- Windows CI run #1343 exposed that the separate-process test applied the peer-11 abort action to any session that delivered a ping. In the two-peer scenario, a ping from the stable peer could consume one of the two abort slots while the service still aborted peer 11, producing incorrect session accounting and a flaky/failed assertion.
+- The test now carries the authenticated server identity alongside deferred ping events and only records/requests an abort when the ping belongs to ServerID 11. Pongs and per-session accounting remain active for both peers.
+- Also corrected a malformed combined include directive so <sstream> is included on its own preprocessing line.
+- This is test-harness correction; production mTLS behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
