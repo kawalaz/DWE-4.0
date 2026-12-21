@@ -1822,3 +1822,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Previously, data frames and control frames advanced separate cursors. A peer could submit a control message at sequence N and then have a data frame with the same or lower sequence accepted, despite both arriving from the same authenticated sender for the same transfer.
 - Added a regression that interleaves an ACK with snapshot/final-delta traffic and verifies a repeated sequence is rejected while the next sequence is accepted. Active transfers now consume an entry in the configured bounded sequence table.
 - Exact-head CI is required; no local build/test was run. No PR or merge; master remains untouched.
+
+
+### Expire idle control-only sequence state (2026-12-21)
+- The dispatcher now tracks idle deadlines for sequence cursors created by control-only ACK/NACK/STATUS/Abort traffic and successful outbound control sends.
+- expire() removes stale inbound/outbound sequence cursors when no active transfer or completed-transfer tombstone owns that key. Active transfer deadlines and completed tombstones remain the source of lifetime for their sequence state.
+- Disconnect, active-transfer expiry, abort, and completion cleanup also remove the auxiliary deadline entry.
+- Added a regression proving that a control-only ACK replay is rejected during its retention window and a fresh sequence cursor can be admitted after expiry. This prevents a peer from permanently consuming the bounded sequence table with one-off transfer IDs.
+- CI for exact commit 55756c3 passed on Linux GCC, Linux GCC ASAN, Linux Clang, Windows MSVC, and mTLS OpenSSL on Linux/Windows. Commit 58d97d0 requires its own CI run; no local build/test was run.
+- No PR or merge; master remains untouched.
