@@ -1838,3 +1838,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added an explicit receiver cancellation operation and invoke it when the coordinator successfully transitions the migration directory into AbortPendingRelease. Failed source-unfreeze retries remain idempotent and do not delay receiver cleanup.
 - Added coordinator regression coverage that starts a snapshot, aborts before staging, verifies buffered bytes are released immediately, and proves a fresh transfer can be started without waiting for timeout.
 - No local build/test was run; exact-head CI is required. No PR or merge; master remains untouched.
+
+
+### Notify host when a control-plane handoff transfer is interrupted (2026-12-21)
+- The dispatcher previously released transport reservations on peer disconnect or transfer timeout but gave the host no lifecycle signal. A RegionHandoffCoordinator could therefore remain in Preparing/SnapshotStaged while its transport transfer had already disappeared.
+- Added an optional TransferInterruptedFn callback with authenticated session/peer identity, transfer ID, region, source epoch, and a typed reason (peer unavailable or timeout). It is invoked before dispatcher transfer state is discarded; hosts must enqueue immutable cleanup work for the serialized world thread and perform any coordinator abort there.
+- Added a timeout regression validating the callback identity and reason. Existing constructors remain source-compatible because the callback is optional and appended after the existing control callback.
+- Exact-head CI is required; no local build/test was run. No PR or merge; master remains untouched.

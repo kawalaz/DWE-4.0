@@ -380,11 +380,16 @@ int main() {
     // to call expire() before another frame or completion arrives.
     TestIdentitySource expiry_identities;
     expiry_identities.peers.emplace(43, AuthenticatedServerPeer{43, {10}});
+    int interrupted_transfers = 0;
     RegionHandoffControlPlaneDispatcher expiry_dispatcher(
         {20}, expiry_identities,
         [](dwe::core::SessionId, ServerControlFrame) { return true; },
         [](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage&) { return true; },
-        limits);
+        limits, {},
+        [&](dwe::core::SessionId session, ServerID peer, std::uint64_t transfer_id, RegionID region, std::uint64_t epoch, RegionHandoffInterruptionReason reason) {
+            check(session == 43 && peer == ServerID{10} && transfer_id == 99 && region == RegionID{7} && epoch == 3 && reason == RegionHandoffInterruptionReason::TimedOut, "timeout interruption callback carries authenticated transfer identity");
+            ++interrupted_transfers;
+        });
     ControlPlaneServiceEvent expiry_event;
     expiry_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
     expiry_event.session = 43;
@@ -415,6 +420,7 @@ int main() {
     check(expiry_dispatcher.active_transfers() == 0 &&
           expiry_dispatcher.reserved_bytes() == 0,
           "late frame expires transfer and releases reserved quota");
+    check(interrupted_transfers == 1, "late transfer timeout notifies host to abort matching handoff");
 
     expiry_event.frame = frame_for(manifest(100, 5));
     check(expiry_dispatcher.consume(expiry_event, transfer_start) ==

@@ -38,6 +38,8 @@ enum class RegionHandoffDispatchResult : std::uint8_t {
     Expired
 };
 
+enum class RegionHandoffInterruptionReason : std::uint8_t { PeerUnavailable, TimedOut };
+
 // Consumes immutable ControlPlaneService events on one serialized host/control-plane
 // consumer thread. The callback must enqueue immutable work for the world/simulation
 // thread; it must not mutate live world state on the TLS I/O worker or this consumer.
@@ -47,13 +49,16 @@ public:
     using MessageFn = std::function<bool(dwe::core::SessionId, ServerID,
                                          const RegionHandoffWireMessage&)>;
     using ControlMessageFn = MessageFn;
+    using TransferInterruptedFn = std::function<void(dwe::core::SessionId, ServerID, std::uint64_t, RegionID, std::uint64_t, RegionHandoffInterruptionReason)>;
 
     RegionHandoffControlPlaneDispatcher(
         ServerID local_server, const IAuthenticatedServerTransport& identity_source,
         QueueFn queue, MessageFn dispatch,
-        RegionHandoffDispatcherLimits limits = {}, ControlMessageFn control = {})
+        RegionHandoffDispatcherLimits limits = {}, ControlMessageFn control = {},
+        TransferInterruptedFn interrupted = {})
         : adapter_(local_server, identity_source, std::move(queue), limits.max_peers),
-          dispatch_(std::move(dispatch)), control_(std::move(control)), limits_(limits) {
+          dispatch_(std::move(dispatch)), control_(std::move(control)),
+          interrupted_(std::move(interrupted)), limits_(limits) {
         if (!local_server || limits_.max_peers == 0 ||
             limits_.max_active_transfers == 0 || limits_.max_transfers_per_peer == 0 ||
             limits_.max_reserved_bytes == 0 || limits_.max_reserved_bytes_per_peer == 0 ||
@@ -90,6 +95,7 @@ public:
         for (auto it = transfers_.begin(); it != transfers_.end();) {
             if (now < it->second.deadline) { ++it; continue; }
             const auto key = it->first;
+            notify_interrupted(key, it->second, RegionHandoffInterruptionReason::TimedOut);
             release(key.first, it->second);
             it = transfers_.erase(it);
             inbound_sequences_.erase(key);
@@ -128,6 +134,7 @@ public:
         const TransferKey key{session, transfer_id};
         const auto it = transfers_.find(key);
         if (it != transfers_.end() && now >= it->second.deadline) {
+            notify_interrupted(key, it->second, RegionHandoffInterruptionReason::TimedOut);
             release(session, it->second);
             transfers_.erase(it);
             inbound_sequences_.erase(key);
@@ -222,13 +229,21 @@ private:
 
     using TransferKey = std::pair<dwe::core::SessionId, std::uint64_t>;
 
+    void notify_interrupted(const TransferKey& key, const Transfer& transfer, RegionHandoffInterruptionReason reason) {
+        if (!interrupted_) return;
+        const auto peer = adapter_.peer_for(key.first);
+        if (peer) interrupted_(key.first, *peer, key.second, transfer.region, transfer.source_epoch, reason);
+    }
+
     RegionHandoffDispatchResult unbind(dwe::core::SessionId session) {
-        const bool was_bound = adapter_.unbind_session(session);
+        const auto peer = adapter_.peer_for(session);
         for (auto it = transfers_.begin(); it != transfers_.end();) {
             if (it->first.first != session) { ++it; continue; }
+            if (peer && interrupted_) interrupted_(session, *peer, it->first.second, it->second.region, it->second.source_epoch, RegionHandoffInterruptionReason::PeerUnavailable);
             release(session, it->second);
             it = transfers_.erase(it);
         }
+        const bool was_bound = adapter_.unbind_session(session);
         peer_reserved_bytes_.erase(session);
         for (auto it = inbound_sequences_.begin(); it != inbound_sequences_.end();)
             it = it->first.first == session ? inbound_sequences_.erase(it) : std::next(it);
@@ -433,6 +448,7 @@ private:
     RegionHandoffControlPlaneAdapter adapter_;
     MessageFn dispatch_;
     ControlMessageFn control_;
+    TransferInterruptedFn interrupted_;
     RegionHandoffDispatcherLimits limits_;
     std::map<TransferKey, Transfer> transfers_;
     std::map<TransferKey, std::uint64_t> inbound_sequences_;
