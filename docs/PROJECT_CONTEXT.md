@@ -2199,3 +2199,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The region remains conflicted whenever multiple unresolved transfers exist, even if their identities match. The extra flags explain whether the ambiguity also includes competing sources, targets, or epoch expectations; they do not choose a winner or change authority/routing.
 - Extended tests to verify a target-only disagreement and a three-transfer case with source, target, and source-epoch disagreement.
 - Assessment remains read-only. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Expose lease and route divergence in startup assessment (2026-12-21)
+- Each transfer startup assessment now records whether authoritative lease and local route observations exist, whether each matches the journal's source/source-epoch or target/next-epoch view, and whether lease owner/epoch disagree with the route.
+- Missing lease/route observations or a lease-route disagreement force host inspection, independently of the recovery disposition. The diagnostic remains read-only and does not reconcile the local directory from the lease.
+- Added coverage for a source-owned epoch-4 lease paired with a target-owned epoch-5 route, verifying the disagreement is explicit and unresolved.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

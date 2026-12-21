@@ -458,6 +458,27 @@ int main() {
                   RegionHandoffRecoveryDisposition::PreFenceNeedsHostDecision &&
                   startup.requires_host_inspection() && !startup.consistent(),
               "combined startup assessment keeps pre-fence transfer for host decision");
+        // Lease and local route are separate observations. A newer target-owned
+        // route must not be silently treated as matching the still source-owned lease.
+        WorldRegionDirectory divergent_directory;
+        check(divergent_directory.register_server({10}), "register divergent source");
+        check(divergent_directory.register_server({20}), "register divergent target");
+        check(divergent_directory.reconcile_authority({7}, {20}, 5),
+              "seed divergent target route at next epoch");
+        const auto divergent_startup = assess_region_handoff_startup_read_only(
+            inventory, journal, reconciliation_store, startup_authority, divergent_directory);
+        check(divergent_startup.transfers.size() == 1 &&
+                  divergent_startup.transfers.front().lease_present &&
+                  divergent_startup.transfers.front().route_present &&
+                  divergent_startup.transfers.front().lease_matches_source &&
+                  !divergent_startup.transfers.front().lease_matches_target &&
+                  !divergent_startup.transfers.front().route_matches_source &&
+                  divergent_startup.transfers.front().route_matches_target &&
+                  divergent_startup.transfers.front().lease_route_disagreement &&
+                  !divergent_startup.transfers.front().authority_route_consistent() &&
+                  divergent_startup.requires_host_inspection(),
+              "startup assessment exposes divergent authoritative lease and local route");
+
         const auto startup_lease = startup_authority.lease({7});
         const auto startup_route = startup_directory.lookup({7});
         check(startup_lease && startup_lease->owner == ServerID{10} && startup_lease->epoch == 4 &&
