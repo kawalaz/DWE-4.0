@@ -383,6 +383,7 @@ int main() {
     abort_identities.peers.emplace(46, AuthenticatedServerPeer{46, {10}});
     std::vector<RegionHandoffWireMessage> abort_data_messages;
     std::vector<RegionHandoffWireMessage> abort_control_messages;
+    bool accept_active_abort = false;
     RegionHandoffControlPlaneDispatcher abort_dispatcher(
         {20}, abort_identities,
         [](dwe::core::SessionId, ServerControlFrame) { return true; },
@@ -395,7 +396,7 @@ int main() {
             check(session == 46 && peer == ServerID{10},
                   "active ABORT control callback retains authenticated identity");
             abort_control_messages.push_back(message);
-            return true;
+            return accept_active_abort;
         });
     ControlPlaneServiceEvent abort_event;
     abort_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
@@ -418,10 +419,17 @@ int main() {
     active_abort.message_sequence = 2;
     active_abort.payload = {1};
     abort_event.frame = frame_for(active_abort);
+    check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::Rejected,
+          "keep active transfer when host rejects ABORT");
+    check(abort_dispatcher.active_transfers() == 1 &&
+          abort_dispatcher.reserved_bytes() == 5 &&
+          abort_dispatcher.reserved_bytes_for(46) == 5,
+          "rejected ABORT preserves transfer state and reserved quota");
+    accept_active_abort = true;
     check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::MessageDispatched,
           "dispatch ABORT for an active transfer through control callback");
-    check(abort_control_messages.size() == 1 &&
-          abort_control_messages.front().kind == RegionHandoffMessageKind::Abort &&
+    check(abort_control_messages.size() == 2 &&
+          abort_control_messages.back().kind == RegionHandoffMessageKind::Abort &&
           abort_data_messages.size() == 1,
           "active ABORT is not misrouted to snapshot/data callback");
     check(abort_dispatcher.active_transfers() == 0 &&
