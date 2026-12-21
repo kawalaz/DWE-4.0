@@ -30,8 +30,10 @@ int main() {
         },
         [&](const RegionHandoffInterruption& interruption) {
             const auto result = registry.handle(interruption);
-            check(result == RegionHandoffInterruptionHandleResult::RetryPending,
-                  "first abort remains pending on source-release failure");
+            const auto expected = interruption.peer == ServerID{99}
+                ? RegionHandoffInterruptionHandleResult::IdentityMismatch
+                : RegionHandoffInterruptionHandleResult::RetryPending;
+            check(result == expected, "registry validates identity and retains retryable abort");
         });
     const auto callback = bridge.callback();
     callback(71, {99}, 9001, {7}, 1, RegionHandoffInterruptionReason::TimedOut);
