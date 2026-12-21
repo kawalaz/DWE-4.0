@@ -15,7 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <string>
+#include <string>\n#include <sstream>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -358,26 +358,33 @@ int run_server(const char* ca, const char* cert, const char* key,
             (abort_first_peer ? abort_reconnects : client_count) &&
         max_registry_size >= expected_registry_size;
     if (!success) {
-        std::cerr << "server multi-peer rotation diagnostics: original="
-                  << original_sessions.size()
-                  << " replacement=" << replacement_sessions.size()
-                  << " pings=" << received_pings
-                  << " retirement_started=" << retirement_started_sessions.size()
-                  << " disconnected_original=" << disconnected_original_sessions.size()
-                  << " exact_retirement_events=" << every_old_session_retired_exactly_once
-                  << " per_session_exchange=" << every_peer_exchanged_once_per_session
-                  << " rotation_requested=" << rotation_requested
-                  << " rotation_completed_events=" << rotation_completed_events
-                  << " retirement_preceded_reauthentication="
-                  << retirement_preceded_reauthentication
-                  << " registry_size=" << registry.size()
-                  << " max_registry_size=" << max_registry_size
-                  << " expected_registry_size=" << expected_registry_size
-                  << " ping_sessions=";
-        for (const auto session : received_ping_sessions) std::cerr << session << ',';
-        std::cerr << " aborted_sessions=";
-        for (const auto session : aborted_sessions) std::cerr << session << ',';
-        std::cerr << '\n';
+        std::ostringstream diagnostics;
+        diagnostics << "server multi-peer rotation diagnostics: original="
+                    << original_sessions.size()
+                    << " replacement=" << replacement_sessions.size()
+                    << " pings=" << received_pings
+                    << " retirement_started=" << retirement_started_sessions.size()
+                    << " disconnected_original=" << disconnected_original_sessions.size()
+                    << " exact_retirement_events=" << every_old_session_retired_exactly_once
+                    << " per_session_exchange=" << every_peer_exchanged_once_per_session
+                    << " rotation_requested=" << rotation_requested
+                    << " rotation_completed_events=" << rotation_completed_events
+                    << " retirement_preceded_reauthentication="
+                    << retirement_preceded_reauthentication
+                    << " registry_size=" << registry.size()
+                    << " max_registry_size=" << max_registry_size
+                    << " expected_registry_size=" << expected_registry_size
+                    << " ping_sessions=";
+        for (const auto session : received_ping_sessions) diagnostics << session << ',';
+        diagnostics << " aborted_sessions=";
+        for (const auto session : aborted_sessions) diagnostics << session << ',';
+        diagnostics << '\\n';
+        std::cerr << diagnostics.str();
+        // Windows child processes are launched without inherited stdio handles;
+        // persist diagnostics beside the port file so the parent test can report them.
+        std::ofstream diagnostic_file(std::string(port_file) + ".diagnostics",
+                                      std::ios::trunc);
+        if (diagnostic_file) diagnostic_file << diagnostics.str();
     }
     service.stop();
     return success ? 0 : 19;
@@ -1516,6 +1523,16 @@ int main(int argc, char** argv) {
                               << repeated_stable_finished
                               << " exit_code=" << repeated_stable_status << '\n';
                 }
+                if (!repeated_first_finished || !process_succeeded(repeated_first_status)) {
+                    std::ifstream diagnostic_file(repeated_first_port_file.string() +
+                                                   ".diagnostics");
+                    if (diagnostic_file) {
+                        std::cerr << "repeated reconnect peer-10 target details: "
+                                  << diagnostic_file.rdbuf();
+                    } else {
+                        std::cerr << "repeated reconnect peer-10 target produced no diagnostic file\\n";
+                    }
+                }
                 check(repeated_first_finished && process_succeeded(repeated_first_status),
                       "peer 10 target observes three distinct sessions and two exact aborts");
                 check(repeated_stable_finished && process_succeeded(repeated_stable_status),
@@ -1539,7 +1556,9 @@ int main(int argc, char** argv) {
                                  unused_status);
         }
         std::filesystem::remove(repeated_first_port_file, ignored);
+        std::filesystem::remove(repeated_first_port_file.string() + ".diagnostics", ignored);
         std::filesystem::remove(repeated_second_port_file, ignored);
+        std::filesystem::remove(repeated_second_port_file.string() + ".diagnostics", ignored);
     }
     std::filesystem::remove(ca_path, ignored);
     std::filesystem::remove(server_cert, ignored);

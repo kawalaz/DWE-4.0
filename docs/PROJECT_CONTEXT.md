@@ -2113,3 +2113,8 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added regressions for conflicting source epoch, entity count and chunk count, plus exact retry acceptance.
 - Added restart-restore tests proving corrupted payload bytes and a stored manifest targeting a different server are rejected.
 - This is test-adapter and validation coverage only. It does not provide a production durable backend; no local build/test was run. Exact-head CI is required. No PR/merge; `master` remains untouched.
+
+### Expose Windows child-process mTLS test diagnostics (2026-12-21)
+- The Windows process launcher does not inherit stdout/stderr handles, so failing child-server assertions were invisible in CTest output.
+- Repeated-reconnect server failures now persist their bounded summary beside the ephemeral port file; the parent prints it when the child exits unsuccessfully and removes the diagnostic file during cleanup.
+- This improves failure observability without changing control-plane behavior or weakening assertions. Exact-head CI is required; no local build/test was run.
