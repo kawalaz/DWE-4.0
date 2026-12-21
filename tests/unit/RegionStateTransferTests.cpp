@@ -184,6 +184,22 @@ int main() {
         interrupted.event = RegionHandoffJournalEvent::SourceFrozen;
         check(interrupted_recovery.append(interrupted_store, interrupted),
               "journal can continue valid lifecycle after explicit recovery");
+
+        MemoryHandoffJournalStore stale_store;
+        RegionHandoffJournal stale_journal;
+        auto stale_record = make_record(9706);
+        check(stale_journal.append(stale_store, stale_record),
+              "seed journal before failed second recovery");
+        check(stale_journal.recover(stale_store) &&
+                  stale_journal.transfer_count() == 1,
+              "journal exposes records after successful recovery");
+        stale_store.records.push_back({0x00});
+        check(!stale_journal.recover(stale_store) &&
+                  stale_journal.recovery_required() &&
+                  stale_journal.transfer_count() == 0 &&
+                  stale_journal.latest_records().empty() &&
+                  stale_journal.next_sequence() == 1,
+              "failed subsequent recovery clears previously trusted in-memory records");
     }
 
     EntityRegistry registry;

@@ -117,6 +117,9 @@ class RegionHandoffJournal {
  std::uint64_t failed_sequence_{0};
 public:
  bool recover(IRegionHandoffJournalStore& store){
+    // Never leave records from an earlier successful recovery visible when a
+    // later read or validation fails. A failed recovery exposes no trusted state.
+    latest_.clear(); next_=1;
     recovery_required_=true; recovery_issue_=RegionHandoffJournalRecoveryIssue::None; failed_record_index_=0; failed_sequence_=0;
     std::vector<std::vector<std::uint8_t>> bytes;
     if(!store.read_all(bytes)){recovery_issue_=RegionHandoffJournalRecoveryIssue::StoreReadFailed;return false;}

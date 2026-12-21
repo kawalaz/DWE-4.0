@@ -1,3 +1,8 @@
+### Clear stale journal state before recovery attempts (2026-12-21)
+- RegionHandoffJournal::recover() now clears the previously recovered in-memory index and resets the next sequence before reading durable records. If a later recovery attempt fails, callers cannot observe records left over from an earlier successful recovery as if they described the current store.
+- Added a regression that recovers a valid journal, corrupts the backing store, retries recovery, and verifies the failed attempt leaves no trusted records and keeps recovery-required set.
+- Recovery remains fail-closed and read-only; no journal repair, replay, authority mutation, or route changes. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Expose per-transfer snapshot reconciliation findings (2026-12-21)
 - Each RegionHandoffStartupTransferAssessment now carries the exact snapshot reconciliation findings associated with its transfer ID, in addition to the consistency flag.
 - Added assertions that manifest mismatch and unreadable snapshot findings retain their issue type and transfer ID in the per-transfer startup view.
