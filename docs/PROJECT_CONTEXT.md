@@ -2086,3 +2086,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Windows mTLS CI exposed a test-harness timeout mismatch in the repeated peer reconnect scenario: the peer-10 target intentionally observes reconnects for up to 35 seconds, but the parent process waited only 30 seconds after the client completed. On a slow runner, the parent could time out while the target was still executing its valid observation window.
 - Increased only the repeated peer-10 target wait to 45 seconds, preserving the target's 35-second behavioral deadline and leaving the stable peer's shorter wait unchanged. Also corrected the diagnostic newline character literal so timeout diagnostics do not append a multi-character constant to the exit code.
 - The previous exact-SHA run passed Linux GCC, GCC ASan, Clang, Windows MSVC, and Linux mTLS; only the Windows mTLS separate-process test failed at this parent wait. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve ambiguous recovery classification when authority observations are unavailable (2026-12-21)
+- Moved the ReconciliationRequired classification ahead of lease/route validation. A missing or temporarily unavailable authority lease or local route is not evidence that the earlier side effect did not happen; it must not downgrade an ambiguous journal marker to an ordinary StateMismatch.
+- Added a regression proving that ReconciliationRequired still requires host inspection when both lease and route observations are absent. Other journal events continue to require valid, matching authority and route observations.
+- No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

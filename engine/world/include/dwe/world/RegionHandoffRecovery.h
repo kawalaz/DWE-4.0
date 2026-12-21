@@ -30,13 +30,16 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
     using D = RegionHandoffRecoveryDisposition;
 
     if (!record) return D::NoJournalRecord;
+    // The marker itself means a prior side effect may have crossed an unknown
+    // boundary. Missing or unavailable lease/route observations must not downgrade
+    // that ambiguity to an ordinary state mismatch.
+    if (record->event == E::ReconciliationRequired)
+        return D::ReconciliationRequiredNeedsHostInspection;
+
     if (!lease || !route || !record->region || route->region != record->region ||
         !record->source || !record->target ||
         record->source == record->target || record->source_epoch == 0)
         return D::StateMismatch;
-
-    if (record->event == E::ReconciliationRequired)
-        return D::ReconciliationRequiredNeedsHostInspection;
 
     const auto event_value = static_cast<std::uint8_t>(record->event);
     if (event_value < static_cast<std::uint8_t>(E::Begun) || event_value > 12)
