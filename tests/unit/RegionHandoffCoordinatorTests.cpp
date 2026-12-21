@@ -355,6 +355,7 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
         == RegionHandoffRecoveryDisposition::StateMismatch,
         "activation intent cannot coexist with old authority");
+    recovery_record.event = RegionHandoffJournalEvent::ReconciliationRequired;
     check(assess_region_handoff_recovery(recovery_record, std::nullopt, std::nullopt)
         == RegionHandoffRecoveryDisposition::ReconciliationRequiredNeedsHostInspection,
         "reconciliation marker remains host-inspection state when lease and route are unavailable");

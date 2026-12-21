@@ -2092,3 +2092,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Moved the ReconciliationRequired classification ahead of lease/route validation. A missing or temporarily unavailable authority lease or local route is not evidence that the earlier side effect did not happen; it must not downgrade an ambiguous journal marker to an ordinary StateMismatch.
 - Added a regression proving that ReconciliationRequired still requires host inspection when both lease and route observations are absent. Other journal events continue to require valid, matching authority and route observations.
 - No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Set the intended journal event in the unavailable-observation recovery regression (2026-12-21)
+- Exact-head CI for `abf0f60` found the new regression invoked the assessment while its record still contained `ActivationIntent`; the assertion expected the special `ReconciliationRequired` disposition without setting that event.
+- Corrected the test setup to set `ReconciliationRequired` immediately before the null-lease/null-route assertion. The production recovery classification was already correct; this was a regression-fixture defect.
+- The same single unit-test assertion caused failures in Linux GCC, GCC ASan, Clang, and Windows MSVC. The two dedicated OpenSSL mTLS jobs passed.
+- No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
