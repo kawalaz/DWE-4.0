@@ -97,7 +97,24 @@ public:
         std::error_code exists_error;
         const bool destination_exists = std::filesystem::exists(destination, exists_error);
         if (exists_error) return RegionStateSnapshotStoreWriteResult::Indeterminate;
-        if (destination_exists) return RegionStateSnapshotStoreWriteResult::NotWritten;
+        if (destination_exists) {
+#ifdef _WIN32
+            // A concurrent publisher can make the final pathname visible just
+            // before the CRT/Win32 reader can open it. Do not classify that
+            // transient visibility window as a guaranteed non-write.
+            for (int attempt = 0; attempt < 50; ++attempt) {
+                StoredRegionStateSnapshot raced;
+                if (read_unlocked(transfer_id, raced))
+                    return identical(raced, manifest, payload)
+                        ? RegionStateSnapshotStoreWriteResult::Durable
+                        : RegionStateSnapshotStoreWriteResult::NotWritten;
+                Sleep(1);
+            }
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+#else
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
+#endif
+        }
 
         const auto temporary = temporary_path(transfer_id);
 #ifdef _WIN32

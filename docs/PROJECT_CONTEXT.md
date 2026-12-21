@@ -2206,3 +2206,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Missing lease/route observations or a lease-route disagreement force host inspection, independently of the recovery disposition. The diagnostic remains read-only and does not reconcile the local directory from the lease.
 - Added coverage for a source-owned epoch-4 lease paired with a target-owned epoch-5 route, verifying the disagreement is explicit and unresolved.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Fix Windows snapshot publication preflight race (2026-12-21)
+- CI #1323 showed that Windows MSVC could observe the final snapshot pathname during another writer's atomic publication, but fail to open it immediately. The early destination-exists check incorrectly returned NotWritten before reaching the later publication-race retry.
+- The Windows preflight now retries reading an already-visible destination before classifying it. Identical verified content returns Durable; a readable conflicting record returns NotWritten; a destination that remains visible but unreadable returns Indeterminate. POSIX behavior is unchanged.
+- The existing eight-independent-writer test covers this race. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
