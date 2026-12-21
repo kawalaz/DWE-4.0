@@ -1,3 +1,7 @@
+### Cover journal store read failure after a prior successful recovery (2026-12-21)
+- Extended the in-memory journal-store test double to simulate read failure and added a regression that first recovers valid records, then makes the store unreadable and retries recovery. The test verifies the journal reports StoreReadFailed, exposes no stale records, resets its next sequence, and remains recovery-required.
+- Complements the corrupt-record retry test from the preceding change. Recovery stays read-only and fail-closed; no replay, repair, authority mutation, or route changes. No local build/test was run; exact-SHA CI is required.
+
 ### Clear stale journal state before recovery attempts (2026-12-21)
 - RegionHandoffJournal::recover() now clears the previously recovered in-memory index and resets the next sequence before reading durable records. If a later recovery attempt fails, callers cannot observe records left over from an earlier successful recovery as if they described the current store.
 - Added a regression that recovers a valid journal, corrupts the backing store, retries recovery, and verifies the failed attempt leaves no trusted records and keeps recovery-required set.

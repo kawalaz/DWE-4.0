@@ -23,7 +23,9 @@ public:
         records.emplace_back(bytes.begin(), bytes.end());
         return RegionHandoffJournalAppendResult::Durable;
     }
+    bool readable{true};
     bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+        if (!readable) return false;
         out = records;
         return true;
     }
@@ -200,6 +202,19 @@ int main() {
                   stale_journal.latest_records().empty() &&
                   stale_journal.next_sequence() == 1,
               "failed subsequent recovery clears previously trusted in-memory records");
+        stale_store.records.pop_back();
+        check(stale_journal.recover(stale_store) &&
+                  stale_journal.transfer_count() == 1,
+              "journal can recover again after backing store is restored");
+        stale_store.readable = false;
+        check(!stale_journal.recover(stale_store) &&
+                  stale_journal.recovery_required() &&
+                  stale_journal.recovery_issue() ==
+                      RegionHandoffJournalRecoveryIssue::StoreReadFailed &&
+                  stale_journal.transfer_count() == 0 &&
+                  stale_journal.latest_records().empty() &&
+                  stale_journal.next_sequence() == 1,
+              "store read failure also clears previously trusted in-memory records");
     }
 
     EntityRegistry registry;
