@@ -1866,3 +1866,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Queue rejection and queue-admission exceptions are contained so they cannot interrupt dispatcher cleanup, and are exposed through a rejection counter. The host must monitor this counter and provide an overload/retry policy; silently dropping cleanup is not safe.
 - This is an integration seam, not a claim that the current server runtime has a production world-thread task queue or that coordinator lookup/abort is already wired. The repository currently exposes the coordinator as a host-driven primitive and has no concrete runtime-owned queue/registry to bind safely. The host AbortFn must resolve the coordinator using (session, transfer ID), validate peer/region/epoch, and call abort with the correct idempotent source-unfreeze callback.
 - Added unit coverage for deferred execution, identity preservation, queue rejection, and exception containment. Exact-head CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+### World-thread coordinator registry and retryable interruption abort (2026-12-21)
+- Added `RegionHandoffWorldThreadRegistry`, owned exclusively by the serialized world thread. It maps authenticated transport identity `(session, transfer_id)` to the actual `RegionHandoffCoordinator` and idempotent source-unfreeze callback.
+- Registration binds and validates peer, region, and source epoch against the coordinator. A mismatched peer or stale identity cannot abort a handoff.
+- The bridge handler can call registry.handle() on the world thread. Pre-fence interruptions call the coordinator's real `abort()`; authority-committed/activated handoffs are never rolled back.
+- If source release fails, the coordinator remains in `AbortPendingRelease` and the registry retains it. The host's serialized maintenance loop calls `retry_pending_aborts()` until release succeeds. Late duplicate events after cleanup are harmless.
+- Added tests for duplicate registration, peer mismatch, deferred execution, actual coordinator abort, retryable unfreeze failure, successful retry, and duplicate late events.
+- Host integration must register each transfer when its coordinator begins, construct the bridge with a handler calling registry.handle(), and invoke retry_pending_aborts() from the world-thread maintenance loop. No runtime-wide automatic wiring is claimed.
+- Exact-head CI is required; no local build/test was run. No PR/merge; master remains untouched.
