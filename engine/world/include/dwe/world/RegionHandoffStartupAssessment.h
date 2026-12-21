@@ -17,6 +17,17 @@ struct RegionHandoffStartupTransferAssessment {
     RegionHandoffRecoveryDisposition disposition{
         RegionHandoffRecoveryDisposition::StateMismatch};
     bool snapshot_evidence_consistent{false};
+    bool lease_present{false};
+    bool route_present{false};
+    bool lease_matches_source{false};
+    bool lease_matches_target{false};
+    bool route_matches_source{false};
+    bool route_matches_target{false};
+    bool lease_route_disagreement{false};
+
+    bool authority_route_consistent() const noexcept {
+        return lease_present && route_present && !lease_route_disagreement;
+    }
 };
 
 struct RegionHandoffStartupRegionConflict {
@@ -45,8 +56,9 @@ struct RegionHandoffStartupAssessment {
         if (!snapshot_reconciliation.consistent() || has_conflicting_transfers()) return true;
         return std::any_of(transfers.begin(), transfers.end(),
             [](const RegionHandoffStartupTransferAssessment& transfer) {
-                return transfer.disposition != RegionHandoffRecoveryDisposition::TerminalAborted &&
-                       transfer.disposition != RegionHandoffRecoveryDisposition::TerminalActivated;
+                return !transfer.authority_route_consistent() ||
+                       (transfer.disposition != RegionHandoffRecoveryDisposition::TerminalAborted &&
+                        transfer.disposition != RegionHandoffRecoveryDisposition::TerminalActivated);
             });
     }
 
@@ -71,6 +83,19 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
         const auto lease = authority.lease(record.region);
         const auto route = directory.lookup(record.region);
         const auto disposition = assess_region_handoff_recovery(record, lease, route);
+        const bool target_epoch_valid =
+            record.source_epoch != std::numeric_limits<std::uint64_t>::max();
+        const auto target_epoch = target_epoch_valid ? record.source_epoch + 1 : 0;
+        const bool lease_matches_source = lease && lease->owner == record.source &&
+                                          lease->epoch == record.source_epoch;
+        const bool lease_matches_target = lease && target_epoch_valid &&
+                                          lease->owner == record.target && lease->epoch == target_epoch;
+        const bool route_matches_source = route && route->owner == record.source &&
+                                          route->epoch == record.source_epoch;
+        const bool route_matches_target = route && target_epoch_valid &&
+                                          route->owner == record.target && route->epoch == target_epoch;
+        const bool lease_route_disagreement = lease && route &&
+            (lease->owner != route->owner || lease->epoch != route->epoch);
 
         const bool snapshot_evidence_consistent =
             inspection.health == RegionSnapshotStoreHealth::Healthy &&
@@ -81,8 +106,18 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
                     return finding.transfer_id == 0 || finding.transfer_id == record.transfer_id;
                 });
 
-        assessment.transfers.push_back(
-            {record, disposition, snapshot_evidence_consistent});
+        RegionHandoffStartupTransferAssessment transfer;
+        transfer.record = record;
+        transfer.disposition = disposition;
+        transfer.snapshot_evidence_consistent = snapshot_evidence_consistent;
+        transfer.lease_present = lease.has_value();
+        transfer.route_present = route.has_value();
+        transfer.lease_matches_source = lease_matches_source;
+        transfer.lease_matches_target = lease_matches_target;
+        transfer.route_matches_source = route_matches_source;
+        transfer.route_matches_target = route_matches_target;
+        transfer.lease_route_disagreement = lease_route_disagreement;
+        assessment.transfers.push_back(transfer);
     }
 
     // Group every unresolved transfer for a region and retain which parts of
