@@ -887,6 +887,39 @@ int main() {
               "store-wide zero-ID finding taints every transfer snapshot assessment");
     }
 
+    // A non-healthy inventory without any specific finding is still an
+    // incomplete observation. Do not infer clean snapshot evidence merely
+    // because this transfer has not yet journaled a snapshot milestone.
+    {
+        MemoryHandoffJournalStore uncertain_journal_store;
+        RegionHandoffJournal uncertain_journal;
+        RegionHandoffJournalRecord pending;
+        pending.transfer_id = 9810;
+        pending.region = {7};
+        pending.source = {10};
+        pending.target = {20};
+        pending.source_epoch = 4;
+        check(uncertain_journal.append(uncertain_journal_store, pending),
+              "seed transfer with incomplete snapshot inventory");
+
+        RegionSnapshotStoreInspection uncertain_inventory;
+        uncertain_inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
+        MemoryRegionSnapshotStore uncertain_snapshots;
+        RegionAuthority uncertain_authority;
+        WorldRegionDirectory uncertain_directory;
+        const auto uncertain_assessment = assess_region_handoff_startup_read_only(
+            uncertain_inventory, uncertain_journal, uncertain_snapshots,
+            uncertain_authority, uncertain_directory);
+        check(uncertain_assessment.snapshot_reconciliation.findings.empty() &&
+                  uncertain_assessment.transfers.size() == 1 &&
+                  !uncertain_assessment.transfers.front().snapshot_evidence_consistent &&
+                  uncertain_assessment.transfers.front().snapshot_findings.empty(),
+              "do not mark transfer snapshot evidence clean when inventory is incomplete without findings");
+        check(!uncertain_assessment.snapshot_reconciliation.consistent() &&
+                  uncertain_assessment.requires_host_inspection(),
+              "incomplete snapshot inventory still requires startup host inspection");
+    }
+
     RegionStateTransferLimits tiny = limits;
     tiny.max_entities = 1;
     check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce entity count cap");

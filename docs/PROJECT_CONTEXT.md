@@ -2271,3 +2271,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Store-wide failures remain fail-closed: unreadable inventory and findings with transfer ID zero invalidate per-transfer snapshot evidence globally. The aggregate assessment still requires host inspection whenever reconciliation is not clean.
 - Added a two-transfer regression with one damaged snapshot and one verified snapshot, plus a store-wide unknown-entry case proving zero-ID findings taint all transfers.
 - The assessment remains read-only; no replay, repair, route publication, or authority mutation is performed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Keep incomplete snapshot inventory fail-closed without findings (2026-12-21)
+- Added a startup-assessment regression for a `NeedsReconciliation` inventory that contains no specific findings while a journaled transfer has not yet reached `SnapshotStaged`.
+- Per-transfer snapshot evidence remains unknown/inconsistent rather than being marked clean solely because reconciliation produced an empty findings list. The aggregate continues to require host inspection based on the inventory health.
+- Test-only hardening; no automatic recovery, replay, or mutation was introduced. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
