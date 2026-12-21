@@ -337,8 +337,14 @@ private:
         if (message.kind == RegionHandoffMessageKind::Ack ||
             message.kind == RegionHandoffMessageKind::Nack ||
             message.kind == RegionHandoffMessageKind::Status ||
-            (message.kind == RegionHandoffMessageKind::Abort && it == transfers_.end())) {
+            message.kind == RegionHandoffMessageKind::Abort) {
             if (!control_) return RegionHandoffDispatchResult::Rejected;
+            // An active transfer binds control messages to the same authenticated
+            // peer, region, epoch and monotonically increasing message sequence.
+            if (it != transfers_.end() &&
+                (it->second.region != message.region ||
+                 it->second.source_epoch != message.source_epoch))
+                return RegionHandoffDispatchResult::Rejected;
             const auto previous = inbound_sequences_.find(key);
             if (previous == inbound_sequences_.end() &&
                 inbound_sequences_.size() >= limits_.max_control_sequence_entries)
@@ -346,13 +352,27 @@ private:
             if (previous != inbound_sequences_.end() &&
                 message.message_sequence <= previous->second)
                 return RegionHandoffDispatchResult::Rejected;
+            // Let the host enqueue/process ABORT on its serialized world thread
+            // before releasing transfer quota or discarding dispatcher state.
             if (!control_(session, *peer, message))
                 return RegionHandoffDispatchResult::Rejected;
             inbound_sequences_[key] = message.message_sequence;
-            if (it == transfers_.end())
+            if (message.kind == RegionHandoffMessageKind::Abort) {
+                if (it != transfers_.end()) {
+                    release(session, it->second);
+                    transfers_.erase(it);
+                }
+                outbound_sequences_.erase(key);
+                sequence_deadlines_.erase(key);
+                if (it == transfers_.end())
+                    sequence_deadlines_[key] = now + limits_.transfer_timeout;
+                else
+                    inbound_sequences_.erase(key);
+            } else if (it == transfers_.end()) {
                 sequence_deadlines_[key] = now + limits_.transfer_timeout;
-            else
+            } else {
                 it->second.deadline = now + limits_.transfer_timeout;
+            }
             return RegionHandoffDispatchResult::MessageDispatched;
         }
 

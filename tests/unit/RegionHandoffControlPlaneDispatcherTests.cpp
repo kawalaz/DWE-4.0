@@ -376,6 +376,61 @@ int main() {
           dispatcher.bound_peers() == 0,
           "disconnect releases peer transfer state and all reserved quota");
 
+    // ABORT on an active inbound transfer is a control-plane event. The host
+    // must receive it before dispatcher quota/state is released; it must not be
+    // mistaken for a snapshot/data callback.
+    TestIdentitySource abort_identities;
+    abort_identities.peers.emplace(46, AuthenticatedServerPeer{46, {10}});
+    std::vector<RegionHandoffWireMessage> abort_data_messages;
+    std::vector<RegionHandoffWireMessage> abort_control_messages;
+    RegionHandoffControlPlaneDispatcher abort_dispatcher(
+        {20}, abort_identities,
+        [](dwe::core::SessionId, ServerControlFrame) { return true; },
+        [&](dwe::core::SessionId, ServerID, const RegionHandoffWireMessage& message) {
+            abort_data_messages.push_back(message);
+            return true;
+        }, {},
+        [&](dwe::core::SessionId session, ServerID peer,
+            const RegionHandoffWireMessage& message) {
+            check(session == 46 && peer == ServerID{10},
+                  "active ABORT control callback retains authenticated identity");
+            abort_control_messages.push_back(message);
+            return true;
+        });
+    ControlPlaneServiceEvent abort_event;
+    abort_event.kind = ControlPlaneServiceEventKind::PeerAuthenticated;
+    abort_event.session = 46;
+    check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::PeerBound,
+          "bind peer for active ABORT test");
+    abort_event.kind = ControlPlaneServiceEventKind::FrameReceived;
+    abort_event.frame = frame_for(manifest(301, 5));
+    check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::MessageDispatched &&
+          abort_dispatcher.active_transfers() == 1 &&
+          abort_dispatcher.reserved_bytes() == 5,
+          "reserve active transfer before ABORT");
+    RegionHandoffWireMessage active_abort;
+    active_abort.kind = RegionHandoffMessageKind::Abort;
+    active_abort.transfer_id = 301;
+    active_abort.sender = {10};
+    active_abort.target = {20};
+    active_abort.region = {7};
+    active_abort.source_epoch = 3;
+    active_abort.message_sequence = 2;
+    active_abort.payload = {1};
+    abort_event.frame = frame_for(active_abort);
+    check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::MessageDispatched,
+          "dispatch ABORT for an active transfer through control callback");
+    check(abort_control_messages.size() == 1 &&
+          abort_control_messages.front().kind == RegionHandoffMessageKind::Abort &&
+          abort_data_messages.size() == 1,
+          "active ABORT is not misrouted to snapshot/data callback");
+    check(abort_dispatcher.active_transfers() == 0 &&
+          abort_dispatcher.reserved_bytes() == 0 &&
+          abort_dispatcher.reserved_bytes_for(46) == 0,
+          "accepted active ABORT releases transfer reservations");
+    check(abort_dispatcher.consume(abort_event) == RegionHandoffDispatchResult::Rejected,
+          "reject replayed active ABORT after transfer cleanup");
+
     // Transfer deadlines are hard inactivity bounds even if the host forgets
     // to call expire() before another frame or completion arrives.
     TestIdentitySource expiry_identities;

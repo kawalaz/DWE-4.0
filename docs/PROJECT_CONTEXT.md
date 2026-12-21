@@ -1897,3 +1897,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended the target's observation window to 35 seconds only for the concurrent outbound-rotation case (the repeated-abort case keeps its existing 35-second window; unrelated scenarios retain 25 seconds). The parent now allows 40 seconds to collect the target's result.
 - Added parent-side target completion/exit-code diagnostics so a future failure distinguishes a timeout from a target-side assertion exit. Assertions still require both original and replacement sessions and one application-frame exchange per session; no lifecycle requirement was removed.
 - No local build/test was run. Exact-head Linux/Windows mTLS CI is required. No PR/merge; `master` remains untouched.
+
+
+### Route active-transfer ABORT through the control callback (2026-12-21)
+- Fixed a dispatcher routing defect: ABORT received while a transfer was active previously bypassed the control callback, was sent to the generic data callback, and caused transfer state/quota to be discarded without the host's control-plane handler seeing it.
+- All ACK/NACK/STATUS/ABORT messages now use the control callback. For an active transfer, the dispatcher first checks region and source epoch against the admitted manifest and enforces the shared inbound message sequence.
+- Active ABORT releases transfer reservations and removes transfer state only after the host control callback accepts it. A rejected callback leaves the transfer and quota intact for retry. The accepted ABORT sequence remains as a replay-protection cursor until its normal expiry.
+- Added a unit regression test proving active ABORT reaches only the control callback, releases global/per-peer quota after acceptance, and rejects replay.
+- No local build/test was run. Exact-SHA CI is required. No PR/merge; `master` remains untouched.
