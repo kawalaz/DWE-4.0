@@ -116,9 +116,18 @@ int main() {
     control_event.message.message_sequence = 1;
     control_event.message.payload =
         RegionHandoffControlPayloadCodec::encode_sequence_reason(42, 3);
+    auto rejecting_handlers = control_handlers;
+    rejecting_handlers.ack = [](RegionHandoffCoordinator&, RegionHandoffRemoteRole,
+        const RegionHandoffControlMessage&, const RegionHandoffSequenceReason&) { return false; };
+    check(control_registry.dispatch(control_event, rejecting_handlers) ==
+          RegionHandoffControlRouteResult::Rejected && ack_calls == 0,
+          "rejected ACK does not advance replay cursor");
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::Dispatched && ack_calls == 1,
           "route ACK with decoded sequence/reason to registered coordinator");
+    check(control_registry.dispatch(control_event, control_handlers) ==
+          RegionHandoffControlRouteResult::Replay && ack_calls == 1,
+          "reject duplicate ACK after successful dispatch");
     auto forged_event = control_event;
     forged_event.peer = {99};
     check(control_registry.dispatch(forged_event, control_handlers) ==
@@ -129,24 +138,28 @@ int main() {
     check(control_registry.dispatch(forged_event, control_handlers) ==
           RegionHandoffControlRouteResult::IdentityMismatch,
           "reject control message with stale or mismatched source epoch");
+    control_event.message.message_sequence = 2;
     control_event.message.kind = RegionHandoffMessageKind::Nack;
     control_event.message.payload =
         RegionHandoffControlPayloadCodec::encode_sequence_reason(41, 1);
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::Dispatched && nack_calls == 1,
           "route NACK through its separate host-defined handler");
+    control_event.message.message_sequence = 3;
     control_event.message.kind = RegionHandoffMessageKind::Status;
     control_event.message.payload =
         RegionHandoffControlPayloadCodec::encode_status(4, 43);
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::Dispatched && status_calls == 1,
           "route STATUS with typed phase and sequence fields");
+    control_event.message.message_sequence = 4;
     control_event.message.kind = RegionHandoffMessageKind::Abort;
     control_event.message.payload = RegionHandoffControlPayloadCodec::encode_abort(2);
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::Dispatched && abort_calls == 1 &&
           control_coordinator.phase() == RegionHandoffPhase::Preparing,
           "route ABORT without applying an unsafe implicit coordinator transition");
+    control_event.message.message_sequence = 5;
     control_event.message.payload = {8};
     check(control_registry.dispatch(control_event, control_handlers) ==
           RegionHandoffControlRouteResult::InvalidPayload && abort_calls == 1,

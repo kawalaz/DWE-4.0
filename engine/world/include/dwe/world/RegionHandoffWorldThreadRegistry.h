@@ -94,7 +94,7 @@ private:
 };
 
 enum class RegionHandoffControlRouteResult : std::uint8_t {
-    Dispatched, UnknownTransfer, IdentityMismatch, InvalidPayload, HandlerMissing, Rejected
+    Dispatched, UnknownTransfer, IdentityMismatch, Replay, InvalidPayload, HandlerMissing, Rejected
 };
 
 // World-thread-owned router. It binds a queued control message to the exact registered
@@ -140,19 +140,21 @@ public:
             return false;
         return entries_.emplace(Key{session, transfer_id},
             Entry{peer, remote_role, coordinator.region(), coordinator.source_epoch(),
-                  &coordinator}).second;
+                  &coordinator, 0}).second;
     }
 
     RegionHandoffControlRouteResult dispatch(
-        const RegionHandoffControlMessage& event, const Handlers& handlers) const {
+        const RegionHandoffControlMessage& event, const Handlers& handlers) {
         const auto& message = event.message;
         const auto it = entries_.find(Key{event.session, message.transfer_id});
         if (it == entries_.end()) return RegionHandoffControlRouteResult::UnknownTransfer;
-        const auto& entry = it->second;
+        auto& entry = it->second;
         if (event.peer != entry.peer || message.sender != entry.peer ||
             message.target != local_server_ || message.region != entry.region ||
             message.source_epoch != entry.source_epoch)
             return RegionHandoffControlRouteResult::IdentityMismatch;
+        if (message.message_sequence == 0 || message.message_sequence <= entry.last_message_sequence)
+            return RegionHandoffControlRouteResult::Replay;
         if (entry.coordinator->phase() == RegionHandoffPhase::Idle ||
             entry.coordinator->phase() == RegionHandoffPhase::Aborted ||
             entry.coordinator->region() != entry.region ||
@@ -168,17 +170,19 @@ public:
             const auto& handler = message.kind == RegionHandoffMessageKind::Ack
                 ? handlers.ack : handlers.nack;
             if (!handler) return RegionHandoffControlRouteResult::HandlerMissing;
-            return handler(*entry.coordinator, entry.remote_role, event, *payload)
-                ? RegionHandoffControlRouteResult::Dispatched
-                : RegionHandoffControlRouteResult::Rejected;
+            if (!handler(*entry.coordinator, entry.remote_role, event, *payload))
+                return RegionHandoffControlRouteResult::Rejected;
+            entry.last_message_sequence = message.message_sequence;
+            return RegionHandoffControlRouteResult::Dispatched;
         }
         case RegionHandoffMessageKind::Status: {
             const auto payload = RegionHandoffControlPayloadCodec::decode_status(message.payload);
             if (!payload) return RegionHandoffControlRouteResult::InvalidPayload;
             if (!handlers.status) return RegionHandoffControlRouteResult::HandlerMissing;
-            return handlers.status(*entry.coordinator, entry.remote_role, event, *payload)
-                ? RegionHandoffControlRouteResult::Dispatched
-                : RegionHandoffControlRouteResult::Rejected;
+            if (!handlers.status(*entry.coordinator, entry.remote_role, event, *payload))
+                return RegionHandoffControlRouteResult::Rejected;
+            entry.last_message_sequence = message.message_sequence;
+            return RegionHandoffControlRouteResult::Dispatched;
         }
         case RegionHandoffMessageKind::Abort: {
             const auto payload = RegionHandoffControlPayloadCodec::decode_abort(message.payload);
@@ -186,9 +190,10 @@ public:
             if (!handlers.abort) return RegionHandoffControlRouteResult::HandlerMissing;
             // Deliberately host-defined: source/target role determines the safe
             // coordinator action; this router never blindly invokes coordinator.abort().
-            return handlers.abort(*entry.coordinator, entry.remote_role, event, *payload)
-                ? RegionHandoffControlRouteResult::Dispatched
-                : RegionHandoffControlRouteResult::Rejected;
+            if (!handlers.abort(*entry.coordinator, entry.remote_role, event, *payload))
+                return RegionHandoffControlRouteResult::Rejected;
+            entry.last_message_sequence = message.message_sequence;
+            return RegionHandoffControlRouteResult::Dispatched;
         }
         default:
             return RegionHandoffControlRouteResult::InvalidPayload;
@@ -215,6 +220,7 @@ private:
         RegionID region{};
         std::uint64_t source_epoch{0};
         RegionHandoffCoordinator* coordinator{nullptr};
+        std::uint64_t last_message_sequence{0};
     };
     ServerID local_server_{};
     std::map<Key, Entry> entries_;

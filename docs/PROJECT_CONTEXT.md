@@ -1927,3 +1927,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The control-message registry already stored whether the authenticated remote peer represented the source or target, but the ACK/NACK/STATUS/ABORT handler signatures did not receive that role. This contradicted the documented requirement that ABORT and other control semantics be role-aware.
 - Passed the registered `RegionHandoffRemoteRole` into every host handler. The router still leaves protocol code semantics to the host, but the host can now distinguish inbound-from-source and inbound-from-target messages without inferring role from untrusted wire fields.
 - Updated unit handlers to assert the expected source role for all four message kinds. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Enforce per-transfer control-message replay sequence in world-thread registry (2026-12-21)
+- The world-thread control registry now tracks the last successfully dispatched wire message sequence per authenticated session/transfer registration.
+- Zero, duplicate, and out-of-order message sequences are rejected as `Replay`. The cursor advances only after the selected host callback accepts the message; missing/rejecting handlers do not consume the sequence, so handler retry remains possible.
+- Extended unit coverage for callback rejection followed by retry, duplicate ACK replay, and monotonically increasing sequence across NACK/STATUS/ABORT.
+- This is an in-memory per-registration replay guard, not durable replay protection across process restart or transfer re-registration. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
