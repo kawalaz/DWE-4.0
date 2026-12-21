@@ -1989,3 +1989,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `IRegionHandoffJournalStore`: adapters may report append success only after durable flush; recovery must preserve append order and report corruption. `RegionHandoffJournal` validates sequence continuity and legal phase transitions, and does not advance memory state when durable append fails.
 - This is a storage contract and journal validator, not a production durable backend. The repository has no general persistence abstraction or filesystem/database journal adapter. It does not persist snapshot bytes, mutate authority, or replay host callbacks. Host integration must durably stage target world data and reconcile journal state with the authoritative lease store after restart.
 - Added tests for milestone recovery, sequence restoration, checksum damage, illegal transitions, and append failure. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make journal append failures explicitly recoverable (2026-12-21)
+- Replaced the journal store's ambiguous boolean append result with `Durable`, `NotWritten`, and `Indeterminate`. A store may return `NotWritten` only when it guarantees no part of the record was appended; ambiguous write/flush outcomes must return `Indeterminate`.
+- An indeterminate append now poisons the in-memory journal instance: later appends are rejected until a complete successful recovery scan establishes the actual durable tail and next sequence. This prevents a retry from reusing a sequence number when the prior record may already exist on disk.
+- Added tests for definite non-write, ambiguous append that actually reached the store, blocked duplicate retry, and recovery clearing the blocked state.
+- Still no production store adapter or host/coordinator integration. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

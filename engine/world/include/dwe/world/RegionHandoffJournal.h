@@ -75,12 +75,17 @@ public:
     out=r;return true;
  }
 };
-// Store success means the record is durable, including the adapter's required flush.
-// read_all preserves append order and must report corruption rather than skip records.
+enum class RegionHandoffJournalAppendResult : std::uint8_t {
+ Durable,       // The complete record is durable.
+ NotWritten,    // The adapter guarantees no bytes from this record were appended.
+ Indeterminate  // The record may or may not be durable; recovery is mandatory.
+};
+// Durable requires the adapter's required flush. NotWritten must guarantee no partial append.
+// Indeterminate covers ambiguous I/O/flush failures. read_all preserves order and reports damage.
 class IRegionHandoffJournalStore {
 public:
  virtual ~IRegionHandoffJournalStore()=default;
- virtual bool append_and_flush(std::span<const std::uint8_t>)=0;
+ virtual RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t>)=0;
  virtual bool read_all(std::vector<std::vector<std::uint8_t>>&) =0;
 };
 // Validates history only. It never replays callbacks, mutates authority, or persists snapshot bytes.
@@ -88,6 +93,7 @@ class RegionHandoffJournal {
  using Key=std::tuple<std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t>;
  std::map<Key,RegionHandoffJournalRecord> latest_;
  std::uint64_t next_{1};
+ bool recovery_required_{false};
 public:
  bool recover(IRegionHandoffJournalStore& store){
     std::vector<std::vector<std::uint8_t>> bytes;if(!store.read_all(bytes))return false;
@@ -100,16 +106,20 @@ public:
               r.final_delta_sequence<it->second.final_delta_sequence)return false;
       rebuilt[k]=r;
     }
-    latest_=std::move(rebuilt);next_=expected;return true;
+    latest_=std::move(rebuilt);next_=expected;recovery_required_=false;return true;
  }
  bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r){
+    if(recovery_required_)return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
     const auto k=region_handoff_journal_detail::key(r);auto it=latest_.find(k);
     if(it==latest_.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
     else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
             r.snapshot_sequence<it->second.snapshot_sequence||
             r.final_delta_sequence<it->second.final_delta_sequence)return false;
-    auto bytes=RegionHandoffJournalCodec::encode(r);if(!bytes||!store.append_and_flush(*bytes))return false;
+    auto bytes=RegionHandoffJournalCodec::encode(r);if(!bytes)return false;
+    const auto result=store.append_and_flush(*bytes);
+    if(result==RegionHandoffJournalAppendResult::Indeterminate){recovery_required_=true;return false;}
+    if(result!=RegionHandoffJournalAppendResult::Durable)return false;
     latest_[k]=r;++next_;return true;
  }
  std::optional<RegionHandoffJournalRecord> latest(std::uint64_t id,RegionID region,ServerID source,ServerID target,std::uint64_t epoch)const{
@@ -117,6 +127,7 @@ public:
     return it==latest_.end()?std::nullopt:std::optional<RegionHandoffJournalRecord>(it->second);
  }
  std::uint64_t next_sequence()const noexcept{return next_;}
+ bool recovery_required()const noexcept{return recovery_required_;}
  std::size_t transfer_count()const noexcept{return latest_.size();}
 };
 } // namespace dwe::world

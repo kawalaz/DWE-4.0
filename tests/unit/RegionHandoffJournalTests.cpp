@@ -3,9 +3,13 @@
 using namespace dwe::world;
 class MemoryStore final:public IRegionHandoffJournalStore{
 public:
- bool append_and_flush(std::span<const std::uint8_t> b)override{if(fail)return false;records.emplace_back(b.begin(),b.end());return true;}
+ RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> b)override{
+    if(outcome==RegionHandoffJournalAppendResult::NotWritten)return outcome;
+    records.emplace_back(b.begin(),b.end());
+    return outcome;
+ }
  bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{out=records;return true;}
- std::vector<std::vector<std::uint8_t>> records;bool fail{false};
+ std::vector<std::vector<std::uint8_t>> records;RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
 };
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
@@ -24,8 +28,14 @@ int main(){
  auto latest=recovered.latest(9001,{7},{10},{20},12);
  check(latest&&latest->event==RegionHandoffJournalEvent::Activated&&latest->final_delta_sequence==44,"restore latest transfer milestone");
  check(recovered.next_sequence()==journal.next_sequence(),"restore global sequence");
- MemoryStore failed;failed.fail=true;RegionHandoffJournal no_advance;
- check(!no_advance.append(failed,r)&&no_advance.next_sequence()==1&&no_advance.transfer_count()==0,"failed flush does not advance state");
+ MemoryStore failed;failed.outcome=RegionHandoffJournalAppendResult::NotWritten;RegionHandoffJournal no_advance;
+ check(!no_advance.append(failed,r)&&no_advance.next_sequence()==1&&no_advance.transfer_count()==0&&!no_advance.recovery_required(),"definite non-write does not advance or poison state");
+ MemoryStore ambiguous;ambiguous.outcome=RegionHandoffJournalAppendResult::Indeterminate;RegionHandoffJournal uncertain;
+ check(!uncertain.append(ambiguous,r)&&uncertain.recovery_required()&&uncertain.next_sequence()==1,"ambiguous append blocks further writes");
+ check(!uncertain.append(ambiguous,r)&&ambiguous.records.size()==1,"blocked journal does not duplicate ambiguous record");
+ check(uncertain.recover(ambiguous)&&!uncertain.recovery_required()&&uncertain.next_sequence()==2,"recovery resolves an ambiguously completed append");
+ auto recovered_begin=uncertain.latest(9001,{7},{10},{20},12);
+ check(recovered_begin&&recovered_begin->event==RegionHandoffJournalEvent::Begun,"recovery discovers record that reached durable store");
  auto damaged=store;damaged.records.front().back()^=1;RegionHandoffJournal bad;
  check(!bad.recover(damaged),"reject checksum damage");
  MemoryStore invalid;RegionHandoffJournal transitions;check(transitions.append(invalid,r),"seed legal begin");
