@@ -1,8 +1,26 @@
 #include "dwe/world/RegionHandoffCoordinator.h"
+#include "dwe/world/RegionHandoffJournal.h"
 
 #include <iostream>
 
 using namespace dwe::world;
+
+class MemoryJournalStore final : public IRegionHandoffJournalStore {
+public:
+    RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> bytes) override {
+        if (result == RegionHandoffJournalAppendResult::NotWritten) return result;
+        records.emplace_back(bytes.begin(), bytes.end());
+        return result;
+    }
+    bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+        if (!read_ok) return false;
+        out = records;
+        return true;
+    }
+    std::vector<std::vector<std::uint8_t>> records;
+    RegionHandoffJournalAppendResult result{RegionHandoffJournalAppendResult::Durable};
+    bool read_ok{true};
+};
 
 int main() {
     int failures = 0;
@@ -160,6 +178,39 @@ int main() {
     check(no_callback.commit_authority(), "commit authority with omitted optional callback");
     check(no_callback.activate_target([] { return true; }),
           "activate target when optional callback was omitted");
+
+
+    // Journal-enabled coordinator persists source-freeze intent before calling the host.
+    RegionAuthority journal_authority;
+    WorldRegionDirectory journal_directory;
+    RegionMigrationCoordinator journal_migration(journal_authority, journal_directory);
+    check(journal_directory.register_server({11}), "register journal source");
+    check(journal_directory.register_server({12}), "register journal target");
+    check(journal_migration.assign_region({17}, {11}), "assign journal source");
+    RegionStateTransferReceiver journal_receiver({12}, {11}, 1, limits);
+    MemoryJournalStore journal_store;
+    RegionHandoffJournal journal;
+    RegionHandoffCoordinator journal_handoff(journal_migration, journal_receiver, journal, journal_store, 17001);
+    check(journal_handoff.begin({17}, {11}, {12}, 1), "begin journal-enabled handoff");
+    RegionStateSnapshot journal_snapshot{{17}, {11}, 1, 70, {}};
+    auto journal_package = make_region_state_transfer(journal_snapshot, {12}, limits);
+    check(journal_package && journal_handoff.begin_snapshot(journal_package->manifest), "begin journal snapshot");
+    if (journal_package) {
+        for (std::size_t i = 0; i < journal_package->chunks.size(); ++i)
+            journal_handoff.accept_snapshot_chunk(i, journal_package->chunks[i]);
+    }
+    check(journal_handoff.stage_snapshot([](const RegionStateSnapshot&) { return true; }), "stage journal snapshot");
+    int freeze_attempts = 0;
+    check(!journal_handoff.freeze_source([&] { ++freeze_attempts; return false; }), "failed freeze callback is a definite no-op");
+    RegionHandoffJournal recovered_journal;
+    check(recovered_journal.recover(journal_store), "recover journal after freeze intent");
+    auto freeze_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+    check(freeze_record && freeze_record->event == RegionHandoffJournalEvent::SourceFreezeIntent, "freeze intent persisted before callback success");
+    check(journal_handoff.freeze_source([&] { ++freeze_attempts; return true; }), "retry source freeze after no-op failure");
+    check(freeze_attempts == 2, "freeze callback retried without duplicating intent");
+    check(recovered_journal.recover(journal_store), "recover completed freeze");
+    freeze_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+    check(freeze_record && freeze_record->event == RegionHandoffJournalEvent::SourceFrozen, "source frozen milestone persisted");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";

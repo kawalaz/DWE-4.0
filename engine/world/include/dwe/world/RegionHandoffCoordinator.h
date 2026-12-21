@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionMigrationCoordinator.h"
+#include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/RegionStateTransfer.h"
 
 #include <cstdint>
@@ -29,16 +30,32 @@ public:
                              RegionStateTransferReceiver& receiver)
         : migration_(migration), receiver_(receiver) {}
 
+    // Opt-in durable journal mode. The legacy constructor remains non-durable.
+    RegionHandoffCoordinator(RegionMigrationCoordinator& migration,
+                             RegionStateTransferReceiver& receiver,
+                             RegionHandoffJournal& journal,
+                             IRegionHandoffJournalStore& store,
+                             std::uint64_t transfer_id)
+        : migration_(migration), receiver_(receiver), journal_(&journal),
+          journal_store_(&store), transfer_id_(transfer_id) {}
+
     bool begin(RegionID region, ServerID source, ServerID target,
                std::uint64_t source_epoch) {
-        if (phase_ != RegionHandoffPhase::Idle || !region || !source || !target ||
-            source == target || source_epoch == 0 ||
-            !migration_.begin_migration(region, source, target, source_epoch))
+        if (phase_ != RegionHandoffPhase::Idle || journal_failed_ || !region || !source || !target ||
+            source == target || source_epoch == 0)
             return false;
         region_ = region;
         source_ = source;
         target_ = target;
         source_epoch_ = source_epoch;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::Begun)) {
+            journal_failed_ = true;
+            return false;
+        }
+        if (!migration_.begin_migration(region, source, target, source_epoch)) {
+            if (journal_) (void)append_journal(RegionHandoffJournalEvent::Aborted);
+            return false;
+        }
         phase_ = RegionHandoffPhase::Preparing;
         return true;
     }
@@ -75,14 +92,38 @@ public:
                    snapshot.sequence == snapshot_sequence_ && stage(snapshot);
         }, now);
         if (!staged) return false;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::SnapshotStaged)) {
+            journal_failed_ = true;
+            return false;
+        }
         phase_ = RegionHandoffPhase::SnapshotStaged;
         return true;
     }
 
-    // The host callback must synchronously stop all source mutations for this region.
+    // A false callback result must guarantee that no source mutation occurred.
+    // If that cannot be guaranteed, throw so the transfer is quarantined for reconciliation.
     bool freeze_source(const SourceFn& freeze) {
-        if (phase_ != RegionHandoffPhase::SnapshotStaged || !freeze || !freeze())
+        if (journal_failed_ || phase_ != RegionHandoffPhase::SnapshotStaged || !freeze)
             return false;
+        if (journal_ && !source_freeze_intent_recorded_) {
+            if (!append_journal(RegionHandoffJournalEvent::SourceFreezeIntent)) {
+                journal_failed_ = true;
+                return false;
+            }
+            source_freeze_intent_recorded_ = true;
+        }
+        bool frozen = false;
+        try { frozen = freeze(); }
+        catch (...) {
+            if (journal_) (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired);
+            journal_failed_ = true;
+            return false;
+        }
+        if (!frozen) return false;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::SourceFrozen)) {
+            journal_failed_ = true;
+            return false;
+        }
         phase_ = RegionHandoffPhase::SourceFrozen;
         return true;
     }
@@ -177,6 +218,19 @@ public:
     std::uint64_t source_epoch() const noexcept { return source_epoch_; }
 
 private:
+    bool append_journal(RegionHandoffJournalEvent event) {
+        if (!journal_ || !journal_store_ || transfer_id_ == 0) return false;
+        RegionHandoffJournalRecord record;
+        record.transfer_id = transfer_id_;
+        record.region = region_;
+        record.source = source_;
+        record.target = target_;
+        record.source_epoch = source_epoch_;
+        record.event = event;
+        record.snapshot_sequence = snapshot_sequence_;
+        return journal_->append(*journal_store_, record);
+    }
+
     RegionMigrationCoordinator& migration_;
     RegionStateTransferReceiver& receiver_;
     RegionHandoffPhase phase_{RegionHandoffPhase::Idle};
@@ -188,6 +242,11 @@ private:
     std::uint64_t last_delta_sequence_{0};
     bool authority_commit_notified_{false};
     bool authority_commit_notification_required_{false};
+    RegionHandoffJournal* journal_{nullptr};
+    IRegionHandoffJournalStore* journal_store_{nullptr};
+    std::uint64_t transfer_id_{0};
+    bool source_freeze_intent_recorded_{false};
+    bool journal_failed_{false};
 };
 
 } // namespace dwe::world

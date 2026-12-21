@@ -2029,3 +2029,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Exact-SHA CI for `7855f86` found that the event was referenced by validation and tests but had not actually been declared in `RegionHandoffJournalEvent`; the event-range validator also still capped values at 9.
 - Added the append-only numeric value 10, extended event validation through 10, and allowed both the legacy direct `SnapshotStaged -> SourceFrozen` transition and the new `SnapshotStaged -> SourceFreezeIntent -> SourceFrozen` transition. Intent can also terminate in Aborted or ReconciliationRequired.
 - This is a compile/schema correction only. Coordinator integration and a production durable store remain outstanding. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Durable source-freeze intent integration (2026-12-21)
+- Added opt-in journal-enabled `RegionHandoffCoordinator` constructor taking a journal, store adapter, and transfer ID. The existing constructor remains explicitly non-durable.
+- Journal mode records `Begun` before directory migration, `SnapshotStaged` after target staging, `SourceFreezeIntent` before the host freeze callback, and `SourceFrozen` after callback success.
+- A false freeze callback is retryable only if the host guarantees no source mutation. A thrown callback records `ReconciliationRequired` best-effort and blocks further operations. Journal append failures also block coordinator progress.
+- Added a regression test that recovers the journal between freeze intent and completion and verifies the event order.
+- This is only the first integration slice: final-delta, authority-commit, activation, and abort milestones remain unwired. No production durable store, snapshot-byte persistence, or restart callback replay exists. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
