@@ -77,6 +77,115 @@ int main() {
     using Clock = std::chrono::steady_clock;
     const auto now = Clock::now();
 
+    // Journal lifecycle validation: event order and milestone sequence values
+    // must remain immutable once durably recorded.
+    {
+        const auto make_record = [](std::uint64_t id) {
+            RegionHandoffJournalRecord r;
+            r.transfer_id = id;
+            r.region = {7};
+            r.source = {10};
+            r.target = {20};
+            r.source_epoch = 4;
+            return r;
+        };
+        MemoryHandoffJournalStore valid_store;
+        RegionHandoffJournal valid_journal;
+        auto event = make_record(9700);
+        check(valid_journal.append(valid_store, event), "journal accepts transfer begin");
+        event.event = RegionHandoffJournalEvent::SnapshotStaged;
+        event.snapshot_sequence = 12;
+        check(valid_journal.append(valid_store, event), "journal accepts snapshot milestone");
+        event.event = RegionHandoffJournalEvent::SourceFreezeIntent;
+        check(valid_journal.append(valid_store, event), "journal accepts source freeze intent");
+        event.event = RegionHandoffJournalEvent::SourceFrozen;
+        check(valid_journal.append(valid_store, event), "journal accepts source frozen milestone");
+        event.event = RegionHandoffJournalEvent::FinalDeltaSealed;
+        event.final_delta_sequence = 14;
+        check(valid_journal.append(valid_store, event), "journal accepts sealed final delta");
+        event.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
+        check(valid_journal.append(valid_store, event), "journal accepts authority commit intent");
+        event.event = RegionHandoffJournalEvent::AuthorityCommitted;
+        check(valid_journal.append(valid_store, event), "journal accepts authority commit");
+        event.event = RegionHandoffJournalEvent::ActivationIntent;
+        check(valid_journal.append(valid_store, event), "journal accepts activation intent");
+        event.event = RegionHandoffJournalEvent::Activated;
+        check(valid_journal.append(valid_store, event), "journal accepts terminal activation");
+        RegionHandoffJournal recovered_valid;
+        check(recovered_valid.recover(valid_store) &&
+                  recovered_valid.latest(9700, {7}, {10}, {20}, 4)->event ==
+                      RegionHandoffJournalEvent::Activated,
+              "journal recovers complete valid lifecycle");
+
+        MemoryHandoffJournalStore duplicate_store;
+        RegionHandoffJournal duplicate_journal;
+        auto duplicate = make_record(9701);
+        check(duplicate_journal.append(duplicate_store, duplicate), "seed duplicate-event journal");
+        duplicate.event = RegionHandoffJournalEvent::SnapshotStaged;
+        duplicate.snapshot_sequence = 12;
+        check(duplicate_journal.append(duplicate_store, duplicate), "append first snapshot event");
+        check(!duplicate_journal.append(duplicate_store, duplicate),
+              "journal rejects repeated lifecycle event");
+
+        MemoryHandoffJournalStore changed_snapshot_store;
+        RegionHandoffJournal changed_snapshot_journal;
+        auto changed = make_record(9702);
+        check(changed_snapshot_journal.append(changed_snapshot_store, changed), "seed snapshot mutation journal");
+        changed.event = RegionHandoffJournalEvent::SnapshotStaged;
+        changed.snapshot_sequence = 12;
+        check(changed_snapshot_journal.append(changed_snapshot_store, changed), "append immutable snapshot sequence");
+        changed.event = RegionHandoffJournalEvent::SourceFreezeIntent;
+        changed.snapshot_sequence = 13;
+        check(!changed_snapshot_journal.append(changed_snapshot_store, changed),
+              "journal rejects changed snapshot sequence");
+
+        MemoryHandoffJournalStore changed_delta_store;
+        RegionHandoffJournal changed_delta_journal;
+        auto delta = make_record(9703);
+        check(changed_delta_journal.append(changed_delta_store, delta), "seed final-delta mutation journal");
+        delta.event = RegionHandoffJournalEvent::SnapshotStaged;
+        delta.snapshot_sequence = 12;
+        check(changed_delta_journal.append(changed_delta_store, delta), "append delta test snapshot");
+        delta.event = RegionHandoffJournalEvent::SourceFrozen;
+        check(changed_delta_journal.append(changed_delta_store, delta), "append source frozen for delta test");
+        delta.event = RegionHandoffJournalEvent::FinalDeltaSealed;
+        delta.final_delta_sequence = 14;
+        check(changed_delta_journal.append(changed_delta_store, delta), "append first final delta sequence");
+        delta.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
+        delta.final_delta_sequence = 15;
+        check(!changed_delta_journal.append(changed_delta_store, delta),
+              "journal rejects changed final-delta sequence");
+
+        MemoryHandoffJournalStore terminal_store;
+        RegionHandoffJournal terminal_journal;
+        auto terminal = make_record(9704);
+        check(terminal_journal.append(terminal_store, terminal), "seed terminal-conflict journal");
+        terminal.event = RegionHandoffJournalEvent::Aborted;
+        check(terminal_journal.append(terminal_store, terminal), "append aborted terminal event");
+        terminal.event = RegionHandoffJournalEvent::ReconciliationRequired;
+        check(!terminal_journal.append(terminal_store, terminal),
+              "journal rejects conflicting terminal event");
+
+        MemoryHandoffJournalStore interrupted_store;
+        RegionHandoffJournal interrupted_writer;
+        auto interrupted = make_record(9705);
+        check(interrupted_writer.append(interrupted_store, interrupted), "seed interrupted journal");
+        interrupted.event = RegionHandoffJournalEvent::SnapshotStaged;
+        interrupted.snapshot_sequence = 12;
+        check(interrupted_writer.append(interrupted_store, interrupted), "stage interrupted snapshot");
+        interrupted.event = RegionHandoffJournalEvent::SourceFreezeIntent;
+        check(interrupted_writer.append(interrupted_store, interrupted), "record interrupted freeze intent");
+        RegionHandoffJournal interrupted_recovery;
+        check(interrupted_recovery.recover(interrupted_store) &&
+                  interrupted_recovery.latest(9705, {7}, {10}, {20}, 4)->event ==
+                      RegionHandoffJournalEvent::SourceFreezeIntent &&
+                  interrupted_recovery.next_sequence() == 4,
+              "journal preserves valid interrupted prefix for host recovery");
+        interrupted.event = RegionHandoffJournalEvent::SourceFrozen;
+        check(interrupted_recovery.append(interrupted_store, interrupted),
+              "journal can continue valid lifecycle after explicit recovery");
+    }
+
     EntityRegistry registry;
     const auto a = registry.create(EntityType::Player, {3}, {7}, {1.25, 2.5, 3.75});
     const auto b = registry.create(EntityType::Vehicle, {3}, {7}, {-4, 5, 6});

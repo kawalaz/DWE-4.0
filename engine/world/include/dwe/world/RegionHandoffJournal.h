@@ -41,6 +41,18 @@ inline bool valid(const RegionHandoffJournalRecord& r) noexcept {
     if(r.event==RegionHandoffJournalEvent::SnapshotStaged||r.event==RegionHandoffJournalEvent::SourceFreezeIntent||r.event==RegionHandoffJournalEvent::SourceFrozen)return !r.final_delta_sequence;
     return r.final_delta_sequence>=r.snapshot_sequence;
 }
+inline bool progress_consistent(const RegionHandoffJournalRecord& previous,
+                                const RegionHandoffJournalRecord& next) noexcept {
+    // Once a milestone sequence is recorded it is immutable. A final delta
+    // becomes known only when its sealing event is durably journaled.
+    if (previous.snapshot_sequence &&
+        next.snapshot_sequence != previous.snapshot_sequence) return false;
+    if (previous.final_delta_sequence &&
+        next.final_delta_sequence != previous.final_delta_sequence) return false;
+    if (!previous.final_delta_sequence && next.final_delta_sequence &&
+        next.event != RegionHandoffJournalEvent::FinalDeltaSealed) return false;
+    return true;
+}
 inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noexcept {
     using E=RegionHandoffJournalEvent;
     switch(a){
@@ -116,8 +128,7 @@ public:
       auto it=rebuilt.find(k);
       if(it==rebuilt.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
       else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
-              r.snapshot_sequence<it->second.snapshot_sequence||
-              r.final_delta_sequence<it->second.final_delta_sequence)return false;
+              !region_handoff_journal_detail::progress_consistent(it->second,r))return false;
       rebuilt[k]=r;
     }
     latest_=std::move(rebuilt);next_=expected;recovery_required_=false;return true;
@@ -134,8 +145,7 @@ public:
     auto it=latest_.find(k);
     if(it==latest_.end()){if(r.event!=RegionHandoffJournalEvent::Begun)return false;}
     else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
-            r.snapshot_sequence<it->second.snapshot_sequence||
-            r.final_delta_sequence<it->second.final_delta_sequence)return false;
+            !region_handoff_journal_detail::progress_consistent(it->second,r))return false;
     auto bytes=RegionHandoffJournalCodec::encode(r);if(!bytes)return false;
     const auto result=store.append_and_flush(*bytes);
     if(result==RegionHandoffJournalAppendResult::Indeterminate){recovery_required_=true;return false;}
