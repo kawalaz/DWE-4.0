@@ -63,6 +63,67 @@ int main() {
     check(throwing.rejected_enqueues() == 1,
           "queue admission exceptions are contained and counted");
 
+
+    // Control messages must cross to the serialized world thread as immutable work.
+    std::deque<RegionHandoffControlMessageWorldThreadBridge::WorkItem> control_queue;
+    std::vector<RegionHandoffControlMessage> control_handled;
+    RegionHandoffControlMessageWorldThreadBridge control_bridge(
+        [&](RegionHandoffControlMessageWorldThreadBridge::WorkItem work) {
+            control_queue.push_back(std::move(work));
+            return true;
+        },
+        [&](const RegionHandoffControlMessage& event) { control_handled.push_back(event); });
+    RegionHandoffWireMessage control_message;
+    control_message.kind = RegionHandoffMessageKind::Status;
+    control_message.transfer_id = 9010;
+    control_message.sender = {10};
+    control_message.target = {20};
+    control_message.region = {7};
+    control_message.source_epoch = 12;
+    control_message.message_sequence = 4;
+    control_message.payload = {3, 0, 0, 0, 0, 0, 0, 0, 4};
+    const auto dispatch_control = control_bridge.callback();
+    check(dispatch_control(74, {10}, control_message),
+          "control callback accepts message after asynchronous queue admission");
+    check(control_queue.size() == 1 && control_handled.empty(),
+          "control message is not handled inline on dispatcher consumer");
+    if (!control_queue.empty()) {
+        auto work = std::move(control_queue.front());
+        control_queue.pop_front();
+        work();
+    }
+    check(control_handled.size() == 1,
+          "world-thread drain invokes control-message handler exactly once");
+    if (!control_handled.empty()) {
+        const auto& event = control_handled.front();
+        check(event.session == 74 && event.peer == ServerID{10} &&
+              event.message.kind == RegionHandoffMessageKind::Status &&
+              event.message.transfer_id == 9010 &&
+              event.message.region == RegionID{7} &&
+              event.message.source_epoch == 12 &&
+              event.message.message_sequence == 4 &&
+              event.message.payload == control_message.payload,
+              "queued control event preserves authenticated identity and full wire payload");
+    }
+    check(control_bridge.rejected_enqueues() == 0,
+          "accepted control queue admission is not counted as rejected");
+
+    RegionHandoffControlMessageWorldThreadBridge control_rejecting(
+        [](RegionHandoffControlMessageWorldThreadBridge::WorkItem) { return false; },
+        [](const RegionHandoffControlMessage&) {});
+    check(!control_rejecting.callback()(75, {11}, control_message) &&
+          control_rejecting.rejected_enqueues() == 1,
+          "control callback rejects dispatcher admission when world queue is full");
+
+    RegionHandoffControlMessageWorldThreadBridge control_throwing(
+        [](RegionHandoffControlMessageWorldThreadBridge::WorkItem) -> bool {
+            throw std::runtime_error("world queue unavailable");
+        },
+        [](const RegionHandoffControlMessage&) {});
+    check(!control_throwing.callback()(76, {12}, control_message) &&
+          control_throwing.rejected_enqueues() == 1,
+          "control queue exceptions are contained and counted");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff world-thread bridge tests: PASS\n";
     return failures ? 1 : 0;

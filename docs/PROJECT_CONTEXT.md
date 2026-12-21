@@ -1905,3 +1905,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Active ABORT releases transfer reservations and removes transfer state only after the host control callback accepts it. A rejected callback leaves the transfer and quota intact for retry. The accepted ABORT sequence remains as a replay-protection cursor until its normal expiry.
 - Added a unit regression test proving active ABORT reaches only the control callback, releases global/per-peer quota after acceptance, and rejects replay.
 - No local build/test was run. Exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Queue handoff control messages onto the serialized world thread (2026-12-21)
+- Added `RegionHandoffControlMessageWorldThreadBridge`, the control-message counterpart to the existing interruption bridge. It copies the authenticated session/peer identity and complete decoded ACK/NACK/STATUS/ABORT wire message into a host-owned asynchronous world-thread queue.
+- Its callback returns true only when the queue accepts the work item, allowing the dispatcher to retain active transfer state and sequence position when the queue is full or throws. The handler executes later when the host drains the queue on the serialized world thread.
+- The bridge deliberately does not assign meanings to numeric ACK/NACK reason or STATUS phase codes, and does not directly mutate a coordinator. The host handler must validate transfer registration/endpoint role and implement the chosen protocol semantics; ABORT must remain role-aware and must not roll back authority after the fence.
+- Added tests for deferred handling, preservation of complete message identity/payload, queue rejection, and exception containment.
+- No local build/test was run. Exact-head CI is required; no PR/merge; `master` remains untouched.

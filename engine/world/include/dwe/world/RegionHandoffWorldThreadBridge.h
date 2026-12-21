@@ -70,4 +70,56 @@ private:
     std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
 };
 
+
+// Immutable control-plane message copied from the dispatcher consumer to the world thread.
+struct RegionHandoffControlMessage {
+    dwe::core::SessionId session{0};
+    ServerID peer{};
+    RegionHandoffWireMessage message;
+};
+
+// Queues validated ACK/NACK/STATUS/ABORT messages for serialized world-thread handling.
+// The handler must interpret protocol codes explicitly; this bridge does not assign
+// semantics to host-defined ACK/NACK reasons or STATUS phases.
+class RegionHandoffControlMessageWorldThreadBridge {
+public:
+    using WorkItem = std::function<void()>;
+    using EnqueueFn = std::function<bool(WorkItem)>;
+    using HandleFn = std::function<void(const RegionHandoffControlMessage&)>;
+
+    RegionHandoffControlMessageWorldThreadBridge(EnqueueFn enqueue, HandleFn handle)
+        : enqueue_(std::move(enqueue)), handle_(std::move(handle)),
+          rejected_enqueues_(std::make_shared<std::atomic<std::size_t>>(0)) {
+        if (!enqueue_ || !handle_)
+            throw std::invalid_argument("invalid region handoff control-message bridge");
+    }
+
+    RegionHandoffControlPlaneDispatcher::ControlMessageFn callback() const {
+        const auto enqueue = enqueue_;
+        const auto handle = handle_;
+        const auto rejected = rejected_enqueues_;
+        return [enqueue, handle, rejected](
+                   dwe::core::SessionId session, ServerID peer,
+                   const RegionHandoffWireMessage& message) noexcept {
+            const RegionHandoffControlMessage event{session, peer, message};
+            try {
+                if (enqueue([handle, event] { handle(event); })) return true;
+            } catch (...) {
+                // Queue admission failures are reported without escaping into dispatcher.
+            }
+            rejected->fetch_add(1, std::memory_order_relaxed);
+            return false;
+        };
+    }
+
+    std::size_t rejected_enqueues() const noexcept {
+        return rejected_enqueues_->load(std::memory_order_relaxed);
+    }
+
+private:
+    EnqueueFn enqueue_;
+    HandleFn handle_;
+    std::shared_ptr<std::atomic<std::size_t>> rejected_enqueues_;
+};
+
 } // namespace dwe::world
