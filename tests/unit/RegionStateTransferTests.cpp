@@ -449,6 +449,10 @@ int main() {
                          finding.transfer_id == 9400;
               }), "report journal milestone whose snapshot is missing");
 
+        // Restore the observed file before the manifest-mismatch and damaged-file
+        // cases; the missing-snapshot case above intentionally used an empty inventory.
+        inventory.files.push_back({"9400.dwss", RegionSnapshotStoreFileKind::Snapshot,
+                                   9400, payload.size() + 96, true, true});
         auto mismatched_manifest = manifest;
         mismatched_manifest.sequence += 1;
         MemoryRegionSnapshotStore mismatch_store;

@@ -128,15 +128,22 @@ public:
             // or ACCESS_DENIED when a no-replace move races with another
             // publisher. Resolve the outcome from the destination itself,
             // rather than relying on a filesystem-specific error mapping.
-            StoredRegionStateSnapshot raced;
-            if (read_unlocked(transfer_id, raced))
-                return identical(raced, manifest, payload)
-                    ? RegionStateSnapshotStoreWriteResult::Durable
-                    : RegionStateSnapshotStoreWriteResult::NotWritten;
+            // The winning publisher has closed and flushed its temporary file
+            // before the atomic move. Still, retry briefly because some Windows
+            // filesystem/filter-driver combinations can expose the destination
+            // before a concurrent reader can open it.
+            for (int attempt = 0; attempt < 50; ++attempt) {
+                StoredRegionStateSnapshot raced;
+                if (read_unlocked(transfer_id, raced))
+                    return identical(raced, manifest, payload)
+                        ? RegionStateSnapshotStoreWriteResult::Durable
+                        : RegionStateSnapshotStoreWriteResult::NotWritten;
+                Sleep(1);
+            }
 
             const DWORD attributes = GetFileAttributesW(destination.c_str());
             if (attributes != INVALID_FILE_ATTRIBUTES)
-                return RegionStateSnapshotStoreWriteResult::NotWritten;
+                return RegionStateSnapshotStoreWriteResult::Indeterminate;
             return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS
                 ? RegionStateSnapshotStoreWriteResult::NotWritten
                 : RegionStateSnapshotStoreWriteResult::Indeterminate;

@@ -2170,3 +2170,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - CI #1316 exposed that the missing-snapshot test retained the valid snapshot inventory entry while expecting a missing-record finding.
 - Corrected the fixture to clear the inventory before evaluating the journal-only case. The implementation correctly treats an observed verified snapshot as present; no production behavior was changed.
 - CI #1316: the same single assertion failed on Linux GCC, Linux Clang, Linux ASan, and Windows MSVC; both mTLS jobs passed. No local build/test was run. Exact-head CI is required; no PR/merge.
+
+
+### Repair snapshot reconciliation fixtures and Windows publication race handling (2026-12-21)
+- CI #1317 exposed a second fixture error: after clearing the inventory for the missing-snapshot assertion, later manifest-mismatch and damaged-snapshot assertions reused the now-empty vector. The fixture now restores the verified snapshot entry before those independent scenarios, so each assertion tests its intended condition and no out-of-bounds vector access occurs.
+- Windows concurrent identical publication now retries reading the atomically published destination briefly after a failed no-replace move. If the destination exists but remains unreadable, the result is Indeterminate rather than incorrectly claiming NotWritten; readable identical content is Durable and readable conflicting content remains NotWritten.
+- CI #1317: Linux GCC/Clang/ASan and Windows MSVC failed in the same region-state-transfer test executable; both OpenSSL mTLS jobs passed. The Windows job additionally exposed concurrent identical writers returning NotWritten during the publication race. This commit addresses both findings; exact-SHA CI is required. No local build/test was run; no PR/merge and master remains untouched.
