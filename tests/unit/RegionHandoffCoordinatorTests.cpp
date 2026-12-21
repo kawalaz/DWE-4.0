@@ -117,11 +117,22 @@ int main() {
     RegionStateTransferReceiver receiver2({1}, {2}, 2, limits);
     RegionHandoffCoordinator aborted(migration, receiver2);
     check(aborted.begin({7}, {2}, {1}, 2), "begin second handoff");
+    RegionStateSnapshot retry_snapshot{{7}, {2}, 2, 20, {}};
+    auto retry_package = make_region_state_transfer(retry_snapshot, {1}, limits);
+    check(retry_package.has_value(), "create retry snapshot package");
+    check(retry_package && aborted.begin_snapshot(retry_package->manifest),
+          "begin snapshot before abort");
+    check(receiver2.active(), "receiver buffers the in-flight snapshot");
     check(!aborted.abort([] { return false; }), "failed source release remains retryable");
     check(aborted.phase() == RegionHandoffPhase::AbortPendingRelease,
           "abort waits for source release");
+    check(!receiver2.active() && receiver2.received_bytes() == 0,
+          "abort immediately clears buffered snapshot transfer state");
     check(aborted.abort([] { return true; }), "retry source release");
     check(aborted.phase() == RegionHandoffPhase::Aborted, "aborted phase");
+    check(retry_package && receiver2.begin(retry_package->manifest),
+          "receiver accepts a fresh transfer after abort");
+    receiver2.cancel();
     lease = authority.lease({7});
     check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
           "abort preserves current authority and epoch");

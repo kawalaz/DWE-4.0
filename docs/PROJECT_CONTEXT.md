@@ -1831,3 +1831,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a regression proving that a control-only ACK replay is rejected during its retention window and a fresh sequence cursor can be admitted after expiry. This prevents a peer from permanently consuming the bounded sequence table with one-off transfer IDs.
 - CI for exact commit 55756c3 passed on Linux GCC, Linux GCC ASAN, Linux Clang, Windows MSVC, and mTLS OpenSSL on Linux/Windows. Commit 58d97d0 requires its own CI run; no local build/test was run.
 - No PR or merge; master remains untouched.
+
+
+### Cancel buffered snapshot state when a region handoff aborts (2026-12-21)
+- Fixed an abort-path resource/liveness bug: aborting a handoff while its snapshot was still being received previously reset routing and released the source but left the target RegionStateTransferReceiver active with buffered chunks until its transfer timeout.
+- Added an explicit receiver cancellation operation and invoke it when the coordinator successfully transitions the migration directory into AbortPendingRelease. Failed source-unfreeze retries remain idempotent and do not delay receiver cleanup.
+- Added coordinator regression coverage that starts a snapshot, aborts before staging, verifies buffered bytes are released immediately, and proves a fresh transfer can be started without waiting for timeout.
+- No local build/test was run; exact-head CI is required. No PR or merge; master remains untouched.

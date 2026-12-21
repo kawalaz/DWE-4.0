@@ -346,6 +346,10 @@ public:
     void expire(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
         if (active_ && now >= deadline_) reset();
     }
+
+    // Cancel an in-flight transfer when its owning handoff is aborted.
+    // This releases buffered chunks immediately instead of blocking a retry until timeout.
+    void cancel() noexcept { reset(); }
     bool active() const noexcept { return active_; }
     std::size_t received_bytes() const noexcept { return received_bytes_; }
     std::uint64_t last_activated_sequence() const noexcept { return last_activated_sequence_; }

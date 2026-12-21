@@ -154,6 +154,7 @@ public:
         if (phase_ != RegionHandoffPhase::AbortPendingRelease) {
             if (!migration_.abort_migration(region_, source_, source_epoch_))
                 return false;
+            receiver_.cancel();
             phase_ = RegionHandoffPhase::AbortPendingRelease;
         }
         if (!unfreeze()) return false;
