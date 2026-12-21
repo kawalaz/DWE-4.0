@@ -2023,3 +2023,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Legal transition: `SnapshotStaged -> SourceFreezeIntent -> SourceFrozen`; the previous direct `SnapshotStaged -> SourceFrozen` history remains accepted for compatibility with existing journal records.
 - Added a journal test that persists the intent before the completed-freeze milestone.
 - This is schema/test groundwork only: `RegionHandoffCoordinator` is not yet wired to the journal, and no production store adapter or restart replay exists. No local build/test was run.
+
+
+### Correct missing SourceFreezeIntent enum declaration (2026-12-21)
+- Exact-SHA CI for `7855f86` found that the event was referenced by validation and tests but had not actually been declared in `RegionHandoffJournalEvent`; the event-range validator also still capped values at 9.
+- Added the append-only numeric value 10, extended event validation through 10, and allowed both the legacy direct `SnapshotStaged -> SourceFrozen` transition and the new `SnapshotStaged -> SourceFreezeIntent -> SourceFrozen` transition. Intent can also terminate in Aborted or ReconciliationRequired.
+- This is a compile/schema correction only. Coordinator integration and a production durable store remain outstanding. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

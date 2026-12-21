@@ -12,7 +12,8 @@
 namespace dwe::world {
 enum class RegionHandoffJournalEvent : std::uint8_t {
     Begun=1, SnapshotStaged, SourceFrozen, FinalDeltaSealed,
-    AuthorityCommitIntent, AuthorityCommitted, Activated, Aborted, ReconciliationRequired
+    AuthorityCommitIntent, AuthorityCommitted, Activated, Aborted, ReconciliationRequired,
+    SourceFreezeIntent=10
 };
 struct RegionHandoffJournalRecord {
     std::uint64_t sequence{0}, transfer_id{0};
@@ -32,7 +33,7 @@ inline std::uint64_t checksum(std::span<const std::uint8_t> b) noexcept {std::ui
 inline auto key(const RegionHandoffJournalRecord& r){return std::tuple{r.transfer_id,r.region.value,r.source.value,r.target.value,r.source_epoch};}
 inline bool valid(const RegionHandoffJournalRecord& r) noexcept {
     const auto e=static_cast<std::uint8_t>(r.event);
-    if(!r.sequence||!r.transfer_id||!r.region||!r.source||!r.target||r.source==r.target||!r.source_epoch||e<1||e>9)return false;
+    if(!r.sequence||!r.transfer_id||!r.region||!r.source||!r.target||r.source==r.target||!r.source_epoch||e<1||e>10)return false;
     if(r.event==RegionHandoffJournalEvent::Begun)return !r.snapshot_sequence&&!r.final_delta_sequence;
     if(r.event==RegionHandoffJournalEvent::Aborted||r.event==RegionHandoffJournalEvent::ReconciliationRequired)
         return !r.final_delta_sequence||(r.snapshot_sequence&&r.final_delta_sequence>=r.snapshot_sequence);
@@ -44,7 +45,8 @@ inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noe
     using E=RegionHandoffJournalEvent;
     switch(a){
     case E::Begun:return b==E::SnapshotStaged||b==E::Aborted||b==E::ReconciliationRequired;
-    case E::SnapshotStaged:return b==E::SourceFrozen||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::SnapshotStaged:return b==E::SourceFreezeIntent||b==E::SourceFrozen||b==E::Aborted||b==E::ReconciliationRequired;
+    case E::SourceFreezeIntent:return b==E::SourceFrozen||b==E::Aborted||b==E::ReconciliationRequired;
     case E::SourceFrozen:return b==E::FinalDeltaSealed||b==E::Aborted||b==E::ReconciliationRequired;
     case E::FinalDeltaSealed:return b==E::AuthorityCommitIntent||b==E::Aborted||b==E::ReconciliationRequired;
     case E::AuthorityCommitIntent:return b==E::AuthorityCommitted||b==E::ReconciliationRequired;
