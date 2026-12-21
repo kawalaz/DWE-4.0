@@ -869,7 +869,7 @@ int main() {
               "aggregate startup assessment still requires inspection for damaged inventory");
 
         scoped_inventory.files.push_back({"unclassified.bin",
-            RegionSnapshotStoreFileKind::Unknown, 0, 12, true, false});
+            RegionSnapshotStoreFileKind::Other, 0, 12, true, false});
         const auto global_assessment = assess_region_handoff_startup_read_only(
             scoped_inventory, scoped_journal, scoped_snapshots,
             scoped_authority, scoped_directory);
