@@ -47,13 +47,18 @@ struct RegionHandoffStartupRegionConflict {
 
 struct RegionHandoffStartupAssessment {
     RegionSnapshotReconciliationReport snapshot_reconciliation;
+    bool journal_recovery_required{false};
+    RegionHandoffJournalRecoveryIssue journal_recovery_issue{RegionHandoffJournalRecoveryIssue::None};
+    std::size_t journal_failed_record_index{0};
+    std::uint64_t journal_failed_sequence{0};
     std::vector<RegionHandoffStartupTransferAssessment> transfers;
     std::vector<RegionHandoffStartupRegionConflict> conflicting_regions;
 
     bool has_conflicting_transfers() const noexcept { return !conflicting_regions.empty(); }
 
     bool requires_host_inspection() const noexcept {
-        if (!snapshot_reconciliation.consistent() || has_conflicting_transfers()) return true;
+        if (journal_recovery_required || !snapshot_reconciliation.consistent() ||
+            has_conflicting_transfers()) return true;
         return std::any_of(transfers.begin(), transfers.end(),
             [](const RegionHandoffStartupTransferAssessment& transfer) {
                 return !transfer.authority_route_consistent() ||
@@ -74,6 +79,10 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
     const IRegionAuthorityStore& authority,
     const WorldRegionDirectory& directory) {
     RegionHandoffStartupAssessment assessment;
+    assessment.journal_recovery_required = journal.recovery_required();
+    assessment.journal_recovery_issue = journal.recovery_issue();
+    assessment.journal_failed_record_index = journal.failed_record_index();
+    assessment.journal_failed_sequence = journal.failed_sequence();
     assessment.snapshot_reconciliation =
         reconcile_region_snapshots_read_only(inspection, journal, snapshots);
 

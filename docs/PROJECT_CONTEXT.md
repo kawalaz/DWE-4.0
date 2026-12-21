@@ -1,3 +1,10 @@
+### Aggregate startup journal integrity reporting (2026-12-21)
+- Startup assessment now propagates journal recovery-required state, failure classification, first failing record index, and decoded sequence where available.
+- Any unresolved journal recovery failure forces host inspection and makes the aggregate startup assessment inconsistent, even when the journal accepted no records into memory.
+- Added a combined startup assessment test using a checksum-damaged journal record; the report preserves the corruption classification and record index.
+- Behavior remains read-only. No automatic replay, truncation, repair, route update, or authority mutation.
+- CI pending; no local build/test was run.
+
 ### Journal recovery diagnostics (2026-12-21)
 - Added read-only recovery failure classification for store-read failure, corrupt/truncated record, global sequence discontinuity, transfer identity conflict, and invalid event progression.
 - Recovery exposes the first failing 1-based record index and decoded sequence where available; successful recovery clears diagnostics. A valid interrupted prefix remains recoverable and appendable, while a damaged suffix fails closed.

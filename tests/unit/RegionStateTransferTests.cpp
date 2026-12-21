@@ -567,6 +567,35 @@ int main() {
                   RegionHandoffRecoveryDisposition::PreFenceNeedsHostDecision &&
                   startup.requires_host_inspection() && !startup.consistent(),
               "combined startup assessment keeps pre-fence transfer for host decision");
+        // A failed journal recovery must remain visible in the aggregate startup
+        // report even when no transfer records were accepted into memory.
+        MemoryHandoffJournalStore damaged_startup_store;
+        RegionHandoffJournalRecord damaged_begin;
+        damaged_begin.transfer_id = 9450;
+        damaged_begin.region = {7};
+        damaged_begin.source = {10};
+        damaged_begin.target = {20};
+        damaged_begin.source_epoch = 4;
+        RegionHandoffJournal damaged_seed;
+        check(damaged_seed.append(damaged_startup_store, damaged_begin),
+              "seed journal record for startup integrity diagnostic");
+        damaged_startup_store.records.front().back() ^= 0x01;
+        RegionHandoffJournal damaged_startup_journal;
+        check(!damaged_startup_journal.recover(damaged_startup_store) &&
+                  damaged_startup_journal.recovery_issue() ==
+                      RegionHandoffJournalRecoveryIssue::CorruptRecord,
+              "recover damaged startup journal into fail-closed diagnostic state");
+        const auto damaged_startup = assess_region_handoff_startup_read_only(
+            inventory, damaged_startup_journal, reconciliation_store,
+            startup_authority, startup_directory);
+        check(damaged_startup.journal_recovery_required &&
+                  damaged_startup.journal_recovery_issue ==
+                      RegionHandoffJournalRecoveryIssue::CorruptRecord &&
+                  damaged_startup.journal_failed_record_index == 1 &&
+                  damaged_startup.requires_host_inspection() &&
+                  !damaged_startup.consistent(),
+              "aggregate startup assessment exposes journal integrity failure");
+
         // Lease and local route are separate observations. A newer target-owned
         // route must not be silently treated as matching the still source-owned lease.
         WorldRegionDirectory divergent_directory;
