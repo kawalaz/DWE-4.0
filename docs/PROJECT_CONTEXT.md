@@ -2290,3 +2290,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Every entry for a duplicated identity is excluded from manifest reconciliation; one transfer-scoped `StoreEntryNeedsReview` finding is emitted and the ID is still counted as observed, avoiding a misleading additional missing-snapshot finding.
 - Added a regression proving that the reconciliation report and combined startup assessment both reject the duplicate identity and require host inspection. No file is selected, adopted, repaired, or deleted.
 - No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve directory-iteration failures during snapshot inventory scans (2026-12-21)
+- Corrected the snapshot inventory loop to check the error code immediately after advancing the filesystem directory iterator. Some standard-library implementations can move the iterator to its end state when increment reports an error; checking only at the start of the next loop iteration could therefore mistake a partial inventory for a complete scan.
+- A failed advance now reliably throws into the existing inspection error path, producing `Unreadable` rather than a potentially incomplete `Healthy` or `NeedsReconciliation` report. The scan remains read-only.
+- No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

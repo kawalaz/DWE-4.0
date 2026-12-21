@@ -217,8 +217,7 @@ public:
         std::error_code ec;
         std::filesystem::directory_iterator it(directory_, ec), end;
         if (ec) throw std::system_error(ec, "cannot scan snapshot store directory");
-        for (; it != end; it.increment(ec)) {
-            if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
+        while (it != end) {
             RegionSnapshotStoreFileInfo info;
             info.filename = it->path().filename().string();
             const auto status = it->symlink_status(ec);
@@ -262,6 +261,11 @@ public:
                 }
             }
             entries.push_back(std::move(info));
+
+            // increment(ec) may set the iterator to end on failure. Check the
+            // error immediately, before the loop condition can hide a partial scan.
+            it.increment(ec);
+            if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
         }
         return entries;
     }
