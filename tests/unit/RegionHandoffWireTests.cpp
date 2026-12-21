@@ -91,6 +91,26 @@ int main() {
     abort.payload = {1};
     check(RegionHandoffWireCodec::encode(abort).has_value(), "accept fixed-width abort reason");
 
+    const auto ack_payload = RegionHandoffControlPayloadCodec::encode_sequence_reason(42, 3);
+    const auto decoded_ack = RegionHandoffControlPayloadCodec::decode_sequence_reason(ack_payload);
+    check(decoded_ack && decoded_ack->sequence == 42 && decoded_ack->reason == 3,
+          "typed ACK/NACK payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_sequence_reason(std::vector<std::uint8_t>{0,0}),
+          "typed ACK/NACK decoder rejects truncated payload");
+    check(RegionHandoffControlPayloadCodec::encode_sequence_reason(0, 0).empty(),
+          "typed ACK/NACK encoder rejects zero sequence");
+    const auto status_payload = RegionHandoffControlPayloadCodec::encode_status(6, 77);
+    const auto decoded_status = RegionHandoffControlPayloadCodec::decode_status(status_payload);
+    check(decoded_status && decoded_status->phase == 6 && decoded_status->last_sequence == 77,
+          "typed STATUS payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_status(std::vector<std::uint8_t>{11,0,0,0,0,0,0,0,1}),
+          "typed STATUS decoder rejects unknown phase");
+    const auto abort_payload = RegionHandoffControlPayloadCodec::encode_abort(2);
+    const auto decoded_abort = RegionHandoffControlPayloadCodec::decode_abort(abort_payload);
+    check(decoded_abort && decoded_abort->reason == 2, "typed ABORT payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_abort(std::vector<std::uint8_t>{8}),
+          "typed ABORT decoder rejects unknown reason");
+
     auto invalid_identity = manifest;
     invalid_identity.target = invalid_identity.sender;
     check(!RegionHandoffWireCodec::encode(invalid_identity), "reject self-directed peer frame");

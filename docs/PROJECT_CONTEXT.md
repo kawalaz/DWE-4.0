@@ -1882,3 +1882,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `unregister_coordinator()` so the serialized world-thread owner can remove every non-owning registry entry before destroying a coordinator. The registry still does not own coordinators; callers must honor this lifecycle contract.
 - Added regression coverage for outbound peer identity, rejection of unrelated peers, and removal of coordinator entries before reuse/destruction.
 - This improves registry-level bidirectional identity handling but does not yet implement complete bidirectional ACK/NACK/ABORT orchestration or durable transfer recovery. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Typed handoff control payload codec (2026-12-21)
+- Added typed payload structures and encode/decode helpers for ACK/NACK sequence+reason, STATUS phase+last-sequence, and ABORT reason.
+- Host-side control callbacks can now parse protocol payloads without duplicating raw byte offsets or big-endian decoding. Numeric phase/reason codes remain explicitly host-defined and bounded by existing wire validation.
+- Added round-trip and malformed/unknown-code regression tests.
+- This is protocol parsing support, not a claim that remote control messages automatically drive coordinator callbacks; orchestration remains a host integration responsibility.
+- Exact-head CI is required; no local build/test was run. No PR/merge; master remains untouched.
