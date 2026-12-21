@@ -153,6 +153,10 @@ if(DWE_WITH_MTLS)
     target_link_libraries(dwe_region_handoff_control_plane_dispatcher_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_region_handoff_control_plane_dispatcher_tests COMMAND dwe_region_handoff_control_plane_dispatcher_tests)
 
+    add_executable(dwe_region_handoff_world_thread_bridge_tests tests/unit/RegionHandoffWorldThreadBridgeTests.cpp)
+    target_link_libraries(dwe_region_handoff_world_thread_bridge_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_region_handoff_world_thread_bridge_tests COMMAND dwe_region_handoff_world_thread_bridge_tests)
+
     add_executable(dwe_player_reconnect_control_plane_dispatcher_tests tests/unit/PlayerReconnectControlPlaneDispatcherTests.cpp)
     target_link_libraries(dwe_player_reconnect_control_plane_dispatcher_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_player_reconnect_control_plane_dispatcher_tests COMMAND dwe_player_reconnect_control_plane_dispatcher_tests)
