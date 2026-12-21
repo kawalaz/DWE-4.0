@@ -2264,3 +2264,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added lifecycle tests for a complete valid transfer, repeated events, changed snapshot sequence, changed final-delta sequence, conflicting terminal events, and recovery from an interrupted but valid journal prefix.
 - Recovery remains validation-only: a valid interrupted prefix is exposed as the latest known state for host inspection; no callbacks, authority mutations, or automatic replay are performed.
 - Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Scope startup snapshot evidence to the affected transfer (2026-12-21)
+- Per-transfer startup assessment no longer treats every NeedsReconciliation inventory as proof that every transfer snapshot is inconsistent. A nonzero finding is attributed to its matching transfer; unrelated transfers retain clean snapshot evidence when the inventory was successfully observed.
+- Store-wide failures remain fail-closed: unreadable inventory and findings with transfer ID zero invalidate per-transfer snapshot evidence globally. The aggregate assessment still requires host inspection whenever reconciliation is not clean.
+- Added a two-transfer regression with one damaged snapshot and one verified snapshot, plus a store-wide unknown-entry case proving zero-ID findings taint all transfers.
+- The assessment remains read-only; no replay, repair, route publication, or authority mutation is performed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

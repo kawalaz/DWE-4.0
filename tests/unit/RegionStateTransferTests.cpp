@@ -803,6 +803,81 @@ int main() {
               "read-only reconciliation leaves durable snapshot records unchanged");
     }
 
+    // A recoverable inventory with one damaged transfer must not taint
+    // snapshot evidence for unrelated transfers. Store-wide findings still taint all.
+    {
+        MemoryHandoffJournalStore scoped_journal_store;
+        RegionHandoffJournal scoped_journal;
+        auto damaged_transfer = make_record(9800);
+        check(scoped_journal.append(scoped_journal_store, damaged_transfer),
+              "seed transfer with damaged snapshot evidence");
+        damaged_transfer.event = RegionHandoffJournalEvent::SnapshotStaged;
+        damaged_transfer.snapshot_sequence = next_package->manifest.sequence;
+        check(scoped_journal.append(scoped_journal_store, damaged_transfer),
+              "record damaged transfer snapshot milestone");
+
+        auto healthy_transfer = make_record(9801);
+        healthy_transfer.region = {8};
+        check(scoped_journal.append(scoped_journal_store, healthy_transfer),
+              "seed unrelated transfer with healthy snapshot evidence");
+        healthy_transfer.event = RegionHandoffJournalEvent::SnapshotStaged;
+        healthy_transfer.snapshot_sequence = next_package->manifest.sequence;
+        check(scoped_journal.append(scoped_journal_store, healthy_transfer),
+              "record unrelated transfer snapshot milestone");
+
+        MemoryRegionSnapshotStore scoped_snapshots;
+        const auto& scoped_payload = snapshot_store.records.at(9001).payload;
+        check(scoped_snapshots.write(9800, next_package->manifest, scoped_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "seed durable snapshot before simulating damaged inventory");
+        auto healthy_manifest = next_package->manifest;
+        healthy_manifest.region = {8};
+        check(scoped_snapshots.write(9801, healthy_manifest, scoped_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "seed unrelated healthy durable snapshot");
+
+        RegionSnapshotStoreInspection scoped_inventory;
+        scoped_inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
+        scoped_inventory.files.push_back({"9800.dwss", RegionSnapshotStoreFileKind::Snapshot,
+                                          9800, scoped_payload.size() + 96, true, false});
+        scoped_inventory.files.push_back({"9801.dwss", RegionSnapshotStoreFileKind::Snapshot,
+                                          9801, scoped_payload.size() + 96, true, true});
+        RegionAuthority scoped_authority;
+        WorldRegionDirectory scoped_directory;
+        const auto scoped_assessment = assess_region_handoff_startup_read_only(
+            scoped_inventory, scoped_journal, scoped_snapshots,
+            scoped_authority, scoped_directory);
+        const auto damaged = std::find_if(scoped_assessment.transfers.begin(),
+            scoped_assessment.transfers.end(), [](const auto& transfer) {
+                return transfer.record.transfer_id == 9800;
+            });
+        const auto healthy = std::find_if(scoped_assessment.transfers.begin(),
+            scoped_assessment.transfers.end(), [](const auto& transfer) {
+                return transfer.record.transfer_id == 9801;
+            });
+        check(damaged != scoped_assessment.transfers.end() &&
+                  !damaged->snapshot_evidence_consistent &&
+                  damaged->snapshot_findings.size() == 1 &&
+                  damaged->snapshot_findings.front().transfer_id == 9800,
+              "attribute damaged snapshot evidence only to its transfer");
+        check(healthy != scoped_assessment.transfers.end() &&
+                  healthy->snapshot_evidence_consistent &&
+                  healthy->snapshot_findings.empty(),
+              "preserve unrelated transfer snapshot evidence in a recoverable inventory");
+        check(!scoped_assessment.snapshot_reconciliation.consistent() &&
+                  scoped_assessment.requires_host_inspection(),
+              "aggregate startup assessment still requires inspection for damaged inventory");
+
+        scoped_inventory.files.push_back({"unclassified.bin",
+            RegionSnapshotStoreFileKind::Unknown, 0, 12, true, false});
+        const auto global_assessment = assess_region_handoff_startup_read_only(
+            scoped_inventory, scoped_journal, scoped_snapshots,
+            scoped_authority, scoped_directory);
+        check(std::all_of(global_assessment.transfers.begin(), global_assessment.transfers.end(),
+                  [](const auto& transfer) { return !transfer.snapshot_evidence_consistent; }),
+              "store-wide zero-ID finding taints every transfer snapshot assessment");
+    }
+
     RegionStateTransferLimits tiny = limits;
     tiny.max_entities = 1;
     check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce entity count cap");

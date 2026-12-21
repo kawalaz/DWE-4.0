@@ -113,12 +113,17 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
         const bool lease_route_disagreement = lease && route &&
             (lease->owner != route->owner || lease->epoch != route->epoch);
 
+        const bool snapshot_observation_available =
+            inspection.health != RegionSnapshotStoreHealth::Unreadable &&
+            (inspection.health == RegionSnapshotStoreHealth::Healthy ||
+             !assessment.snapshot_reconciliation.findings.empty());
         const bool snapshot_evidence_consistent =
-            inspection.health == RegionSnapshotStoreHealth::Healthy &&
+            snapshot_observation_available &&
             std::none_of(assessment.snapshot_reconciliation.findings.begin(),
                          assessment.snapshot_reconciliation.findings.end(),
                 [&](const RegionSnapshotReconciliationFinding& finding) {
-                    // A zero transfer ID denotes a store-wide observation failure.
+                    // A zero transfer ID denotes a store-wide observation failure;
+                    // a nonzero ID limits the finding to that transfer.
                     return finding.transfer_id == 0 || finding.transfer_id == record.transfer_id;
                 });
 
