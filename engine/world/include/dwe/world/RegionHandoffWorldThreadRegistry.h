@@ -58,6 +58,10 @@ public:
         return RegionHandoffInterruptionHandleResult::NotAbortable;
     }
     // Call before a coordinator is destroyed to prevent dangling non-owning entries.
+    bool unregister_transfer(dwe::core::SessionId session, std::uint64_t transfer_id) noexcept {
+        return entries_.erase(Key{session, transfer_id}) != 0;
+    }
+
     std::size_t unregister_coordinator(const RegionHandoffCoordinator& coordinator) noexcept {
         std::size_t removed = 0;
         for (auto it = entries_.begin(); it != entries_.end();) {
@@ -120,9 +124,11 @@ public:
         AbortFn abort;
     };
 
-    explicit RegionHandoffControlMessageRegistry(ServerID local_server)
-        : local_server_(local_server) {
-        if (!local_server_) throw std::invalid_argument("invalid local handoff server");
+    explicit RegionHandoffControlMessageRegistry(ServerID local_server,
+                                                  std::size_t max_entries = 4096)
+        : local_server_(local_server), max_entries_(max_entries) {
+        if (!local_server_ || max_entries_ == 0)
+            throw std::invalid_argument("invalid local handoff control registry configuration");
     }
 
     bool register_transfer(dwe::core::SessionId session, ServerID peer,
@@ -138,7 +144,9 @@ public:
             peer != expected_peer || local_server_ != expected_local ||
             !coordinator.region() || coordinator.source_epoch() == 0)
             return false;
-        return entries_.emplace(Key{session, transfer_id},
+        const Key key{session, transfer_id};
+        if (entries_.contains(key) || entries_.size() >= max_entries_) return false;
+        return entries_.emplace(key,
             Entry{peer, remote_role, coordinator.region(), coordinator.source_epoch(),
                   &coordinator, 0}).second;
     }
@@ -223,6 +231,7 @@ private:
         std::uint64_t last_message_sequence{0};
     };
     ServerID local_server_{};
+    std::size_t max_entries_{4096};
     std::map<Key, Entry> entries_;
 };
 

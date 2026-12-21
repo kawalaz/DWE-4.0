@@ -80,6 +80,17 @@ int main() {
     check(control_coordinator.begin({8}, {1}, {2}, 5),
           "begin isolated coordinator for control routing");
     RegionHandoffControlMessageRegistry control_registry({2});
+    RegionHandoffControlMessageRegistry bounded_control_registry({2}, 1);
+    check(bounded_control_registry.register_transfer(71, {1}, 9191, control_coordinator,
+          RegionHandoffRemoteRole::Source), "register first entry in bounded control registry");
+    check(!bounded_control_registry.register_transfer(71, {1}, 9192, control_coordinator,
+          RegionHandoffRemoteRole::Source) && bounded_control_registry.size() == 1,
+          "reject registration when control registry capacity is exhausted");
+    check(bounded_control_registry.unregister_transfer(71, 9191) &&
+          !bounded_control_registry.unregister_transfer(71, 9191),
+          "unregister one transfer idempotently");
+    check(bounded_control_registry.register_transfer(71, {1}, 9192, control_coordinator,
+          RegionHandoffRemoteRole::Source), "released registry capacity can be reused");
     check(control_registry.register_transfer(71, {1}, 9101, control_coordinator,
           RegionHandoffRemoteRole::Source),
           "register inbound control route from authenticated source");

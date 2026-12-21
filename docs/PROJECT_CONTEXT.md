@@ -1929,6 +1929,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Updated unit handlers to assert the expected source role for all four message kinds. Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
 
 
+### Bound world-thread control registry registrations (2026-12-21)
+- Added a configurable maximum entry count to RegionHandoffControlMessageRegistry (default 4096). New registrations are rejected at capacity; duplicate keys remain rejected without consuming capacity.
+- Added unregister_transfer(session, transfer_id) so the host can release one completed/aborted transfer registration without unregistering every transfer owned by the same coordinator.
+- Added unit coverage for capacity rejection, per-transfer removal, idempotent removal, and capacity reuse. Coordinator-wide unregister remains available for teardown.
+- No local build/test was run. Exact-head CI is required; no PR/merge; master remains untouched.
+
 ### Enforce per-transfer control-message replay sequence in world-thread registry (2026-12-21)
 - The world-thread control registry now tracks the last successfully dispatched wire message sequence per authenticated session/transfer registration.
 - Zero, duplicate, and out-of-order message sequences are rejected as `Replay`. The cursor advances only after the selected host callback accepts the message; missing/rejecting handlers do not consume the sequence, so handler retry remains possible.
