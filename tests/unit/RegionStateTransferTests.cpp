@@ -466,6 +466,46 @@ int main() {
                   reconciliation_store.records.size() == 1,
               "combined startup assessment does not mutate lease route or snapshot store");
 
+        // Multiple unresolved transfers for one region are a cross-transfer
+        // conflict even when their individual observations appear plausible.
+        MemoryHandoffJournalStore conflict_journal_store;
+        RegionHandoffJournal conflict_journal;
+        RegionHandoffJournalRecord first_pending;
+        first_pending.transfer_id = 9600;
+        first_pending.region = {7};
+        first_pending.source = {10};
+        first_pending.target = {20};
+        first_pending.source_epoch = 4;
+        check(conflict_journal.append(conflict_journal_store, first_pending),
+              "seed first pending transfer for conflict assessment");
+        auto second_pending = first_pending;
+        second_pending.transfer_id = 9601;
+        second_pending.target = {30};
+        check(conflict_journal.append(conflict_journal_store, second_pending),
+              "seed second pending transfer for same region");
+        WorldRegionDirectory conflict_directory;
+        check(conflict_directory.register_server({10}), "register conflict source");
+        check(conflict_directory.register_server({20}), "register conflict target one");
+        check(conflict_directory.register_server({30}), "register conflict target two");
+        check(conflict_directory.reconcile_authority({7}, {10}, 4),
+              "seed conflict assessment route");
+        const auto conflict_assessment = assess_region_handoff_startup_read_only(
+            inventory, conflict_journal, reconciliation_store,
+            startup_authority, conflict_directory);
+        check(conflict_assessment.transfers.size() == 2 &&
+                  conflict_assessment.conflicting_regions.size() == 1 &&
+                  conflict_assessment.conflicting_regions.front().region == RegionID{7} &&
+                  conflict_assessment.conflicting_regions.front().transfer_ids.size() == 2,
+              "startup assessment groups multiple unresolved transfers for one region");
+        check(conflict_assessment.has_conflicting_transfers() &&
+                  conflict_assessment.requires_host_inspection() &&
+                  !conflict_assessment.consistent(),
+              "cross-transfer region conflict requires host inspection");
+        const auto conflict_route = conflict_directory.lookup({7});
+        check(conflict_route && conflict_route->owner == ServerID{10} &&
+                  conflict_route->epoch == 4 && conflict_route->status == RegionRouteStatus::Active,
+              "cross-transfer conflict assessment does not mutate routing");
+
         inventory.files.push_back({"9500.dwss", RegionSnapshotStoreFileKind::Snapshot,
                                    9500, payload.size() + 96, true, true});
         report = reconcile_region_snapshots_read_only(inventory, journal, reconciliation_store);

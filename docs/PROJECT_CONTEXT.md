@@ -2184,3 +2184,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The aggregate requests host inspection whenever snapshot reconciliation is not clean or any transfer is non-terminal. Only journal-consistent terminal Aborted/Activated histories with clean snapshot inventory produce a consistent aggregate; this is diagnostic only and never authorizes automatic replay, route repair, authority transfer, or target activation.
 - Added a regression covering a matching durable snapshot with a source-owned migrating route at the journaled epoch. It verifies the pre-fence disposition, clean snapshot evidence, and non-mutation of authority, routing, and snapshot storage.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Detect concurrent unresolved handoffs for the same region during startup (2026-12-21)
+- Extended the read-only startup assessment to group non-terminal latest journal records by region and report regions with more than one unresolved transfer, including their transfer IDs.
+- Terminal Aborted/Activated records are excluded so a valid later sequential migration is not mistaken for an active conflict.
+- A cross-transfer conflict forces host inspection even if each individual transfer's lease/route assessment appears plausible. The assessment does not choose a winner, mutate authority/routing, replay callbacks, or touch snapshots.
+- Added a regression with two distinct pending transfer IDs targeting the same region; it verifies conflict grouping and non-mutation of the route.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
