@@ -226,6 +226,43 @@ int main() {
     commit_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
     check(commit_record && commit_record->event == RegionHandoffJournalEvent::Activated,
           "activation milestone persisted");
+    check(!journal_handoff.abort([] { return true; }), "journal handoff cannot abort after authority commit");
+
+    // Abort intent must be durable before directory rollback and source release.
+    RegionAuthority abort_authority;
+    WorldRegionDirectory abort_directory;
+    RegionMigrationCoordinator abort_migration(abort_authority, abort_directory);
+    check(abort_directory.register_server({21}), "register abort source");
+    check(abort_directory.register_server({22}), "register abort target");
+    check(abort_migration.assign_region({27}, {21}), "assign abort source");
+    RegionStateTransferReceiver abort_receiver({22}, {21}, 1, limits);
+    MemoryJournalStore abort_store;
+    RegionHandoffJournal abort_journal;
+    RegionHandoffCoordinator abort_handoff(abort_migration, abort_receiver, abort_journal, abort_store, 27001);
+    check(abort_handoff.begin({27}, {21}, {22}, 1), "begin abort-journal handoff");
+    RegionStateSnapshot abort_snapshot{{27}, {21}, 1, 80, {}};
+    auto abort_package = make_region_state_transfer(abort_snapshot, {22}, limits);
+    check(abort_package && abort_handoff.begin_snapshot(abort_package->manifest), "begin abort-journal snapshot");
+    if (abort_package) {
+        for (std::size_t i = 0; i < abort_package->chunks.size(); ++i)
+            abort_handoff.accept_snapshot_chunk(i, abort_package->chunks[i]);
+    }
+    check(abort_handoff.stage_snapshot([](const RegionStateSnapshot&) { return true; }), "stage abort-journal snapshot");
+    check(abort_handoff.freeze_source([] { return true; }), "freeze abort-journal source");
+    check(!abort_handoff.abort([] { return false; }), "failed source release remains retryable after intent");
+    RegionHandoffJournal abort_recovered;
+    check(abort_recovered.recover(abort_store), "recover abort intent before source release completes");
+    auto abort_record = abort_recovered.latest(27001, {27}, {21}, {22}, 1);
+    check(abort_record && abort_record->event == RegionHandoffJournalEvent::AbortIntent,
+          "abort intent persisted before release callback");
+    auto abort_route = abort_migration.lookup({27});
+    check(abort_route && abort_route->status == RegionRouteStatus::Active && abort_route->owner == ServerID{21},
+          "abort restores source route before release retry");
+    check(abort_handoff.abort([] { return true; }), "retry source release and finish journaled abort");
+    check(abort_recovered.recover(abort_store), "recover completed abort journal");
+    abort_record = abort_recovered.latest(27001, {27}, {21}, {22}, 1);
+    check(abort_record && abort_record->event == RegionHandoffJournalEvent::Aborted,
+          "completed abort milestone persisted");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";

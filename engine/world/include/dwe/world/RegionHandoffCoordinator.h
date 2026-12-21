@@ -169,8 +169,13 @@ public:
                 return false;
             }
             if (!migration_.commit_migration(region_, source_, target_, source_epoch_)) {
-                if (journal_) (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
-                journal_failed_ = true;
+                // The legacy, non-journal path preserves retry on definite preflight failures
+                // (for example, an offline target). Journal mode treats the result as
+                // potentially ambiguous because authority may have moved before route publish.
+                if (journal_) {
+                    (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
+                    journal_failed_ = true;
+                }
                 return false;
             }
             phase_ = RegionHandoffPhase::AuthorityCommitted;
@@ -212,21 +217,46 @@ public:
         return true;
     }
 
-    // Valid only before authority fencing. Unfreeze must be idempotent because the
-    // directory abort can be retried if the control-plane state changed unexpectedly.
+    // Valid only before authority fencing. AbortIntent is durable before directory
+    // rollback or source release. A false unfreeze result must be a no-op (or safely
+    // idempotent); exceptions are ambiguous and require host reconciliation.
     bool abort(const SourceFn& unfreeze) {
+        if (journal_failed_) return false;
         if (phase_ == RegionHandoffPhase::Aborted) return true;
         if (phase_ == RegionHandoffPhase::AuthorityCommitted ||
             phase_ == RegionHandoffPhase::Activated ||
             phase_ == RegionHandoffPhase::Idle || !unfreeze)
             return false;
         if (phase_ != RegionHandoffPhase::AbortPendingRelease) {
-            if (!migration_.abort_migration(region_, source_, source_epoch_))
+            if (journal_ && !abort_intent_recorded_) {
+                if (!append_journal(RegionHandoffJournalEvent::AbortIntent, final_delta_sequence_)) {
+                    journal_failed_ = true;
+                    return false;
+                }
+                abort_intent_recorded_ = true;
+            }
+            if (!migration_.abort_migration(region_, source_, source_epoch_)) {
+                if (journal_) {
+                    (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
+                    journal_failed_ = true;
+                }
                 return false;
+            }
             receiver_.cancel();
             phase_ = RegionHandoffPhase::AbortPendingRelease;
         }
-        if (!unfreeze()) return false;
+        bool released = false;
+        try { released = unfreeze(); }
+        catch (...) {
+            if (journal_) (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
+            journal_failed_ = true;
+            return false;
+        }
+        if (!released) return false;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::Aborted, final_delta_sequence_)) {
+            journal_failed_ = true;
+            return false;
+        }
         phase_ = RegionHandoffPhase::Aborted;
         return true;
     }
@@ -270,6 +300,7 @@ private:
     IRegionHandoffJournalStore* journal_store_{nullptr};
     std::uint64_t transfer_id_{0};
     bool source_freeze_intent_recorded_{false};
+    bool abort_intent_recorded_{false};
     bool journal_failed_{false};
 };
 
