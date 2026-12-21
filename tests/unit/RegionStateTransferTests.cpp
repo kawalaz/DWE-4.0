@@ -808,7 +808,16 @@ int main() {
     {
         MemoryHandoffJournalStore scoped_journal_store;
         RegionHandoffJournal scoped_journal;
-        auto damaged_transfer = make_record(9800);
+        const auto make_scoped_record = [](std::uint64_t id) {
+            RegionHandoffJournalRecord record;
+            record.transfer_id = id;
+            record.region = {7};
+            record.source = {10};
+            record.target = {20};
+            record.source_epoch = 4;
+            return record;
+        };
+        auto damaged_transfer = make_scoped_record(9800);
         check(scoped_journal.append(scoped_journal_store, damaged_transfer),
               "seed transfer with damaged snapshot evidence");
         damaged_transfer.event = RegionHandoffJournalEvent::SnapshotStaged;
@@ -816,7 +825,7 @@ int main() {
         check(scoped_journal.append(scoped_journal_store, damaged_transfer),
               "record damaged transfer snapshot milestone");
 
-        auto healthy_transfer = make_record(9801);
+        auto healthy_transfer = make_scoped_record(9801);
         healthy_transfer.region = {8};
         check(scoped_journal.append(scoped_journal_store, healthy_transfer),
               "seed unrelated transfer with healthy snapshot evidence");
