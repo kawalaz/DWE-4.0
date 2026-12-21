@@ -8,7 +8,10 @@ using namespace dwe::world;
 class MemoryJournalStore final : public IRegionHandoffJournalStore {
 public:
     RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> bytes) override {
-        if (result == RegionHandoffJournalAppendResult::NotWritten) return result;
+        ++append_calls;
+        if (append_calls == fail_on_append_call ||
+            result == RegionHandoffJournalAppendResult::NotWritten)
+            return RegionHandoffJournalAppendResult::NotWritten;
         records.emplace_back(bytes.begin(), bytes.end());
         return result;
     }
@@ -19,6 +22,8 @@ public:
     }
     std::vector<std::vector<std::uint8_t>> records;
     RegionHandoffJournalAppendResult result{RegionHandoffJournalAppendResult::Durable};
+    std::size_t append_calls{0};
+    std::size_t fail_on_append_call{0};
     bool read_ok{true};
 };
 
@@ -303,6 +308,34 @@ int main() {
     abort_record = abort_recovered.latest(27001, {27}, {21}, {22}, 1);
     check(abort_record && abort_record->event == RegionHandoffJournalEvent::Aborted,
           "completed abort milestone persisted");
+
+
+    // If migration preflight fails after Begun was persisted, failure to persist
+    // the terminal Aborted record poisons this coordinator instead of permitting reuse.
+    RegionAuthority begin_failure_authority;
+    WorldRegionDirectory begin_failure_directory;
+    RegionMigrationCoordinator begin_failure_migration(begin_failure_authority, begin_failure_directory);
+    check(begin_failure_directory.register_server({41}), "register begin-failure source");
+    check(begin_failure_directory.register_server({42}), "register begin-failure target");
+    check(begin_failure_migration.assign_region({47}, {41}), "assign begin-failure source");
+    check(begin_failure_directory.set_server_availability({42}, ServerAvailability::Offline),
+          "take begin-failure target offline");
+    RegionStateTransferReceiver begin_failure_receiver({42}, {41}, 1, limits);
+    MemoryJournalStore begin_failure_store;
+    begin_failure_store.fail_on_append_call = 2; // Begun succeeds; Aborted is definitely not written.
+    RegionHandoffJournal begin_failure_journal;
+    RegionHandoffCoordinator begin_failure_handoff(begin_failure_migration, begin_failure_receiver,
+        begin_failure_journal, begin_failure_store, 47001);
+    check(!begin_failure_handoff.begin({47}, {41}, {42}, 1),
+          "offline target fails migration preflight");
+    check(!begin_failure_handoff.begin({47}, {41}, {42}, 1),
+          "failed terminal journal append blocks coordinator reuse");
+    RegionHandoffJournal begin_failure_recovered;
+    check(begin_failure_recovered.recover(begin_failure_store),
+          "durable Begun tail remains readable for host reconciliation");
+    auto begin_failure_record = begin_failure_recovered.latest(47001, {47}, {41}, {42}, 1);
+    check(begin_failure_record && begin_failure_record->event == RegionHandoffJournalEvent::Begun,
+          "failed Aborted append does not fabricate a terminal journal record");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";

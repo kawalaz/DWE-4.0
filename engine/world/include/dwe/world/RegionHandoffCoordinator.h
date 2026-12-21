@@ -53,7 +53,10 @@ public:
             return false;
         }
         if (!migration_.begin_migration(region, source, target, source_epoch)) {
-            if (journal_) (void)append_journal(RegionHandoffJournalEvent::Aborted);
+            // The migration preflight did not start. Close the durable Begun record;
+            // if that close cannot be confirmed, this coordinator must not be reused.
+            if (journal_ && !append_journal(RegionHandoffJournalEvent::Aborted))
+                journal_failed_ = true;
             return false;
         }
         phase_ = RegionHandoffPhase::Preparing;
