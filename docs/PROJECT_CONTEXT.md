@@ -2296,3 +2296,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Corrected the snapshot inventory loop to check the error code immediately after advancing the filesystem directory iterator. Some standard-library implementations can move the iterator to its end state when increment reports an error; checking only at the start of the next loop iteration could therefore mistake a partial inventory for a complete scan.
 - A failed advance now reliably throws into the existing inspection error path, producing `Unreadable` rather than a potentially incomplete `Healthy` or `NeedsReconciliation` report. The scan remains read-only.
 - No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Advance snapshot inventory scans past non-regular entries (2026-12-21)
+- Fixed a non-terminating scan path: when the snapshot directory contained a directory or another non-regular entry, `scan_files()` recorded it and continued without advancing the directory iterator. The same entry could therefore be processed forever.
+- Non-regular entries are still preserved as `Other` findings, but the iterator is now advanced and its error checked before continuing. Startup inspection can complete and classify the store as `NeedsReconciliation` instead of hanging.
+- Added a filesystem regression that creates a nested directory alongside snapshot records and verifies that the inventory reports it as an unclassified non-regular entry.
+- No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

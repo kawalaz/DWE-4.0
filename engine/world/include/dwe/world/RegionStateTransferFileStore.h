@@ -229,6 +229,11 @@ public:
             }
             if (!info.regular_file) {
                 entries.push_back(std::move(info));
+                // Even non-regular entries must advance the iterator. Continuing
+                // without incrementing would repeatedly report the same directory
+                // or symlink and prevent startup inspection from completing.
+                it.increment(ec);
+                if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
                 continue;
             }
 

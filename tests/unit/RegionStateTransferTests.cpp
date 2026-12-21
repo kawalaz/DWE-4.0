@@ -483,6 +483,8 @@ int main() {
             std::ofstream malformed(store_dir / "9201.dwss", std::ios::binary);
             malformed << "partial record";
         }
+        check(std::filesystem::create_directory(store_dir / "nested-directory"),
+              "create non-regular snapshot inventory entry");
         const auto inventory = reopened_store.scan_files();
         const auto has_entry = [&](const std::string& filename,
                                    RegionSnapshotStoreFileKind kind,
@@ -502,6 +504,8 @@ int main() {
               "diagnostic scan inventories interrupted temporary files");
         check(has_entry("operator-notes.txt", RegionSnapshotStoreFileKind::Other, false),
               "diagnostic scan leaves unrelated files identifiable");
+        check(has_entry("nested-directory", RegionSnapshotStoreFileKind::Other, false),
+              "diagnostic scan records non-regular entries and continues");
     }
     std::error_code cleanup_error;
     std::filesystem::remove_all(store_dir, cleanup_error);
