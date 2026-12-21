@@ -379,6 +379,28 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Active, {}})
         == RegionHandoffRecoveryDisposition::TerminalAborted,
         "aborted history agrees with source lease and route");
+    recovery_record.event = RegionHandoffJournalEvent::ReconciliationRequired;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
+        == RegionHandoffRecoveryDisposition::ReconciliationRequiredNeedsHostInspection,
+        "reconciliation marker with old authority requires host inspection");
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::ReconciliationRequiredNeedsHostInspection,
+        "reconciliation marker with target authority also requires host inspection");
+    recovery_record.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::AuthorityCommittedAwaitingActivation,
+        "authority commit intent with target lease reflects completed authority transfer");
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{53}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "route for a different region is rejected even with matching owner and epoch");
     check(assess_region_handoff_recovery(std::nullopt, std::nullopt, std::nullopt)
         == RegionHandoffRecoveryDisposition::NoJournalRecord,
         "missing journal record is reported without mutation");

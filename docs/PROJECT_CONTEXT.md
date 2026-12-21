@@ -2073,3 +2073,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The assessment is deliberately read-only: it does not repair routing, replay source freeze/unfreeze callbacks, activate target state, or mutate the authority store. A host must make an explicit recovery decision after inspecting its persisted world/staging state.
 - Added deterministic tests for mismatched activation history, unapplied authority intent, committed-but-not-activated state, both terminal outcomes, and missing history.
 - This is not full crash recovery: the in-memory authority implementation and test journal are not durable, snapshot bytes/staging are not persisted by this change, and no callbacks are replayed. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Require host inspection for ambiguous handoff reconciliation records (2026-12-21)
+- A journal ReconciliationRequired marker does not encode which side effect was in flight. Recovery assessment now returns ReconciliationRequiredNeedsHostInspection regardless of whether the current lease/route still point to the source or have moved to the target; it no longer guesses that authority commit was or was not applied.
+- The assessment also verifies that the route belongs to the journaled region, rejects unknown event values, and includes its direct standard-library dependency for epoch overflow checks.
+- Added regressions for ambiguous reconciliation on both sides of the authority boundary, target-side AuthorityCommitIntent, and a mismatched route region. The assessment remains read-only and requires host inspection; no automatic replay or repair is performed.
+- No local build/test was run. Exact-head CI is required; no PR/merge; master remains untouched.

@@ -3,6 +3,7 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/WorldRegionDirectory.h"
 
+#include <limits>
 #include <optional>
 
 namespace dwe::world {
@@ -14,6 +15,7 @@ enum class RegionHandoffRecoveryDisposition : std::uint8_t {
     PreFenceNeedsHostDecision,
     AbortPendingHostRelease,
     CommitIntentNotAppliedNeedsReconciliation,
+    ReconciliationRequiredNeedsHostInspection,
     AuthorityCommittedAwaitingActivation,
     TerminalAborted,
     TerminalActivated,
@@ -28,8 +30,16 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
     using D = RegionHandoffRecoveryDisposition;
 
     if (!record) return D::NoJournalRecord;
-    if (!lease || !route || !record->region || !record->source || !record->target ||
+    if (!lease || !route || !record->region || route->region != record->region ||
+        !record->source || !record->target ||
         record->source == record->target || record->source_epoch == 0)
+        return D::StateMismatch;
+
+    if (record->event == E::ReconciliationRequired)
+        return D::ReconciliationRequiredNeedsHostInspection;
+
+    const auto event_value = static_cast<std::uint8_t>(record->event);
+    if (event_value < static_cast<std::uint8_t>(E::Begun) || event_value > 12)
         return D::StateMismatch;
 
     const auto source_epoch = record->source_epoch;
@@ -53,8 +63,7 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
             return D::StateMismatch;
         if (record->event == E::AbortIntent)
             return D::AbortPendingHostRelease;
-        if (record->event == E::AuthorityCommitIntent ||
-            record->event == E::ReconciliationRequired)
+        if (record->event == E::AuthorityCommitIntent)
             return D::CommitIntentNotAppliedNeedsReconciliation;
         if (route->status == RegionRouteStatus::Active ||
             route->status == RegionRouteStatus::Migrating ||
