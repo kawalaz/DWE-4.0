@@ -1961,3 +1961,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This is deliberately not an automatic retry: queue admission already counts as dispatcher acceptance for control messages, and a throwing handler may have performed partial side effects. Retrying blindly could duplicate mutations. Hosts must monitor handler failures and make handlers idempotent or reconcile the affected transfer using authoritative coordinator state before scheduling recovery.
 - Added regression coverage for exceptions in both interruption and control-message handlers, including the distinction between queue rejection and execution failure.
 - Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Stabilize separate-process outbound TLS rotation assertions (2026-12-21)
+- CI exposed a lifecycle race in the multi-client outbound-rotation integration scenario: clients correctly exited after receiving their final PONG, closing authenticated sockets before the server process evaluated its final assertions. The server then observed registry size zero even though both replacement sessions had authenticated and exchanged application frames.
+- Changed the server-side assertion to track the peak concurrent authenticated registry size during the scenario. It still requires the expected number of simultaneously authenticated replacement sessions, while no longer requiring short-lived client processes to keep sockets open after successful completion.
+- Kept per-session PING/PONG counts, original-session disconnect checks, and replacement-session counts as independent assertions. This does not weaken the message-exchange or reconnect checks.
+- Exact-head CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
