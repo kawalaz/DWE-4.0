@@ -2164,3 +2164,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a read-only reconciliation helper that compares verified snapshot inventory with journal transfer identity and snapshot sequence. It reports orphan snapshots, snapshots without a journal snapshot milestone, unreadable records, manifest mismatches, journal milestones with missing snapshots, unclassified store entries, and unreadable inventory.
 - An unreadable inventory stops comparison rather than producing false missing-snapshot conclusions. The report never adopts, activates, repairs, or deletes files and does not infer that a transfer is safe to resume; host authority/route assessment remains a separate required check.
 - Added unit coverage for clean match, orphan, missing snapshot, manifest mismatch, unreadable inventory, and non-mutation. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Correct missing-snapshot reconciliation regression fixture (2026-12-21)
+- CI #1316 exposed that the missing-snapshot test retained the valid snapshot inventory entry while expecting a missing-record finding.
+- Corrected the fixture to clear the inventory before evaluating the journal-only case. The implementation correctly treats an observed verified snapshot as present; no production behavior was changed.
+- CI #1316: the same single assertion failed on Linux GCC, Linux Clang, Linux ASan, and Windows MSVC; both mTLS jobs passed. No local build/test was run. Exact-head CI is required; no PR/merge.

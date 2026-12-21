@@ -441,7 +441,7 @@ int main() {
                          finding.transfer_id == 9500;
               }), "report snapshot with no journal record as orphan");
 
-        inventory.files.resize(1);
+        inventory.files.clear();
         MemoryRegionSnapshotStore missing_store;
         report = reconcile_region_snapshots_read_only(inventory, journal, missing_store);
         check(std::any_of(report.findings.begin(), report.findings.end(), [](const auto& finding) {
