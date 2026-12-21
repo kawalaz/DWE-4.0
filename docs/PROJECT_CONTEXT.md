@@ -2128,3 +2128,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This is a local-filesystem adapter, not a distributed/replicated storage system. Deployments must use a filesystem with the documented atomicity and flush guarantees; network filesystems and unusual mount configurations are not assumed safe. Directory provisioning and backup/retention policy remain host responsibilities. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
 
 - Follow-up hardening: the filesystem adapter now validates configured record-size bounds against stream offsets, handles destination existence-query errors as `Indeterminate`, checks Windows handle-close failure, and includes a concurrent multi-instance identical-writer test proving the filesystem publication path converges on a single immutable transfer record.
+
+
+## 11. Repository update — 2026-12-21 (filesystem publication test correction)
+
+- CI run #1310 for `16df5a9e11d753b65570bcb0d0f99e2701938d88` completed with failure on Linux GCC, Linux Clang, Linux GCC ASan, and Windows MSVC. All four failures were the same assertion in `dwe_region_state_transfer_tests`: it attempted to read transfer ID 9101 after restart, but the test never actually issued the concurrent writes that were supposed to create that record.
+- Both OpenSSL mTLS jobs passed; all failures were isolated to this missing test setup, not compilation or mTLS.
+- Correction: add the missing 8-thread test using eight independent filesystem-store instances writing an identical immutable record under transfer ID 9101. Each result must be Durable, and the existing post-reopen assertion verifies the published record.
+- No local build/test was run. Exact-SHA CI for the correction is pending. No PR/merge; master remains untouched.

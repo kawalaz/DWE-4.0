@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -246,6 +247,27 @@ int main() {
     const auto store_dir = std::filesystem::temp_directory_path() /
         ("dwe-region-snapshot-store-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
+    // Independent store instances exercise cross-instance publication races.
+    // Every contender writes the exact same immutable transfer record.
+    {
+        constexpr std::size_t contender_count = 8;
+        std::vector<RegionStateSnapshotStoreWriteResult> results(
+            contender_count, RegionStateSnapshotStoreWriteResult::Indeterminate);
+        std::vector<std::thread> writers;
+        writers.reserve(contender_count);
+        const auto& durable_payload = snapshot_store.records.at(9001).payload;
+        for (std::size_t i = 0; i < contender_count; ++i) {
+            writers.emplace_back([&, i] {
+                FileRegionStateSnapshotStore independent_store(store_dir, 1024 * 1024);
+                results[i] = independent_store.write(9101, next_package->manifest,
+                                                       durable_payload);
+            });
+        }
+        for (auto& writer : writers) writer.join();
+        for (const auto result : results)
+            check(result == RegionStateSnapshotStoreWriteResult::Durable,
+                  "concurrent identical publication is durable for every writer");
+    }
     {
         FileRegionStateSnapshotStore file_store(store_dir, 1024 * 1024);
         const auto& durable_payload = snapshot_store.records.at(9001).payload;
