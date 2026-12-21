@@ -221,12 +221,52 @@ int main() {
     auto commit_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
     check(commit_record && commit_record->event == RegionHandoffJournalEvent::AuthorityCommitted &&
           commit_record->final_delta_sequence == 70, "authority commit milestone and final sequence persisted");
-    check(journal_handoff.activate_target([] { return true; }), "activate journal-enabled target");
+    check(!journal_handoff.activate_target([] { return false; }), "no-op target activation failure remains retryable");
+    check(recovered_journal.recover(journal_store), "recover activation intent");
+    auto activation_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+    check(activation_record && activation_record->event == RegionHandoffJournalEvent::ActivationIntent,
+          "activation intent persisted before target callback");
+    check(journal_handoff.activate_target([&] {
+        auto latest = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+        return latest && latest->event == RegionHandoffJournalEvent::ActivationIntent;
+    }), "target activation callback observes durable intent");
     check(recovered_journal.recover(journal_store), "recover activated journal");
     commit_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
     check(commit_record && commit_record->event == RegionHandoffJournalEvent::Activated,
           "activation milestone persisted");
     check(!journal_handoff.abort([] { return true; }), "journal handoff cannot abort after authority commit");
+
+    // An ambiguous activation callback is quarantined and cannot be retried.
+    RegionAuthority activation_authority;
+    WorldRegionDirectory activation_directory;
+    RegionMigrationCoordinator activation_migration(activation_authority, activation_directory);
+    check(activation_directory.register_server({31}), "register activation source");
+    check(activation_directory.register_server({32}), "register activation target");
+    check(activation_migration.assign_region({37}, {31}), "assign activation source");
+    RegionStateTransferReceiver activation_receiver({32}, {31}, 1, limits);
+    MemoryJournalStore activation_store;
+    RegionHandoffJournal activation_journal;
+    RegionHandoffCoordinator activation_handoff(activation_migration, activation_receiver, activation_journal, activation_store, 37001);
+    check(activation_handoff.begin({37}, {31}, {32}, 1), "begin activation handoff");
+    RegionStateSnapshot activation_snapshot{{37}, {31}, 1, 90, {}};
+    auto activation_package = make_region_state_transfer(activation_snapshot, {32}, limits);
+    check(activation_package && activation_handoff.begin_snapshot(activation_package->manifest), "begin activation snapshot");
+    if (activation_package) for (std::size_t i = 0; i < activation_package->chunks.size(); ++i)
+        activation_handoff.accept_snapshot_chunk(i, activation_package->chunks[i]);
+    check(activation_handoff.stage_snapshot([](const RegionStateSnapshot&) { return true; }), "stage activation snapshot");
+    check(activation_handoff.freeze_source([] { return true; }), "freeze activation source");
+    check(activation_handoff.seal_final_delta(90), "seal activation delta");
+    check(activation_handoff.commit_authority(), "commit activation authority");
+    int activation_calls = 0;
+    check(!activation_handoff.activate_target([&]() -> bool { ++activation_calls; throw 1; }),
+          "throwing activation callback is ambiguous");
+    check(activation_calls == 1 && !activation_handoff.activate_target([&] { ++activation_calls; return true; }),
+          "ambiguous activation blocks retry");
+    RegionHandoffJournal activation_recovered;
+    check(activation_recovered.recover(activation_store), "recover ambiguous activation history");
+    auto ambiguous_activation = activation_recovered.latest(37001, {37}, {31}, {32}, 1);
+    check(ambiguous_activation && ambiguous_activation->event == RegionHandoffJournalEvent::ReconciliationRequired,
+          "ambiguous activation ends in reconciliation-required event");
 
     // Abort intent must be durable before directory rollback and source release.
     RegionAuthority abort_authority;

@@ -201,14 +201,30 @@ public:
         return true;
     }
 
-    // Retryable after authority commit. The callback must atomically publish the
-    // already-staged snapshot plus final deltas as the target's live region state.
+    // ActivationIntent is flushed before publishing the staged state. A false callback
+    // must guarantee that no live target state was published; otherwise throw so the
+    // coordinator records ReconciliationRequired and blocks automatic retries.
     bool activate_target(const TargetActivateFn& activate) {
         if (journal_failed_) return false;
         if (phase_ == RegionHandoffPhase::Activated) return true;
         if (phase_ != RegionHandoffPhase::AuthorityCommitted ||
-            !authority_commit_notified_ || !activate || !activate())
+            !authority_commit_notified_ || !activate)
             return false;
+        if (journal_ && !activation_intent_recorded_) {
+            if (!append_journal(RegionHandoffJournalEvent::ActivationIntent, final_delta_sequence_)) {
+                journal_failed_ = true;
+                return false;
+            }
+            activation_intent_recorded_ = true;
+        }
+        bool activated = false;
+        try { activated = activate(); }
+        catch (...) {
+            if (journal_) (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
+            journal_failed_ = true;
+            return false;
+        }
+        if (!activated) return false;
         if (journal_ && !append_journal(RegionHandoffJournalEvent::Activated, final_delta_sequence_)) {
             journal_failed_ = true;
             return false;
@@ -301,6 +317,7 @@ private:
     std::uint64_t transfer_id_{0};
     bool source_freeze_intent_recorded_{false};
     bool abort_intent_recorded_{false};
+    bool activation_intent_recorded_{false};
     bool journal_failed_{false};
 };
 
