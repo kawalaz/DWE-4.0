@@ -2080,3 +2080,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The assessment also verifies that the route belongs to the journaled region, rejects unknown event values, and includes its direct standard-library dependency for epoch overflow checks.
 - Added regressions for ambiguous reconciliation on both sides of the authority boundary, target-side AuthorityCommitIntent, and a mismatched route region. The assessment remains read-only and requires host inspection; no automatic replay or repair is performed.
 - No local build/test was run. Exact-head CI is required; no PR/merge; master remains untouched.
+
+
+### Align repeated-reconnect process wait with target observation deadline (2026-12-21)
+- Windows mTLS CI exposed a test-harness timeout mismatch in the repeated peer reconnect scenario: the peer-10 target intentionally observes reconnects for up to 35 seconds, but the parent process waited only 30 seconds after the client completed. On a slow runner, the parent could time out while the target was still executing its valid observation window.
+- Increased only the repeated peer-10 target wait to 45 seconds, preserving the target's 35-second behavioral deadline and leaving the stable peer's shorter wait unchanged. Also corrected the diagnostic newline character literal so timeout diagnostics do not append a multi-character constant to the exit code.
+- The previous exact-SHA run passed Linux GCC, GCC ASan, Clang, Windows MSVC, and Linux mTLS; only the Windows mTLS separate-process test failed at this parent wait. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
