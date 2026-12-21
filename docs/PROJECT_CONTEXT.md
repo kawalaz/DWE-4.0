@@ -2065,3 +2065,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The coordinator now enters `journal_failed_` whenever it cannot persist that terminal `Aborted` record. It cannot start another transfer under an unresolved journal tail; the host must recover/reconcile the durable history first.
 - Added a regression test with an offline target and a store that rejects exactly the second append: `Begun` remains durable, `Aborted` is absent, recovery can read the incomplete tail, and the same coordinator refuses reuse.
 - This handles a definite preflight failure plus failed journal closure. It does not automatically reconcile directory state after process restart and does not add a production durable store. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.
+
+
+### Add read-only handoff recovery assessment (2026-12-21)
+- Added `RegionHandoffRecovery.h` with a pure assessment function that compares the latest validated journal event with the authoritative region lease and the local route.
+- The result distinguishes pre-fence host decision, pending abort release, authority-commit intent not reflected by the lease, committed authority awaiting activation, terminal abort/activation, absent history, and inconsistent state.
+- The assessment is deliberately read-only: it does not repair routing, replay source freeze/unfreeze callbacks, activate target state, or mutate the authority store. A host must make an explicit recovery decision after inspecting its persisted world/staging state.
+- Added deterministic tests for mismatched activation history, unapplied authority intent, committed-but-not-activated state, both terminal outcomes, and missing history.
+- This is not full crash recovery: the in-memory authority implementation and test journal are not durable, snapshot bytes/staging are not persisted by this change, and no callbacks are replayed. No local build/test was run; exact-head CI is required. No PR/merge; `master` remains untouched.

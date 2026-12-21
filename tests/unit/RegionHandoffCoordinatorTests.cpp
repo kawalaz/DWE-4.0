@@ -1,5 +1,6 @@
 #include "dwe/world/RegionHandoffCoordinator.h"
 #include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/RegionHandoffRecovery.h"
 
 #include <iostream>
 
@@ -336,6 +337,51 @@ int main() {
     auto begin_failure_record = begin_failure_recovered.latest(47001, {47}, {41}, {42}, 1);
     check(begin_failure_record && begin_failure_record->event == RegionHandoffJournalEvent::Begun,
           "failed Aborted append does not fabricate a terminal journal record");
+
+
+    // Recovery assessment is read-only and cross-checks journal phase against the
+    // authoritative lease and local route before the host chooses a recovery action.
+    RegionHandoffJournalRecord recovery_record;
+    recovery_record.transfer_id = 51001;
+    recovery_record.region = {51};
+    recovery_record.source = {51};
+    recovery_record.target = {52};
+    recovery_record.source_epoch = 4;
+    recovery_record.event = RegionHandoffJournalEvent::ActivationIntent;
+    recovery_record.snapshot_sequence = 100;
+    recovery_record.final_delta_sequence = 105;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "activation intent cannot coexist with old authority");
+    recovery_record.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
+        == RegionHandoffRecoveryDisposition::CommitIntentNotAppliedNeedsReconciliation,
+        "authority commit intent with old lease requires reconciliation");
+    recovery_record.event = RegionHandoffJournalEvent::ActivationIntent;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::AuthorityCommittedAwaitingActivation,
+        "new authority with activation intent awaits host activation reconciliation");
+    recovery_record.event = RegionHandoffJournalEvent::Activated;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::TerminalActivated,
+        "activated history agrees with target lease and route");
+    recovery_record.event = RegionHandoffJournalEvent::Aborted;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::TerminalAborted,
+        "aborted history agrees with source lease and route");
+    check(assess_region_handoff_recovery(std::nullopt, std::nullopt, std::nullopt)
+        == RegionHandoffRecoveryDisposition::NoJournalRecord,
+        "missing journal record is reported without mutation");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
