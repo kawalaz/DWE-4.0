@@ -62,6 +62,10 @@ public:
         return entries_.erase(Key{session, transfer_id}) != 0;
     }
 
+    bool unregister_transfer(dwe::core::SessionId session, std::uint64_t transfer_id) noexcept {
+        return entries_.erase(Key{session, transfer_id}) != 0;
+    }
+
     std::size_t unregister_coordinator(const RegionHandoffCoordinator& coordinator) noexcept {
         std::size_t removed = 0;
         for (auto it = entries_.begin(); it != entries_.end();) {

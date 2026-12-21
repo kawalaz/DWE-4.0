@@ -1,3 +1,9 @@
+### Fix control registry per-transfer unregister API (2026-12-21)
+- CI exposed that unregister_transfer(session, transfer_id) had been placed on the interruption registry instead of RegionHandoffControlMessageRegistry, while the new bounded-registry test called the latter.
+- Added the method to the correct control-message registry. It removes only the matching (session, transfer_id) entry and returns whether an entry existed.
+- The previous commit's Windows and Linux mTLS builds failed at this compile error; unrelated CI jobs passed. This correction awaits exact-SHA CI.
+- No local build/test was run. No PR/merge; master remains untouched.
+
 # DWE-4.0 — Project Context and Continuity Notes
 
 > Last updated: 2026-12-20  
