@@ -212,6 +212,21 @@ int main() {
     freeze_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
     check(freeze_record && freeze_record->event == RegionHandoffJournalEvent::SourceFrozen, "source frozen milestone persisted");
 
+    check(journal_handoff.seal_final_delta(70), "seal journal final delta");
+    check(journal_handoff.commit_authority(), "commit journal-enabled authority");
+    auto committed_lease = journal_authority.lease({17});
+    check(committed_lease && committed_lease->owner == ServerID{12} && committed_lease->epoch == 2,
+          "authority moves only after durable commit intent");
+    check(recovered_journal.recover(journal_store), "recover committed authority journal");
+    auto commit_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+    check(commit_record && commit_record->event == RegionHandoffJournalEvent::AuthorityCommitted &&
+          commit_record->final_delta_sequence == 70, "authority commit milestone and final sequence persisted");
+    check(journal_handoff.activate_target([] { return true; }), "activate journal-enabled target");
+    check(recovered_journal.recover(journal_store), "recover activated journal");
+    commit_record = recovered_journal.latest(17001, {17}, {11}, {12}, 1);
+    check(commit_record && commit_record->event == RegionHandoffJournalEvent::Activated,
+          "activation milestone persisted");
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
     return failures ? 1 : 0;

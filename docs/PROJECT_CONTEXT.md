@@ -2037,3 +2037,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - A false freeze callback is retryable only if the host guarantees no source mutation. A thrown callback records `ReconciliationRequired` best-effort and blocks further operations. Journal append failures also block coordinator progress.
 - Added a regression test that recovers the journal between freeze intent and completion and verifies the event order.
 - This is only the first integration slice: final-delta, authority-commit, activation, and abort milestones remain unwired. No production durable store, snapshot-byte persistence, or restart callback replay exists. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Durable final-delta and authority-commit milestones (2026-12-21)
+- Journal-enabled handoffs now persist `FinalDeltaSealed` with the exact final sequence before advancing to the sealed phase.
+- `AuthorityCommitIntent` is flushed before the authority fence. `AuthorityCommitted` is appended after the migration coordinator reports the new lease/route commit. A failed/ambiguous migration commit is recorded as `ReconciliationRequired` best-effort and blocks further coordinator operations.
+- Target activation is recorded as `Activated` after the host activation callback succeeds. If the journal append fails after a side effect, the coordinator is blocked; host-side reconciliation is required.
+- Extended the in-memory regression path through final-delta seal, authority commit, journal recovery, and target activation.
+- Journal mode remains opt-in. The host must serialize operations, and callbacks must obey their documented atomic/no-op contracts. This does not provide production persistence, callback replay, or automatic restart recovery. Abort journaling remains a separate follow-up because its side-effect ordering needs an explicit intent protocol. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

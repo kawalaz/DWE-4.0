@@ -144,10 +144,15 @@ public:
     // Seals the final catch-up stream. An empty catch-up is valid when the source
     // remained unchanged after the snapshot (final_sequence == snapshot_sequence).
     bool seal_final_delta(std::uint64_t final_sequence) {
-        if ((phase_ != RegionHandoffPhase::SourceFrozen &&
+        if (journal_failed_ || (phase_ != RegionHandoffPhase::SourceFrozen &&
              phase_ != RegionHandoffPhase::FinalDeltaStaged) ||
             final_sequence != last_delta_sequence_)
             return false;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::FinalDeltaSealed, final_sequence)) {
+            journal_failed_ = true;
+            return false;
+        }
+        final_delta_sequence_ = final_sequence;
         phase_ = RegionHandoffPhase::FinalDeltaStaged;
         return true;
     }
@@ -157,10 +162,22 @@ public:
     // client's region replication coordinator to the committed epoch. If it fails after
     // the lease transfer, the handoff stays committed and the callback can be retried.
     bool commit_authority(const AuthorityCommittedFn& notify_clients = {}) {
+        if (journal_failed_) return false;
         if (phase_ == RegionHandoffPhase::FinalDeltaStaged) {
-            if (!migration_.commit_migration(region_, source_, target_, source_epoch_))
+            if (journal_ && !append_journal(RegionHandoffJournalEvent::AuthorityCommitIntent, final_delta_sequence_)) {
+                journal_failed_ = true;
                 return false;
+            }
+            if (!migration_.commit_migration(region_, source_, target_, source_epoch_)) {
+                if (journal_) (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired, final_delta_sequence_);
+                journal_failed_ = true;
+                return false;
+            }
             phase_ = RegionHandoffPhase::AuthorityCommitted;
+            if (journal_ && !append_journal(RegionHandoffJournalEvent::AuthorityCommitted, final_delta_sequence_)) {
+                journal_failed_ = true;
+                return false;
+            }
             // Decide once whether this host requires an explicit client-scope rebind.
             // A failed required callback remains pending and cannot be bypassed by
             // retrying commit_authority() without supplying the callback.
@@ -182,10 +199,15 @@ public:
     // Retryable after authority commit. The callback must atomically publish the
     // already-staged snapshot plus final deltas as the target's live region state.
     bool activate_target(const TargetActivateFn& activate) {
+        if (journal_failed_) return false;
         if (phase_ == RegionHandoffPhase::Activated) return true;
         if (phase_ != RegionHandoffPhase::AuthorityCommitted ||
             !authority_commit_notified_ || !activate || !activate())
             return false;
+        if (journal_ && !append_journal(RegionHandoffJournalEvent::Activated, final_delta_sequence_)) {
+            journal_failed_ = true;
+            return false;
+        }
         phase_ = RegionHandoffPhase::Activated;
         return true;
     }
@@ -218,7 +240,7 @@ public:
     std::uint64_t source_epoch() const noexcept { return source_epoch_; }
 
 private:
-    bool append_journal(RegionHandoffJournalEvent event) {
+    bool append_journal(RegionHandoffJournalEvent event, std::uint64_t final_sequence = 0) {
         if (!journal_ || !journal_store_ || transfer_id_ == 0) return false;
         RegionHandoffJournalRecord record;
         record.transfer_id = transfer_id_;
@@ -228,6 +250,7 @@ private:
         record.source_epoch = source_epoch_;
         record.event = event;
         record.snapshot_sequence = snapshot_sequence_;
+        record.final_delta_sequence = final_sequence;
         return journal_->append(*journal_store_, record);
     }
 
@@ -240,6 +263,7 @@ private:
     std::uint64_t source_epoch_{0};
     std::uint64_t snapshot_sequence_{0};
     std::uint64_t last_delta_sequence_{0};
+    std::uint64_t final_delta_sequence_{0};
     bool authority_commit_notified_{false};
     bool authority_commit_notification_required_{false};
     RegionHandoffJournal* journal_{nullptr};
