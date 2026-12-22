@@ -1,3 +1,7 @@
+### Fix repeated mTLS reconnect client completion accounting (2026-12-22)
+- The Windows separate-process repeated reconnect test now records the exact session that received a PONG and only completes after the latest authenticated peer-10 session receives its own PONG. This prevents a PONG from the previous replacement from satisfying the final-session condition and causing premature client shutdown before the server observes the final reconnect.
+- Root cause was test-side completion accounting; production mTLS transport was not changed. CI must validate Windows and Linux exact-SHA behavior. No local build/test was run.
+
 ### Require journal-wide lock for immutable checkpoint and segment publication (2026-12-22)
 - Checkpoint and DWHL segment generation stores now require a held `FileRegionHandoffJournalCoordinationLock` for every publication attempt and return an explicit `LockNotHeld` result otherwise. This brings their API boundary in line with manifest publication and the ADR-0008 writer/recovery serialization rule.
 - Unit coverage verifies lock rejection, successful publication while holding the lock, immutable idempotency/conflict behavior, and generation recovery setup under the same lock.

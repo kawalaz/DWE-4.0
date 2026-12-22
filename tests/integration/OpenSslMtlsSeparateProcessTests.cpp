@@ -724,7 +724,7 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
     dwe::core::SessionId stable_peer12_session = 0;
     std::size_t stable_peer12_pongs = 0;
     std::size_t peer10_pongs = 0;
-    bool final_peer10_pong_received = false;
+    dwe::core::SessionId final_peer10_pong_session = 0;
     bool stable_peer12_ping_sent = false;
     bool unexpected_peer12_disconnect = false;
     bool unexpected_connect_failure = false;
@@ -777,7 +777,7 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
                     ++peer10_pongs;
                     if (!peer10_sessions.empty() &&
                         event.session == peer10_sessions.back())
-                        final_peer10_pong_received = true;
+                        final_peer10_pong_session = event.session;
                 } else if (event.server == ServerID{12}) {
                     ++stable_peer12_pongs;
                 }
@@ -836,7 +836,8 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
             !unexpected_peer12_disconnect && old_sessions_retired &&
             pinged_sessions.size() == expected_reconnects + 1 &&
             stable_peer12_session != 0 && stable_peer12_ping_sent &&
-            stable_peer12_pongs >= 1 && final_peer10_pong_received &&
+            stable_peer12_pongs >= 1 && !peer10_sessions.empty() &&
+            final_peer10_pong_session == peer10_sessions.back() &&
             peer10_accounting_exact &&
             peer12_health_clean &&
             service_health.desired_peers == 2 &&
@@ -860,7 +861,8 @@ int run_client_multi_peer_repeated(const char* ca, const char* cert, const char*
               << " peer12_disconnect=" << unexpected_peer12_disconnect
               << " connect_failure=" << unexpected_connect_failure
               << " peer10_pongs=" << peer10_pongs
-              << " final_peer10_pong=" << final_peer10_pong_received
+              << " final_peer10_pong=" << (!peer10_sessions.empty() &&
+                    final_peer10_pong_session == peer10_sessions.back())
               << " peer12_pongs=" << stable_peer12_pongs
               << " peer10_session_ids=";
     for (const auto session : peer10_sessions) std::cerr << session << ',';
