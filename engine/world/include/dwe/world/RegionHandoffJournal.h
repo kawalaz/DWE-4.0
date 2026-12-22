@@ -354,8 +354,12 @@ public:
  // appends for the duration of this call. Terminal transfer identities are retained.
  std::optional<RegionHandoffJournalCheckpoint> create_checkpoint(
      std::uint64_t generation,
-     const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
-    if (!coordination_lock.owns_lock() || recovery_required_ ||
+     IRegionHandoffJournalStore& store,
+     const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+    // Refresh while the caller owns the journal-wide lock. Another process may
+    // have appended since this instance last recovered; capturing the local
+    // cache alone could publish a checkpoint that silently omits those records.
+    if (!coordination_lock.owns_lock() || !recover(store) ||
         generation == 0 || next_ == 0) return std::nullopt;
     RegionHandoffJournalCheckpoint checkpoint;
     checkpoint.generation = generation;

@@ -340,18 +340,29 @@ int main(){
  std::optional<RegionHandoffJournalCheckpoint> captured_empty,captured_checkpoint;
  {
   FileRegionHandoffJournalCoordinationLock checkpoint_capture_lock(checkpoint_capture_lock_path);
-  check(!empty_journal.create_checkpoint(1,checkpoint_capture_lock),
+  check(!empty_journal.create_checkpoint(1,empty_checkpoint_store,checkpoint_capture_lock),
         "refuse checkpoint capture without journal-wide lock ownership");
   check(checkpoint_capture_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
         "acquire journal-wide lock for checkpoint capture");
   captured_empty=empty_journal.create_checkpoint(1,checkpoint_capture_lock);
   check(captured_empty&&captured_empty->last_global_sequence==0&&
         captured_empty->latest_records.empty(),"capture empty journal checkpoint while locked");
-  check(!empty_journal.create_checkpoint(0,checkpoint_capture_lock),
+  check(!empty_journal.create_checkpoint(0,empty_checkpoint_store,checkpoint_capture_lock),
         "reject zero checkpoint generation at capture");
-  check(!bad.create_checkpoint(2,checkpoint_capture_lock),
+  check(!bad.create_checkpoint(2,damaged,checkpoint_capture_lock),
         "refuse checkpoint capture while recovery is required");
-  captured_checkpoint=journal.create_checkpoint(7,checkpoint_capture_lock);
+  // Simulate another process appending after this instance's last local update.
+  MemoryStore external_writer;
+  external_writer.records=store.records;
+  RegionHandoffJournal external_journal;
+  check(external_journal.recover(external_writer),"recover external writer view before append");
+  auto external_begin=r;external_begin.transfer_id=9002;
+  check(external_journal.append(external_writer,external_begin),"append concurrent transfer through external writer");
+  store.records=external_writer.records;
+  captured_checkpoint=journal.create_checkpoint(7,store,checkpoint_capture_lock);
+  check(captured_checkpoint&&captured_checkpoint->last_global_sequence==9&&
+        captured_checkpoint->latest_records.size()==2,
+        "refresh durable journal state before checkpoint capture");
  }
  std::error_code checkpoint_capture_lock_cleanup_error;
  std::filesystem::remove(checkpoint_capture_lock_path,checkpoint_capture_lock_cleanup_error);

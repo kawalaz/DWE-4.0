@@ -2648,3 +2648,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `RegionHandoffJournal::create_checkpoint` now requires the same cross-process coordination lock used by durable append, generation publication and recovery, and refuses capture when the lock is not owned.
 - The API still requires the journal owner thread to quiesce local appends during capture; lock ownership alone does not make unsynchronized in-process mutation safe.
 - Added regression coverage for unlocked rejection, successful locked capture, zero generation and recovery-required rejection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Refresh durable journal state before checkpoint capture (2026-12-22)
+- `RegionHandoffJournal::create_checkpoint` now requires the journal store as well as the owned cross-process coordination lock, and performs a full recovery read while the lock is held before copying checkpoint state.
+- This prevents a process with a stale in-memory journal cache from publishing a checkpoint that omits records appended by another process since its last local recovery.
+- Added regression coverage that seeds a second writer's durable append after the original instance's last update and verifies checkpoint capture includes the new transfer and global sequence. Local tests were not run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
