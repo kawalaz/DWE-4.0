@@ -31,8 +31,8 @@ public:
     records.emplace_back(b.begin(),b.end());
     return outcome;
  }
- bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{if(!read_ok)return false;out=records;return true;}
- std::vector<std::vector<std::uint8_t>> records;bool read_ok{true};RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
+ bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{++read_calls;if(!read_ok)return false;out=records;return true;}
+ std::vector<std::vector<std::uint8_t>> records;std::size_t read_calls{};bool read_ok{true};RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
 };
 
 struct FailingCheckpointPublisher {
@@ -348,8 +348,11 @@ int main(){
   captured_empty=empty_journal.create_checkpoint(1,empty_checkpoint_store,checkpoint_capture_lock);
   check(captured_empty&&captured_empty->last_global_sequence==0&&
         captured_empty->latest_records.empty(),"capture empty journal checkpoint while locked");
-  check(!empty_journal.create_checkpoint(0,empty_checkpoint_store,checkpoint_capture_lock),
-        "reject zero checkpoint generation at capture");
+  const auto reads_before_zero_generation=empty_checkpoint_store.read_calls;
+  check(!empty_journal.create_checkpoint(0,empty_checkpoint_store,checkpoint_capture_lock)&&
+        empty_checkpoint_store.read_calls==reads_before_zero_generation&&
+        !empty_journal.recovery_required()&&empty_journal.next_sequence()==1,
+        "reject zero checkpoint generation before touching journal state");
   check(!bad.create_checkpoint(2,damaged,checkpoint_capture_lock),
         "refuse checkpoint capture while recovery is required");
   captured_checkpoint=journal.create_checkpoint(7,store,checkpoint_capture_lock);

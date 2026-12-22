@@ -2661,3 +2661,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The new cross-process refresh test had appended its synthetic second transfer to the shared in-memory store used by later checkpoint codec and generation-recovery tests. That contaminated their one-transfer terminal-tombstone fixture and caused cascading recovery failures.
 - Split the test into two independent paths: preserve the original one-transfer checkpoint fixture, and run stale-cache refresh against a separate journal/store pair. The regression still proves checkpoint capture observes the external writer's second transfer and sequence 9 without mutating unrelated fixtures.
 - Test-only isolation; production checkpoint and recovery behavior is unchanged. Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Reject invalid checkpoint generation before journal refresh (2026-12-22)
+- RegionHandoffJournal::create_checkpoint now rejects an unowned lock or generation zero before reading/recovering the journal store. Previously generation zero still triggered a full recovery read before returning failure, creating needless I/O and potentially clearing a previously trusted in-memory view if the read failed.
+- Extended the in-memory test store with a read counter and asserted that generation-zero capture performs no read and leaves the empty journal trusted and unchanged.
+- Production behavior for valid generations is unchanged; exact-SHA CI is required. No local build/test was run. No PR/merge; master remains untouched.
