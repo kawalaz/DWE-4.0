@@ -85,6 +85,10 @@ A manifest-driven recovery coordinator tries active then previous manifests. For
 
 An immutable DWHL segment store now writes `log-segment-<generation>.dwhl` through a uniquely created temporary file, flushes and reads it back, then publishes without replacing an existing generation. Loading requires the expected generation, checkpoint base sequence, and manifest digest; it validates the complete segment before changing the output object. This remains a file primitive: it does not append records, acquire the journal-wide lock, select manifests, validate checkpoint files, or orchestrate recovery.
 
+### Publication API enforcement
+
+Checkpoint and log-segment generation stores require the caller to hold the same exclusive `FileRegionHandoffJournalCoordinationLock` used by manifest publication and generation recovery. A publication attempt without ownership returns `LockNotHeld` before encoding or filesystem access. This enforces the lock precondition at each durable-generation write boundary; the caller must still hold the lock continuously across journal capture, immutable writes, and manifest publication.
+
 ## Consequences
 
 - Compaction can remove historical transition records while retaining the latest state and identity tombstones for every transfer.

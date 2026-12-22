@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 
 #include <algorithm>
 #include <atomic>
@@ -28,12 +29,12 @@
 namespace dwe::world {
 
 enum class RegionHandoffJournalLogSegmentStoreResult : std::uint8_t {
-    Durable, AlreadyExists, Conflict, InvalidSegment, IoError, Indeterminate
+    Durable, AlreadyExists, Conflict, InvalidSegment, LockNotHeld, IoError, Indeterminate
 };
 
 // Immutable DWHL generation files. The manifest/recovery coordinator must bind
 // generation, base sequence and digest when loading. This store does not rotate
-// segments or coordinate with journal appends.
+// segments; publication requires the journal-wide coordination lock.
 class FileRegionHandoffJournalLogSegmentStore final {
 public:
     explicit FileRegionHandoffJournalLogSegmentStore(
@@ -50,7 +51,10 @@ public:
     }
 
     RegionHandoffJournalLogSegmentStoreResult publish(
-        const RegionHandoffJournalLogSegment& segment) const {
+        const RegionHandoffJournalLogSegment& segment,
+        const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
+        if (!coordination_lock.owns_lock())
+            return RegionHandoffJournalLogSegmentStoreResult::LockNotHeld;
         auto encoded = RegionHandoffJournalLogSegmentCodec::encode(segment);
         if (!encoded || encoded->size() > max_bytes_)
             return RegionHandoffJournalLogSegmentStoreResult::InvalidSegment;

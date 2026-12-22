@@ -316,9 +316,14 @@ int main(){
   ("dwe-handoff-log-segments-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  {
   FileRegionHandoffJournalLogSegmentStore segment_store(segment_directory);
-  check(segment_store.publish(segment)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+  FileRegionHandoffJournalCoordinationLock segment_lock(segment_directory/"journal.lock");
+  check(segment_store.publish(segment,segment_lock)==RegionHandoffJournalLogSegmentStoreResult::LockNotHeld,
+        "refuse log segment publication without journal-wide coordination lock");
+  check(segment_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock before log segment publication");
+  check(segment_store.publish(segment,segment_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
         "publish immutable log segment generation");
-  check(segment_store.publish(segment)==RegionHandoffJournalLogSegmentStoreResult::AlreadyExists,
+  check(segment_store.publish(segment,segment_lock)==RegionHandoffJournalLogSegmentStoreResult::AlreadyExists,
         "identical log segment publication is idempotent");
   RegionHandoffJournalLogSegment loaded_segment;
   check(segment_store.load(segment.generation,segment.base_sequence,segment_digest,loaded_segment)&&
@@ -326,7 +331,7 @@ int main(){
         "load log segment with manifest generation, base and digest binding");
   auto conflicting_segment=segment;
   conflicting_segment.records.front().region={99};
-  check(segment_store.publish(conflicting_segment)==RegionHandoffJournalLogSegmentStoreResult::Conflict,
+  check(segment_store.publish(conflicting_segment,segment_lock)==RegionHandoffJournalLogSegmentStoreResult::Conflict,
         "refuse different bytes for an existing immutable log segment generation");
   auto unchanged_segment=loaded_segment;
   check(!segment_store.load(segment.generation,segment.base_sequence+1,segment_digest,loaded_segment)&&
@@ -379,9 +384,14 @@ int main(){
   ("dwe-handoff-checkpoints-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  {
   FileRegionHandoffJournalCheckpointStore checkpoint_store(checkpoint_directory);
-  check(checkpoint_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::Durable,
+  FileRegionHandoffJournalCoordinationLock checkpoint_lock(checkpoint_directory/"journal.lock");
+  check(checkpoint_store.publish(checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::LockNotHeld,
+        "refuse checkpoint publication without journal-wide coordination lock");
+  check(checkpoint_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock before checkpoint publication");
+  check(checkpoint_store.publish(checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::Durable,
         "publish immutable checkpoint generation");
-  check(checkpoint_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::AlreadyExists,
+  check(checkpoint_store.publish(checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::AlreadyExists,
         "identical checkpoint generation publication is idempotent");
   RegionHandoffJournalCheckpoint loaded_checkpoint;
   check(checkpoint_store.load(checkpoint.generation,loaded_checkpoint)&&
@@ -391,11 +401,11 @@ int main(){
         "load and decode published checkpoint after reopen");
   auto conflicting_checkpoint=checkpoint;
   conflicting_checkpoint.last_global_sequence++;
-  check(checkpoint_store.publish(conflicting_checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+  check(checkpoint_store.publish(conflicting_checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "reject structurally invalid checkpoint before publication");
   conflicting_checkpoint=checkpoint;
   conflicting_checkpoint.latest_records.front().event=RegionHandoffJournalEvent::ReconciliationRequired;
-  check(checkpoint_store.publish(conflicting_checkpoint)==RegionHandoffJournalCheckpointStoreResult::Conflict,
+  check(checkpoint_store.publish(conflicting_checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::Conflict,
         "refuse different bytes for an existing immutable generation");
   const auto checkpoint_file=checkpoint_directory/
       ("checkpoint-"+std::to_string(checkpoint.generation)+".dwhc");
@@ -411,7 +421,7 @@ int main(){
  }
  {
   FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,40);
-  check(bounded_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+  check(bounded_store.publish(checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "enforce checkpoint store maximum byte size");
  }
  std::error_code checkpoint_cleanup_error;
@@ -477,9 +487,9 @@ int main(){
   auto log_bytes=RegionHandoffJournalLogSegmentCodec::encode(generation_segment);
   check(cp_bytes&&log_bytes,"encode recovery generation checkpoint and suffix");
   if(cp_bytes&&log_bytes){
-   check(generation_checkpoints.publish(generation_checkpoint)==RegionHandoffJournalCheckpointStoreResult::Durable,
+   check(generation_checkpoints.publish(generation_checkpoint,generation_lock)==RegionHandoffJournalCheckpointStoreResult::Durable,
          "publish recovery checkpoint generation");
-   check(generation_segments.publish(generation_segment)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+   check(generation_segments.publish(generation_segment,generation_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
          "publish recovery log generation");
    RegionHandoffJournalManifest good{1,31,41,generation_checkpoint.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp_bytes),
@@ -544,16 +554,16 @@ int main(){
   check(cp1_bytes&&log1_bytes&&cp2_bytes&&log2_bytes,
         "encode two generations for corrupt-checkpoint fallback");
   if(cp1_bytes&&log1_bytes&&cp2_bytes&&log2_bytes){
-   check(cps.publish(cp1)==RegionHandoffJournalCheckpointStoreResult::Durable&&
-         logs.publish(log1)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+   check(cps.publish(cp1,corrupt_generation_lock)==RegionHandoffJournalCheckpointStoreResult::Durable&&
+         logs.publish(log1,corrupt_generation_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
          "publish previous complete recovery generation");
    RegionHandoffJournalManifest previous_manifest{1,51,61,cp1.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp1_bytes),
     RegionHandoffJournalLogSegmentCodec::digest(*log1_bytes)};
    check(mfs.publish(previous_manifest,corrupt_generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish previous manifest before corrupt active generation");
-   check(cps.publish(cp2)==RegionHandoffJournalCheckpointStoreResult::Durable&&
-         logs.publish(log2)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+   check(cps.publish(cp2,corrupt_generation_lock)==RegionHandoffJournalCheckpointStoreResult::Durable&&
+         logs.publish(log2,corrupt_generation_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
          "publish active recovery generation files");
    RegionHandoffJournalManifest active_manifest{2,52,62,cp2.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp2_bytes),

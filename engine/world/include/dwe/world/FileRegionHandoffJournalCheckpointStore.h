@@ -1,5 +1,6 @@
 #pragma once
 #include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -23,9 +24,9 @@
 #endif
 namespace dwe::world {
 enum class RegionHandoffJournalCheckpointStoreResult : std::uint8_t {
- Durable, AlreadyExists, Conflict, InvalidCheckpoint, IoError, Indeterminate
+ Durable, AlreadyExists, Conflict, InvalidCheckpoint, LockNotHeld, IoError, Indeterminate
 };
-// Immutable generation-file primitive only; it does not rotate journal segments.
+// Immutable generation-file primitive only; publication requires the journal-wide lock.
 class FileRegionHandoffJournalCheckpointStore final {
 public:
  explicit FileRegionHandoffJournalCheckpointStore(std::filesystem::path directory,
@@ -36,7 +37,9 @@ public:
   if(ec||!std::filesystem::is_directory(directory_,ec)||ec)
    throw std::runtime_error("cannot create checkpoint directory");
  }
- RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint) const {
+ RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint,
+     const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
+  if(!coordination_lock.owns_lock()) return RegionHandoffJournalCheckpointStoreResult::LockNotHeld;
   auto encoded=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
   if(!encoded||encoded->size()>max_bytes_) return RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint;
   const auto destination=checkpoint_path(checkpoint.generation);

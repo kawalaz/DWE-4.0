@@ -1,3 +1,8 @@
+### Require journal-wide lock for immutable checkpoint and segment publication (2026-12-22)
+- Checkpoint and DWHL segment generation stores now require a held `FileRegionHandoffJournalCoordinationLock` for every publication attempt and return an explicit `LockNotHeld` result otherwise. This brings their API boundary in line with manifest publication and the ADR-0008 writer/recovery serialization rule.
+- Unit coverage verifies lock rejection, successful publication while holding the lock, immutable idempotency/conflict behavior, and generation recovery setup under the same lock.
+- Loading remains read-only and does not require the writer lock; callers still own the transaction spanning capture, generation writes, and manifest commit. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Add versioned region handoff log segment image codec (2026-12-22)
 - Added DWHL v1 segment image format: generation, base sequence, header checksum, and contiguous encoded journal records. Empty suffix segments are valid; sequence overflow, gaps, malformed records, and header corruption are rejected.
 - Exposes a digest over the complete encoded segment image for the manifest's `log_segment_digest` field. FNV-1a is accidental-corruption detection only, not authentication.
