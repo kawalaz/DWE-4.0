@@ -1151,8 +1151,8 @@ int main(){
         std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-96.dwhc")&&
         std::filesystem::exists(fault_root/"segments"/"log-segment-106.dwhl"),
         "reject stale manifest generation after preparing immutable files");
-  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==2,
-        "stale publisher retry leaves active manifest generation unchanged");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==3,
+        "stale publisher rejection preserves the generation committed by exact retry");
   RegionHandoffJournal recovered_after_stale_publish;
   check(FileRegionHandoffJournalGenerationRecovery::recover(
          recovered_after_stale_publish,mfs,cps,logs,fault_lock)==

@@ -2710,3 +2710,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Corrected the generation-publisher test so the retry after an injected pre-commit manifest `Indeterminate` republishes the same checkpoint, log segment, and manifest generation that produced the ambiguous result.
 - The previous assertion accidentally retried an earlier, unrelated failed manifest transaction, leaving the ambiguous transaction untested. The corrected test proves its already-published immutable files can be reused and its exact manifest transaction committed.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Align stale-manifest regression with exact retry generation (2026-12-22)
+- The exact retry test now commits manifest generation 3. Updated the following stale-generation regression to assert that generation 3 remains active when generation 2 is rejected; the old assertion still expected generation 2 from the previous test sequence.
+- CI for parent 5e43e1543e979de8381ee54bad49be8b28e8f0ba exposed this single failing assertion in the journal test across GCC, Clang/ASan and MSVC test runs. Build completed; 46 of 47 CTest cases passed, with this assertion the reported failure.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge and master remains untouched.
