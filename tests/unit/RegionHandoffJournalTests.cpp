@@ -790,6 +790,42 @@ int main(){
  std::filesystem::remove_all(no_previous_directory,no_previous_cleanup_error);
  check(!no_previous_cleanup_error,"remove no-previous manifest repair test directory");
 
+ // A missing active manifest must not permit rollback behind the retained previous generation.
+ const auto missing_active_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-manifest-missing-active-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalManifestStore missing_active_store(missing_active_directory);
+  FileRegionHandoffJournalCoordinationLock missing_active_lock(missing_active_directory/"journal.lock");
+  check(missing_active_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for missing-active manifest regression");
+  auto generation_three=manifest;
+  auto generation_four=manifest;generation_four.generation=4;generation_four.log_generation=12;
+  check(missing_active_store.publish(generation_three,missing_active_lock)==RegionHandoffJournalManifestStoreResult::Durable&&
+        missing_active_store.publish(generation_four,missing_active_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+        "seed active and previous manifests before removing active");
+  std::error_code remove_active_error;
+  std::filesystem::remove(missing_active_directory/"manifest.active.dwhm",remove_active_error);
+  check(!remove_active_error,"remove active manifest while retaining previous generation");
+  check(missing_active_store.publish(generation_three,missing_active_lock)==
+        RegionHandoffJournalManifestStoreResult::StaleGeneration,
+        "reject stale publication when active manifest is missing and previous remains");
+  std::vector<RegionHandoffJournalManifest> missing_active_candidates;
+  check(missing_active_store.load_candidates(missing_active_candidates)&&
+        missing_active_candidates.size()==1&&missing_active_candidates.front().generation==3,
+        "preserve previous generation after stale missing-active publication");
+  auto generation_five=manifest;generation_five.generation=5;generation_five.log_generation=13;
+  check(missing_active_store.publish(generation_five,missing_active_lock)==
+        RegionHandoffJournalManifestStoreResult::Durable,
+        "allow missing-active repair with generation newer than previous");
+  check(missing_active_store.load_candidates(missing_active_candidates)&&
+        missing_active_candidates.size()==2&&missing_active_candidates[0].generation==5&&
+        missing_active_candidates[1].generation==3,
+        "publish newer active manifest while retaining previous fallback");
+ }
+ std::error_code missing_active_cleanup_error;
+ std::filesystem::remove_all(missing_active_directory,missing_active_cleanup_error);
+ check(!missing_active_cleanup_error,"remove missing-active manifest test directory");
+
  std::error_code manifest_cleanup_error;
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");

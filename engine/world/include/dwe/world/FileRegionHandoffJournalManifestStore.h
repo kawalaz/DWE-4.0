@@ -98,7 +98,8 @@ public:
                 return backup == WriteResult::IoError
                     ? RegionHandoffJournalManifestStoreResult::IoError
                     : RegionHandoffJournalManifestStoreResult::Indeterminate;
-        } else if (active_result == FileRegionHandoffJournalLoadResult::InvalidData) {
+        } else if (active_result == FileRegionHandoffJournalLoadResult::InvalidData ||
+                   active_result == FileRegionHandoffJournalLoadResult::Missing) {
             std::vector<std::uint8_t> previous_bytes;
             const auto previous_result = read_bytes(previous, previous_bytes);
             if (previous_result == FileRegionHandoffJournalLoadResult::IoError)

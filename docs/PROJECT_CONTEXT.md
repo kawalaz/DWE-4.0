@@ -2632,3 +2632,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Correct zero-manifest preflight artifact assertions (2026-12-22)
 - The first CI run after isolating the zero-manifest fixture showed that its absence assertions still referenced generation 71/81, which had already been published by the preceding success-path test. Updated them to check the actual attempted generation files 72/82.
 - The zero-manifest case now verifies that its own checkpoint and segment are not written; the prior successful generation remains valid. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject stale publication when the active handoff manifest is missing (2026-12-22)
+- The manifest store now applies the same previous-generation validation when the active file is missing as when it is corrupt. A retained valid previous manifest remains the generation floor; a publication at or below it is rejected as StaleGeneration.
+- Added regression coverage for deleting active while retaining previous, verifying stale rejection preserves the previous candidate and a strictly newer generation can repair the active slot. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
