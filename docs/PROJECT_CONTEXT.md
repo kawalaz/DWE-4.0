@@ -2685,3 +2685,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added publisher-level integration coverage for a pre-existing checkpoint generation whose bytes differ from the requested payload.
 - The publisher must stop at the checkpoint stage: it must not write the proposed log segment or publish a new manifest. The test verifies the previous manifest remains the only recovery candidate and recovery still loads the previously committed generation.
 - This complements the immutable log-segment collision regression and covers both immutable inputs to the generation transaction. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify stale publisher generation leaves recovery manifest unchanged (2026-12-22)
+- Added publisher-level coverage for a stale manifest generation after a newer generation is already active.
+- The publisher may prepare immutable checkpoint and segment files, but the manifest store rejects the stale generation. The test verifies the active/previous manifest candidates are unchanged and recovery continues from the committed active generation, ignoring the orphan immutable files.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

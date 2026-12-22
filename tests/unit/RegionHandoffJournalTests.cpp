@@ -1113,6 +1113,26 @@ int main(){
         !recovered_after_retry.recovery_required(),
         "recovery loads the new generation after manifest retry commits");
 
+  // A stale manifest generation must not replace the active generation even
+  // when its immutable checkpoint and segment files are successfully prepared.
+  RegionHandoffJournalCheckpoint stale_checkpoint{96,0,{}};
+  RegionHandoffJournalLogSegment stale_segment{106,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         stale_checkpoint,stale_segment,2,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::ManifestFailed&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-96.dwhc")&&
+        std::filesystem::exists(fault_root/"segments"/"log-segment-106.dwhl"),
+        "reject stale manifest generation after preparing immutable files");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==2,
+        "stale publisher retry leaves active manifest generation unchanged");
+  RegionHandoffJournal recovered_after_stale_publish;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_stale_publish,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_stale_publish.next_sequence()==1&&
+        !recovered_after_stale_publish.recovery_required(),
+        "recovery ignores orphan files from stale manifest publication");
+
  }
  std::error_code fault_cleanup_error;
  std::filesystem::remove_all(fault_root,fault_cleanup_error);
