@@ -73,10 +73,6 @@ inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noe
 }
 class RegionHandoffJournalCodec {
 public:
- static bool validate(const RegionHandoffJournalCheckpoint& checkpoint) {
-    return checkpoint.generation!=0 &&
-           validate_records(checkpoint.last_global_sequence,checkpoint.latest_records);
- }
  static std::optional<std::vector<std::uint8_t>> encode(const RegionHandoffJournalRecord& r){
     using namespace region_handoff_journal_detail;if(!valid(r))return std::nullopt;
     std::vector<std::uint8_t> o;o.reserve(encoded_bytes);put32(o,magic);o.push_back(1);o.insert(o.end(),3,0);
@@ -127,6 +123,10 @@ class RegionHandoffJournalCheckpointCodec {
     return last_sequence==0 || maximum_sequence==last_sequence;
  }
 public:
+ static bool validate(const RegionHandoffJournalCheckpoint& checkpoint) {
+    return checkpoint.generation!=0 &&
+           validate_records(checkpoint.last_global_sequence,checkpoint.latest_records);
+ }
  static std::optional<std::vector<std::uint8_t>> encode(
      const RegionHandoffJournalCheckpoint& checkpoint) {
     if (!checkpoint.generation) return std::nullopt;
