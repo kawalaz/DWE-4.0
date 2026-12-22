@@ -566,8 +566,8 @@ int main(){
     corrupt.write(damage,sizeof(damage));
    }
    RegionHandoffJournal recovered;
-   check(corrupt_generation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
-         "acquire lock before corrupt-generation fallback recovery");
+   check(corrupt_generation_lock.owns_lock(),
+         "retain journal-wide lock through corrupt-generation fallback recovery");
    const auto fallback=FileRegionHandoffJournalGenerationRecovery::recover(
     recovered,mfs,cps,logs,corrupt_generation_lock);
    check(fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&

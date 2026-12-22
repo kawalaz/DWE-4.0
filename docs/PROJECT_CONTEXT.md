@@ -2441,3 +2441,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - `FileRegionHandoffJournalManifestStore::publish` now requires the same coordination-lock object used by generation recovery and returns `LockNotHeld` before reading or replacing manifest files when the caller does not own it.
 - Updated manifest-store and generation-recovery integration tests to prove unlocked publication is rejected and all active/previous manifest updates occur while the journal lock is held.
 - This is an API-level guard at manifest publication and generation recovery boundaries. It does not automatically lock journal append, checkpoint capture or immutable checkpoint/log segment publication; the transaction owner must retain the same lock across those operations. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct lock ownership setup in generation-recovery tests (2026-12-22)
+- Fixed the manifest-driven recovery integration test to release the coordination lock before asserting that recovery rejects an unlocked caller, then reacquire it before the successful recovery path.
+- Fixed the corrupt-active-checkpoint fallback test to assert that the already-held lock remains owned instead of attempting a second acquisition and incorrectly expecting `Acquired`. Repeated acquisition by the same lock object correctly returns `AlreadyOwned`.
+- Production locking behavior is unchanged; this corrects test setup and assertions. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
