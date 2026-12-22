@@ -2410,3 +2410,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Extended manifest-driven generation recovery integration coverage: after publishing two complete generations and advancing the manifest, the active checkpoint file is overwritten with malformed bytes while the previous generation remains intact.
 - Recovery must reject the active checkpoint and restore the previous checkpoint plus its validated log suffix. This complements the existing missing-active-segment fallback and verifies that a present-but-corrupt checkpoint is not treated as usable.
 - Test-only hardening; recovery remains fail-closed and does not repair or overwrite corrupt generation files. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Add explicit cross-process handoff journal coordination lock (2026-12-22)
+- Added `FileRegionHandoffJournalCoordinationLock`, a separate RAII lock-file primitive for serializing a complete journal-wide transaction across processes. POSIX uses non-blocking exclusive `flock`; Windows uses `LockFileEx` with fail-immediately semantics.
+- The lock is deliberately separate from store-local append/read locks. A caller can hold it across recovery, checkpoint/segment validation, append coordination and manifest publication without recursively acquiring the same lock through existing store methods.
+- Added a test proving a second independent handle is excluded until the first releases the lock, after which acquisition succeeds.
+- This is a coordination primitive only; existing append/recovery/publication entry points do not yet acquire it automatically. Callers must explicitly hold the same lock-file path around the entire transaction. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

@@ -1,5 +1,6 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalStore.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include "dwe/world/RegionHandoffJournalManifest.h"
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
@@ -74,6 +75,21 @@ int main(){
  MemoryStore abort_store;RegionHandoffJournal abort_journal;check(abort_journal.append(abort_store,r),"seed abort");
  auto aborted=r;aborted.event=RegionHandoffJournalEvent::Aborted;
  check(abort_journal.append(abort_store,aborted),"allow pre-fence abort without snapshot");
+
+ // The journal-wide lock excludes a second independent process handle.
+ const auto coordination_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-coordination-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock first(coordination_root/"journal.lock");
+  FileRegionHandoffJournalCoordinationLock second(coordination_root/"journal.lock");
+  check(first.try_lock()&&first.owns_lock(),"first coordination lock acquisition");
+  check(!second.try_lock()&&!second.owns_lock(),"second coordination lock is excluded");
+  first.unlock();
+  check(second.try_lock()&&second.owns_lock(),"coordination lock can be acquired after release");
+ }
+ std::error_code coordination_cleanup_error;
+ std::filesystem::remove_all(coordination_root,coordination_cleanup_error);
+ check(!coordination_cleanup_error,"remove coordination lock test directory");
 
  // Recovery diagnostics identify the first bad physical record.
  auto make_begin_bytes=[&](std::uint64_t seq,std::uint64_t id=9001) {
