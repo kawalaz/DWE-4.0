@@ -71,15 +71,17 @@ public:
             if (!RegionHandoffJournalManifestCodec::decode(current, decoded)) {
                 std::vector<std::uint8_t> previous_bytes;
                 const auto previous_result = read_bytes(previous, previous_bytes);
-                if (previous_result == FileRegionHandoffJournalLoadResult::IoError ||
-                    previous_result == FileRegionHandoffJournalLoadResult::Missing)
+                if (previous_result == FileRegionHandoffJournalLoadResult::IoError)
                     return RegionHandoffJournalManifestStoreResult::Indeterminate;
-                RegionHandoffJournalManifest previous_decoded;
-                if (previous_result != FileRegionHandoffJournalLoadResult::Loaded ||
-                    !RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                if (previous_result == FileRegionHandoffJournalLoadResult::InvalidData)
                     return RegionHandoffJournalManifestStoreResult::InvalidManifest;
-                if (manifest.generation <= previous_decoded.generation)
-                    return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+                if (previous_result == FileRegionHandoffJournalLoadResult::Loaded) {
+                    RegionHandoffJournalManifest previous_decoded;
+                    if (!RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                        return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+                    if (manifest.generation <= previous_decoded.generation)
+                        return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+                }
                 const auto repaired = atomic_replace(active, *encoded);
                 if (repaired == WriteResult::Durable)
                     return RegionHandoffJournalManifestStoreResult::Durable;
@@ -99,15 +101,17 @@ public:
         } else if (active_result == FileRegionHandoffJournalLoadResult::InvalidData) {
             std::vector<std::uint8_t> previous_bytes;
             const auto previous_result = read_bytes(previous, previous_bytes);
-            if (previous_result == FileRegionHandoffJournalLoadResult::IoError ||
-                previous_result == FileRegionHandoffJournalLoadResult::Missing)
+            if (previous_result == FileRegionHandoffJournalLoadResult::IoError)
                 return RegionHandoffJournalManifestStoreResult::Indeterminate;
-            RegionHandoffJournalManifest previous_decoded;
-            if (previous_result != FileRegionHandoffJournalLoadResult::Loaded ||
-                !RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+            if (previous_result == FileRegionHandoffJournalLoadResult::InvalidData)
                 return RegionHandoffJournalManifestStoreResult::InvalidManifest;
-            if (manifest.generation <= previous_decoded.generation)
-                return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+            if (previous_result == FileRegionHandoffJournalLoadResult::Loaded) {
+                RegionHandoffJournalManifest previous_decoded;
+                if (!RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                    return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+                if (manifest.generation <= previous_decoded.generation)
+                    return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+            }
             const auto repaired = atomic_replace(active, *encoded);
             if (repaired == WriteResult::Durable)
                 return RegionHandoffJournalManifestStoreResult::Durable;

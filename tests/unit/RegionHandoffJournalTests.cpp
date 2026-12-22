@@ -572,6 +572,31 @@ int main(){
   check(manifest_store.publish(invalid_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
         "reject invalid manifest before filesystem publication");
  }
+ // A corrupt first active manifest can be repaired even when no previous
+ // generation exists; absence of a fallback is not itself an I/O failure.
+ const auto no_previous_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-manifest-no-previous-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalManifestStore no_previous_store(no_previous_directory);
+  FileRegionHandoffJournalCoordinationLock no_previous_lock(no_previous_directory/"journal.lock");
+  check(no_previous_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for first-generation manifest repair test");
+  check(no_previous_store.publish(manifest,no_previous_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+        "publish first manifest before corrupting active without a previous generation");
+  {
+   std::ofstream corrupt(no_previous_directory/"manifest.active.dwhm",std::ios::binary|std::ios::trunc);
+   const char truncated[]={'D','W','H','M'};
+   corrupt.write(truncated,sizeof(truncated));
+  }
+  auto repair_without_previous=manifest;repair_without_previous.generation=4;
+  check(no_previous_store.publish(repair_without_previous,no_previous_lock)==
+        RegionHandoffJournalManifestStoreResult::Durable,
+        "repair corrupt first active manifest when no previous manifest exists");
+ }
+ std::error_code no_previous_cleanup_error;
+ std::filesystem::remove_all(no_previous_directory,no_previous_cleanup_error);
+ check(!no_previous_cleanup_error,"remove no-previous manifest repair test directory");
+
  std::error_code manifest_cleanup_error;
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");
