@@ -2516,3 +2516,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI exposed that the fixed-size manifest reader classifies a truncated active manifest as an I/O failure before recovery can treat it as corrupt data.
 - Publication now checks the file size after a failed fixed-size read: a size other than the encoded 64 bytes enters the corruption-repair path; an inaccessible file or a correctly sized file that cannot be read remains Indeterminate.
 - The previous valid manifest is still validated and preserved before replacing the active manifest. Regression test added in the preceding commit now exercises this exact truncated-file case.
+
+
+### Refuse handoff manifest repair when the previous fallback is corrupt (2026-12-22)
+- Extended manifest-store regression coverage for the fail-closed repair boundary: when the active manifest is truncated and the previous manifest has a valid fixed size but fails its checksum, publication returns `InvalidManifest`.
+- The test verifies neither active nor previous bytes are replaced and no recovery candidate is exposed. This protects the last-known-good fallback rule from silently accepting a corrupt backup.
+- Production behavior is unchanged; no local build/test was run. Exact-SHA CI is required. No PR/merge; `master` remains untouched.

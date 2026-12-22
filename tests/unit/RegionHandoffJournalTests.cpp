@@ -537,6 +537,30 @@ int main(){
   check(manifest_store.load_candidates(candidates)&&candidates.size()==2&&
         candidates[0].generation==5&&candidates[1].generation==3,
         "retain previous valid manifest after active manifest repair");
+  // A corrupt fallback must stop active-manifest repair before replacing either file.
+  if(manifest_bytes){
+   auto damaged_previous=*manifest_bytes;damaged_previous[12]^=1;
+   {
+    std::ofstream corrupt_previous(manifest_directory/"manifest.previous.dwhm",
+                                   std::ios::binary|std::ios::trunc);
+    corrupt_previous.write(reinterpret_cast<const char*>(damaged_previous.data()),
+                           static_cast<std::streamsize>(damaged_previous.size()));
+   }
+   {
+    std::ofstream corrupt_active(manifest_directory/"manifest.active.dwhm",
+                                 std::ios::binary|std::ios::trunc);
+    const char truncated[]={'D','W','H','M'};
+    corrupt_active.write(truncated,sizeof(truncated));
+   }
+   auto blocked_repair=next_manifest;blocked_repair.generation=6;
+   check(manifest_store.publish(blocked_repair,manifest_lock)==
+         RegionHandoffJournalManifestStoreResult::InvalidManifest,
+         "refuse active-manifest repair when the previous fallback is corrupt");
+   check(!manifest_store.load_candidates(candidates)&&candidates.empty()&&
+         std::filesystem::file_size(manifest_directory/"manifest.active.dwhm")==4&&
+         std::filesystem::file_size(manifest_directory/"manifest.previous.dwhm")==64,
+         "leave both corrupt manifests untouched when fallback validation fails");
+  }
   auto invalid_manifest=next_manifest;invalid_manifest.generation=0;
   check(manifest_store.publish(invalid_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
         "reject invalid manifest before filesystem publication");
