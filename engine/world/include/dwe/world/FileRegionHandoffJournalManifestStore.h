@@ -172,7 +172,7 @@ private:
     FileRegionHandoffJournalLoadResult read_bytes(
         const std::filesystem::path& path, std::vector<std::uint8_t>& out) const {
         std::error_code status_error;
-        const auto status = std::filesystem::status(path, status_error);
+        const auto status = std::filesystem::symlink_status(path, status_error);
         if (status_error) {
             if (status_error == std::errc::no_such_file_or_directory)
                 return FileRegionHandoffJournalLoadResult::Missing;
@@ -204,10 +204,10 @@ private:
         if (!CloseHandle(file)) ok = false;
         if (!ok) return FileRegionHandoffJournalLoadResult::IoError;
 #else
-        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0) return FileRegionHandoffJournalLoadResult::IoError;
         struct stat actual{};
-        bool ok = ::fstat(fd, &actual) == 0 && actual.st_size == 64;
+        bool ok = ::fstat(fd, &actual) == 0 && S_ISREG(actual.st_mode) && actual.st_size == 64;
         std::size_t offset = 0;
         while (ok && offset < bytes.size()) {
             const auto count = ::read(fd, bytes.data() + offset, bytes.size() - offset);

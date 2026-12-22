@@ -13,6 +13,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 using namespace dwe::world;
 class MemoryStore final:public IRegionHandoffJournalStore{
 public:
@@ -51,6 +54,37 @@ struct FailingManifestPublisher {
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
+#ifndef _WIN32
+ // Reject non-regular filesystem objects without opening/blocking on a FIFO.
+ const auto fifo_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-fifo-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto fifo_checkpoint_dir=fifo_root/"checkpoints";
+ const auto fifo_segment_dir=fifo_root/"segments";
+ const auto fifo_manifest_dir=fifo_root/"manifests";
+ {
+  FileRegionHandoffJournalCheckpointStore fifo_checkpoints(fifo_checkpoint_dir);
+  FileRegionHandoffJournalLogSegmentStore fifo_segments(fifo_segment_dir);
+  FileRegionHandoffJournalManifestStore fifo_manifests(fifo_manifest_dir);
+  FileRegionHandoffJournalCheckpoint checkpoint_out;
+  RegionHandoffJournalLogSegment segment_out;
+  std::vector<RegionHandoffJournalManifest> manifest_out;
+  const auto checkpoint_fifo=fifo_checkpoint_dir/"checkpoint-77.dwhc";
+  const auto segment_fifo=fifo_segment_dir/"log-segment-77.dwhl";
+  const auto manifest_fifo=fifo_manifest_dir/"manifest.active.dwhm";
+  check(::mkfifo(checkpoint_fifo.c_str(),0600)==0,"create checkpoint FIFO fixture");
+  check(::mkfifo(segment_fifo.c_str(),0600)==0,"create segment FIFO fixture");
+  check(::mkfifo(manifest_fifo.c_str(),0600)==0,"create manifest FIFO fixture");
+  check(fifo_checkpoints.load_result(77,checkpoint_out)==FileRegionHandoffJournalLoadResult::IoError,
+        "reject checkpoint FIFO without blocking");
+  check(fifo_segments.load_result(77,0,0,segment_out)==FileRegionHandoffJournalLoadResult::IoError,
+        "reject log segment FIFO without blocking");
+  check(fifo_manifests.load_candidates_result(manifest_out)==FileRegionHandoffJournalLoadResult::IoError,
+        "reject manifest FIFO without blocking");
+ }
+ std::error_code fifo_cleanup_error;
+ std::filesystem::remove_all(fifo_root,fifo_cleanup_error);
+ check(!fifo_cleanup_error,"remove FIFO rejection test directory");
+#endif
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
  r.transfer_id=9001;r.region={7};r.source={10};r.target={20};r.source_epoch=12;
  check(journal.append(store,r),"append begin");

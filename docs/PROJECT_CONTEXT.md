@@ -2560,3 +2560,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Removed the follow-up boolean path-existence probe, which collapsed invalid data and filesystem errors into a single ambiguous outcome and performed a second path lookup.
 - Added regression tests for oversized pre-existing checkpoint and segment files. Publication must report Conflict and preserve the occupied generation bytes/size rather than treating it as an I/O failure or attempting replacement.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject non-regular handoff generation files before reading (2026-12-22)
+- Checkpoint, log-segment and manifest readers now inspect the path without following symlinks and reject non-regular objects before attempting content reads.
+- POSIX opens use O_NOFOLLOW and O_NONBLOCK, then verify the opened descriptor is a regular file with fstat. This closes the FIFO blocking hazard and narrows path-swap races between metadata inspection and open.
+- Added POSIX regression coverage using named pipes at active checkpoint, segment and manifest paths; each read must return IoError promptly rather than blocking or accepting non-file content.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

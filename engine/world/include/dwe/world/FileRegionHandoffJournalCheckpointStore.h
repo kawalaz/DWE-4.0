@@ -166,12 +166,13 @@ private:
  }
  FileRegionHandoffJournalLoadResult read_bytes(const std::filesystem::path& path,std::vector<std::uint8_t>& out) const {
   std::error_code status_error;
-  const auto status=std::filesystem::status(path,status_error);
+  const auto status=std::filesystem::symlink_status(path,status_error);
   if(status_error) {
    if(status_error==std::errc::no_such_file_or_directory)return FileRegionHandoffJournalLoadResult::Missing;
    return FileRegionHandoffJournalLoadResult::IoError;
   }
   if(!std::filesystem::exists(status))return FileRegionHandoffJournalLoadResult::Missing;
+  if(!std::filesystem::is_regular_file(status))return FileRegionHandoffJournalLoadResult::IoError;
   std::error_code size_error;const auto size=std::filesystem::file_size(path,size_error);
   if(size_error)return FileRegionHandoffJournalLoadResult::IoError;
   if(size>max_bytes_||size>out.max_size())return FileRegionHandoffJournalLoadResult::InvalidData;
@@ -190,9 +191,9 @@ private:
   if(!CloseHandle(file))ok=false;
   if(!ok)return FileRegionHandoffJournalLoadResult::IoError;
 #else
-  const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+  const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(fd<0)return FileRegionHandoffJournalLoadResult::IoError;
-  struct stat st{};bool ok=::fstat(fd,&st)==0&&st.st_size>=0&&static_cast<unsigned long long>(st.st_size)==size;
+  struct stat st{};bool ok=::fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>=0&&static_cast<unsigned long long>(st.st_size)==size;
   std::size_t offset=0;
   while(ok&&offset<bytes.size()) {
    const auto received=::read(fd,bytes.data()+offset,bytes.size()-offset);
