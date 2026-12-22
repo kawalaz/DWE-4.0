@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1003,6 +1004,23 @@ int main(){
               ("log-segment-"+std::to_string(segment_generation)+".dwhl")),
           "reject checkpoint-relative source/target/epoch identity conflict before publication");
   }
+
+  // The maximum global sequence cannot be checkpointed because recovery
+  // must compute the next sequence without wrapping around to zero.
+  const auto maximum_sequence = std::numeric_limits<std::uint64_t>::max();
+  auto exhausted_checkpoint = checkpoint;
+  exhausted_checkpoint.generation = 79;
+  exhausted_checkpoint.last_global_sequence = maximum_sequence;
+  exhausted_checkpoint.latest_records.front().sequence = maximum_sequence;
+  RegionHandoffJournalLogSegment exhausted_segment{89,maximum_sequence,{}};
+  check(FileRegionHandoffJournalCheckpointCodec::encode(exhausted_checkpoint).has_value() &&
+        FileRegionHandoffJournalLogSegmentCodec::encode(exhausted_segment).has_value() &&
+        FileRegionHandoffJournalGenerationPublisher::publish(
+          exhausted_checkpoint,exhausted_segment,10,publish_checkpoints,publish_segments,
+          publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration &&
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-79.dwhc") &&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-89.dwhl"),
+        "reject exhausted global sequence before publishing immutable generation files");
 
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.

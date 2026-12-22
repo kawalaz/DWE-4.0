@@ -2728,3 +2728,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended generation-publisher regression coverage beyond region changes: a contiguous, legal `SnapshotStaged` suffix reusing a checkpoint transfer ID is independently rejected when source server, target server, or source epoch differs.
 - Each case asserts rejection occurs before either immutable checkpoint or log-segment file is created. This exercises the full transfer identity tuple through checkpoint-relative recovery validation.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject generation publication at exhausted journal sequence (2026-12-23)
+- Added publisher-level regression coverage for a codec-valid checkpoint whose last global sequence is UINT64_MAX and an empty suffix based at that sequence.
+- Checkpoint and segment encodings are confirmed valid, but checkpoint-relative recovery must reject the generation because it cannot safely compute the next sequence without overflow. The test verifies no immutable checkpoint or segment is written.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
