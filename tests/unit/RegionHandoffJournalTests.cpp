@@ -421,7 +421,10 @@ int main(){
  }
  {
   FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,40);
-  check(bounded_store.publish(checkpoint,checkpoint_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+  FileRegionHandoffJournalCoordinationLock bounded_lock(checkpoint_directory/"journal.lock");
+  check(bounded_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock before bounded checkpoint validation");
+  check(bounded_store.publish(checkpoint,bounded_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "enforce checkpoint store maximum byte size");
  }
  std::error_code checkpoint_cleanup_error;
