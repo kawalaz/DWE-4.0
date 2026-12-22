@@ -839,10 +839,10 @@ int main(){
         "reject segment whose base does not match checkpoint");
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
-  RegionHandoffJournalCheckpoint invalid_checkpoint_generation{0,0,{}};
+  RegionHandoffJournalCheckpoint checkpoint_for_zero_manifest{72,0,{}};
   RegionHandoffJournalLogSegment valid_segment_for_preflight{82,0,{}};
   check(FileRegionHandoffJournalGenerationPublisher::publish(
-         publish_checkpoint,valid_segment_for_preflight,0,publish_checkpoints,publish_segments,
+         checkpoint_for_zero_manifest,valid_segment_for_preflight,0,publish_checkpoints,publish_segments,
          publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
         !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-71.dwhc")&&
         !std::filesystem::exists(publish_root/"segments"/"log-segment-81.dwhl"),

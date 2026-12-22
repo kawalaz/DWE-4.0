@@ -2620,5 +2620,5 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 ### Reject invalid handoff generation metadata before publication side effects (2026-12-22)
 - Extended generation-publisher preflight regression coverage for a zero manifest generation, zero checkpoint generation, and zero log-segment generation.
-- Each invalid input must return InvalidGeneration before either immutable checkpoint or segment file is written. This verifies the publisher validates the complete generation tuple before beginning its checkpoint → segment → manifest sequence.
+- Each invalid input must return InvalidGeneration before either immutable checkpoint or segment file is written. The zero-manifest case uses fresh generation IDs so the absence assertions do not accidentally inspect files created by the preceding successful publication. This verifies the publisher validates the complete generation tuple before beginning its checkpoint → segment → manifest sequence.
 - Test/documentation-only change. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
