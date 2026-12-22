@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Accepted; checkpoint capture API, codec and suffix recovery implemented, durable generations and rotation deferred
+- **Status:** Accepted; checkpoint capture API, codec, suffix recovery and immutable checkpoint generation files implemented; manifest publication and rotation deferred
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 
@@ -76,6 +76,10 @@ The existing single-file journal remains format version 1 and must continue to r
 - Concurrent append exclusion during checkpoint capture and publication.
 - v1 migration, reopen verification, and rollback to the untouched v1 journal.
 - Disk-full, permission, short-write, flush-failure and indeterminate-outcome handling.
+
+## Implementation status
+
+The checkpoint capture API, canonical checkpoint codec, checkpoint-plus-suffix recovery, and a create-only filesystem checkpoint generation store are implemented. The generation store verifies temporary-file contents before publication and refuses to replace an existing generation. It is not yet a rotation protocol: it has no manifest, no segment generation/header, no shared append/checkpoint lock, no v1 migration, and no garbage collection. Callers must externally quiesce journal appends during capture and must not infer that a published checkpoint is the active recovery base until a future manifest protocol selects it.
 
 ## Consequences
 

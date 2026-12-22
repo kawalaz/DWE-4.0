@@ -1,5 +1,6 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalStore.h"
+#include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -258,6 +259,52 @@ int main(){
  std::error_code journal_cleanup_error;
  std::filesystem::remove_all(journal_path.parent_path(),journal_cleanup_error);
  check(!journal_cleanup_error,"remove file journal test directory");
+
+
+ // Immutable filesystem checkpoint generations: durable publication, reopen,
+ // idempotent retry, conflicting generation, corruption and size bounds.
+ const auto checkpoint_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-checkpoints-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore checkpoint_store(checkpoint_directory);
+  check(checkpoint_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::Durable,
+        "publish immutable checkpoint generation");
+  check(checkpoint_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::AlreadyExists,
+        "identical checkpoint generation publication is idempotent");
+  RegionHandoffJournalCheckpoint loaded_checkpoint;
+  check(checkpoint_store.load(checkpoint.generation,loaded_checkpoint)&&
+        loaded_checkpoint.generation==checkpoint.generation&&
+        loaded_checkpoint.last_global_sequence==checkpoint.last_global_sequence&&
+        loaded_checkpoint.latest_records.size()==checkpoint.latest_records.size(),
+        "load and decode published checkpoint after reopen");
+  auto conflicting_checkpoint=checkpoint;
+  conflicting_checkpoint.last_global_sequence++;
+  check(checkpoint_store.publish(conflicting_checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+        "reject structurally invalid checkpoint before publication");
+  conflicting_checkpoint=checkpoint;
+  conflicting_checkpoint.latest_records.front().event=RegionHandoffJournalEvent::ReconciliationRequired;
+  check(checkpoint_store.publish(conflicting_checkpoint)==RegionHandoffJournalCheckpointStoreResult::Conflict,
+        "refuse different bytes for an existing immutable generation");
+  const auto checkpoint_file=checkpoint_directory/
+      ("checkpoint-"+std::to_string(checkpoint.generation)+".dwhc");
+  {
+   std::ofstream corrupt(checkpoint_file,std::ios::binary|std::ios::trunc);
+   const char damaged[]={'D','W','H','C'};corrupt.write(damaged,sizeof(damaged));
+  }
+  const auto unchanged_checkpoint=loaded_checkpoint;
+  check(!checkpoint_store.load(checkpoint.generation,loaded_checkpoint)&&
+        loaded_checkpoint.generation==unchanged_checkpoint.generation&&
+        loaded_checkpoint.last_global_sequence==unchanged_checkpoint.last_global_sequence,
+        "reject corrupt checkpoint without changing caller output");
+ }
+ {
+  FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,39);
+  check(bounded_store.publish(empty_checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+        "enforce checkpoint store maximum byte size");
+ }
+ std::error_code checkpoint_cleanup_error;
+ std::filesystem::remove_all(checkpoint_directory,checkpoint_cleanup_error);
+ check(!checkpoint_cleanup_error,"remove checkpoint generation test directory");
 
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;

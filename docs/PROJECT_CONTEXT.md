@@ -2367,3 +2367,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Capture refuses generation zero and any journal whose recovery state is blocked. The result is validated through the checkpoint codec and retains every transfer identity, including terminal tombstones.
 - The API is explicitly owner-thread-only: callers must quiesce appends while capturing; it does not add synchronization or publish a durable checkpoint file. Durable generations, manifest publication, and rotation remain deferred under ADR-0008.
 - Added tests for empty capture, normal capture consistency, invalid generation, and refusal after failed recovery. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Persist immutable region handoff journal checkpoint generations (2026-12-22)
+- Added FileRegionHandoffJournalCheckpointStore for create-only checkpoint files named by generation. Publication encodes and size-checks the checkpoint, writes a uniquely created temporary file, flushes it, reads it back and verifies the bytes, then publishes without replacing an existing generation.
+- POSIX publication uses a same-directory hard link as the no-replace commit operation followed by a directory fsync; Windows uses MoveFileExW with MOVEFILE_WRITE_THROUGH. Ambiguous publication/cleanup/flush outcomes are reported as Indeterminate, not as durable success.
+- Re-publishing identical bytes returns AlreadyExists; a different payload for an existing generation returns Conflict. Loading validates the complete checkpoint and embedded generation before changing the caller's output object.
+- This is only an immutable generation-file primitive. It does not publish a manifest, coordinate checkpoint capture with journal appends, rotate log segments, migrate v1 journals, or garbage-collect files. Those operations still require the cross-process exclusion and crash protocol in ADR-0008. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
