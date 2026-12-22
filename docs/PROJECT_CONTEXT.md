@@ -1,4 +1,8 @@
-### Preserve indeterminate generation-publication outcomes (2026-12-22)\n- `FileRegionHandoffJournalGenerationPublisher` now propagates the explicit `Indeterminate` result from checkpoint, log-segment, and manifest stores instead of flattening it into a generic stage failure. Callers can distinguish a possibly durable operation from a known pre-commit failure and must stop for recovery before retrying.\n- Added fault-injection coverage for all three publication boundaries. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.\n\n### Fix epoch-overflow regression fixture compilation (2026-12-22)
+### Preserve indeterminate generation-publication outcomes (2026-12-22)
+- `FileRegionHandoffJournalGenerationPublisher` now propagates the explicit `Indeterminate` result from checkpoint, log-segment, and manifest stores instead of flattening it into a generic stage failure. Callers can distinguish a possibly durable operation from a known pre-commit failure and must stop for recovery before retrying.
+- Added fault-injection coverage for all three publication boundaries. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Fix epoch-overflow regression fixture compilation (2026-12-22)
 - CI #1400 exposed that the new epoch-overflow regression referenced `limits` before its declaration. The test now creates a local `RegionStateTransferLimits` fixture before constructing its receiver; production behavior is unchanged.
 - CI #1400 exact SHA `e93dbde1e8c67fe83e72a8063316fd9c3892e751` failed at compile time in Linux GCC, Clang, GCC ASan, Windows MSVC and both mTLS adapter builds because the shared coordinator test target did not compile. `gns-adapter` remained skipped. No local build/test was run.
 
