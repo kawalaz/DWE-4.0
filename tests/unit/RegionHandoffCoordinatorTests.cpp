@@ -48,8 +48,9 @@ int main() {
     check(overflow_directory.register_server({61}), "register epoch-overflow source");
     check(overflow_directory.register_server({62}), "register epoch-overflow target");
     check(overflow_migration.assign_region({67}, {61}), "assign epoch-overflow region");
+    RegionStateTransferLimits overflow_limits;
     RegionStateTransferReceiver overflow_receiver({62}, {61},
-        std::numeric_limits<std::uint64_t>::max(), limits);
+        std::numeric_limits<std::uint64_t>::max(), overflow_limits);
     MemoryJournalStore overflow_store;
     RegionHandoffJournal overflow_journal;
     RegionHandoffCoordinator overflow_handoff(overflow_migration, overflow_receiver,

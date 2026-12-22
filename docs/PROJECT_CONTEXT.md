@@ -1,3 +1,7 @@
+### Fix epoch-overflow regression fixture compilation (2026-12-22)
+- CI #1400 exposed that the new epoch-overflow regression referenced `limits` before its declaration. The test now creates a local `RegionStateTransferLimits` fixture before constructing its receiver; production behavior is unchanged.
+- CI #1400 exact SHA `e93dbde1e8c67fe83e72a8063316fd9c3892e751` failed at compile time in Linux GCC, Clang, GCC ASan, Windows MSVC and both mTLS adapter builds because the shared coordinator test target did not compile. `gns-adapter` remained skipped. No local build/test was run.
+
 ### Reject handoff at the maximum authority epoch (2026-12-22)
 - `RegionHandoffCoordinator::begin` now rejects `source_epoch == UINT64_MAX` before writing `Begun` or invoking migration preflight. The migration coordinator cannot advance that epoch, so persisting a transfer that can never commit only creates unnecessary abort/reconciliation state.
 - Added a regression proving the maximum epoch is rejected with zero journal appends and the coordinator remains idle. This is input validation only; authority, route and journal recovery semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
