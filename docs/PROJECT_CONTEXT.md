@@ -2447,3 +2447,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Fixed the manifest-driven recovery integration test to release the coordination lock before asserting that recovery rejects an unlocked caller, then reacquire it before the successful recovery path.
 - Fixed the corrupt-active-checkpoint fallback test to assert that the already-held lock remains owned instead of attempting a second acquisition and incorrectly expecting `Acquired`. Repeated acquisition by the same lock object correctly returns `AlreadyOwned`.
 - Production locking behavior is unchanged; this corrects test setup and assertions. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Recovery test lock release ordering correction (2026-12-22)
+- Explicitly release the coordination lock after publishing both manifests and before asserting recovery rejects an unlocked caller; reacquire it before the successful recovery attempt.
+- The corrupt-generation fallback test checks existing ownership instead of making a duplicate acquisition.
+- Test-only correction; production behavior unchanged. Exact-SHA CI is required.

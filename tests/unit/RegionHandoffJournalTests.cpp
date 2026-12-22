@@ -490,6 +490,7 @@ int main(){
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
    RegionHandoffJournal recovered_generation;
+   generation_lock.unlock();
    check(FileRegionHandoffJournalGenerationRecovery::recover(
           recovered_generation,generation_manifests,generation_checkpoints,generation_segments,
           generation_lock)==RegionHandoffJournalGenerationRecoveryResult::LockNotHeld,
