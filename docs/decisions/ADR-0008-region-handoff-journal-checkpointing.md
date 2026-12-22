@@ -79,7 +79,7 @@ The existing single-file journal remains format version 1 and must continue to r
 
 ## Implementation status
 
-The checkpoint capture API, canonical checkpoint codec, checkpoint-plus-suffix recovery, and a create-only filesystem checkpoint generation store are implemented. The generation store verifies temporary-file contents before publication and refuses to replace an existing generation. It is not yet a rotation protocol: it has no manifest, no segment generation/header, no shared append/checkpoint lock, no v1 migration, and no garbage collection. Callers must externally quiesce journal appends during capture and must not infer that a published checkpoint is the active recovery base until a future manifest protocol selects it.
+The checkpoint capture API, canonical checkpoint codec, checkpoint-plus-suffix recovery, a create-only filesystem checkpoint generation store, and a fixed-size versioned manifest codec are implemented. The generation store verifies temporary-file contents before publication and refuses to replace an existing generation. The manifest codec binds checkpoint/log generation IDs, base sequence, and content digests. It is not yet a rotation protocol: manifest files are not yet published or selected, log segments have no generation header, there is no shared append/checkpoint lock, no v1 migration, and no garbage collection. Callers must externally quiesce journal appends during capture and must not infer that a published checkpoint is the active recovery base until a future manifest protocol selects it.
 
 ## Consequences
 

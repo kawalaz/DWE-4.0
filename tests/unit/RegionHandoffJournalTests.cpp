@@ -1,6 +1,7 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalStore.h"
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
+#include "dwe/world/RegionHandoffJournalManifest.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -260,6 +261,31 @@ int main(){
  std::filesystem::remove_all(journal_path.parent_path(),journal_cleanup_error);
  check(!journal_cleanup_error,"remove file journal test directory");
 
+
+
+ // Versioned manifest codec binds immutable checkpoint/log generations to a base sequence.
+ RegionHandoffJournalManifest manifest{3,checkpoint.generation,11,
+     checkpoint.last_global_sequence,
+     region_handoff_journal_detail::checksum(*checkpoint_bytes),
+     region_handoff_journal_detail::checksum(std::span<const std::uint8_t>{})};
+ auto manifest_bytes=RegionHandoffJournalManifestCodec::encode(manifest);
+ RegionHandoffJournalManifest manifest_decoded;
+ check(manifest_bytes&&manifest_bytes->size()==64&&
+       RegionHandoffJournalManifestCodec::decode(*manifest_bytes,manifest_decoded)&&
+       manifest_decoded.generation==manifest.generation&&
+       manifest_decoded.checkpoint_generation==manifest.checkpoint_generation&&
+       manifest_decoded.log_generation==manifest.log_generation&&
+       manifest_decoded.base_sequence==manifest.base_sequence&&
+       manifest_decoded.checkpoint_digest==manifest.checkpoint_digest&&
+       manifest_decoded.log_segment_digest==manifest.log_segment_digest,
+       "round-trip versioned checkpoint and log manifest");
+ auto corrupt_manifest=manifest_bytes.value_or(std::vector<std::uint8_t>{});
+ if(!corrupt_manifest.empty()) corrupt_manifest[12]^=1;
+ check(!RegionHandoffJournalManifestCodec::decode(corrupt_manifest,manifest_decoded),
+       "reject manifest checksum corruption");
+ auto invalid_manifest=manifest;invalid_manifest.log_generation=0;
+ check(!RegionHandoffJournalManifestCodec::encode(invalid_manifest),
+       "reject manifest without a log generation");
 
  // Immutable filesystem checkpoint generations: durable publication, reopen,
  // idempotent retry, conflicting generation, corruption and size bounds.

@@ -2374,3 +2374,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - POSIX publication uses a same-directory hard link as the no-replace commit operation followed by a directory fsync; Windows uses MoveFileExW with MOVEFILE_WRITE_THROUGH. Ambiguous publication/cleanup/flush outcomes are reported as Indeterminate, not as durable success.
 - Re-publishing identical bytes returns AlreadyExists; a different payload for an existing generation returns Conflict. Loading validates the complete checkpoint and embedded generation before changing the caller's output object.
 - This is only an immutable generation-file primitive. It does not publish a manifest, coordinate checkpoint capture with journal appends, rotate log segments, migrate v1 journals, or garbage-collect files. Those operations still require the cross-process exclusion and crash protocol in ADR-0008. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Add versioned handoff journal manifest codec (2026-12-22)
+- Added a fixed-size DWHM v1 manifest codec binding a manifest generation to checkpoint generation, log generation, base sequence, and checkpoint/log-segment content digests.
+- The codec validates nonzero generation references, exact size, magic/version, and checksum; decode publishes output only after full validation. Digests reuse the journal FNV-1a checksum and are corruption detection, not cryptographic authentication.
+- This is serialization and validation only. It does not write or atomically replace active/previous manifest files, validate referenced files on disk, coordinate append locks, or perform rotation/recovery selection. No local build/test was run; exact-SHA CI is required.
