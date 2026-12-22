@@ -1242,6 +1242,18 @@ int main(){
           recovered_digest_mismatch.latest(9002,{7},{10},{20},12).has_value(),
           "reject validly encoded active log segment when manifest digest mismatches");
    }
+   // If the active manifest itself is missing, the sole surviving candidate is still previous.
+   std::error_code remove_active_manifest_error;
+   std::filesystem::remove(corrupt_generation_root/"manifests"/"manifest.active.dwhm",
+                           remove_active_manifest_error);
+   check(!remove_active_manifest_error,"remove active manifest before previous-only recovery");
+   RegionHandoffJournal previous_only_recovery;
+   const auto previous_only_result=FileRegionHandoffJournalGenerationRecovery::recover(
+    previous_only_recovery,mfs,cps,logs,corrupt_generation_lock);
+   check(previous_only_result==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         previous_only_recovery.next_sequence()==cp1.last_global_sequence+2&&
+         previous_only_recovery.latest(9002,{7},{10},{20},12).has_value(),
+         "classify recovery from the only surviving previous manifest correctly");
   }
  }
  std::error_code corrupt_generation_cleanup_error;

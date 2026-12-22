@@ -108,3 +108,8 @@ Fault-injection tests also assert strict short-circuit behavior: an indeterminat
 The file-backed journal append API requires the same journal-wide coordination lock used by checkpoint/segment publication, manifest publication and generation recovery. It rejects an append with `LockNotHeld` before opening or modifying the journal file when the caller does not own that lock. In-memory stores remain usable without a filesystem lock for deterministic state-machine tests. The transaction owner is responsible for holding one lock instance continuously across the complete append/checkpoint/manifest/recovery transaction; store-local file locks do not replace it.
 
 The handoff coordinator also rejects `source_epoch == UINT64_MAX` before writing the `Begun` journal event. The migration layer cannot advance that epoch, so treating it as an ordinary begun transfer would create avoidable terminal/reconciliation journal traffic. The regression verifies rejection leaves the coordinator idle and performs no journal append.
+
+
+### Recovery result identifies the manifest slot, not candidate position
+
+Candidate loading can skip a missing or invalid active manifest. The recovery result therefore tracks how many valid candidates came from the active slot and classifies a recovery from a previous-only candidate as `RecoveredPrevious`, even when it is the first element in the candidate vector.

@@ -132,16 +132,20 @@ public:
     // Returns valid candidates in recovery order: active first, previous second.
     // Verifiably invalid candidates are skipped; an I/O error is never treated as corruption.
     FileRegionHandoffJournalLoadResult load_candidates_result(
-        std::vector<RegionHandoffJournalManifest>& out) const {
+        std::vector<RegionHandoffJournalManifest>& out,
+        std::size_t* active_candidate_count = nullptr) const {
         std::lock_guard lock(mutex_);
         std::vector<RegionHandoffJournalManifest> candidates;
+        std::size_t valid_active_candidates = 0;
         bool saw_invalid = false;
-        for (const auto& path : {active_path(), previous_path()}) {
+        for (std::size_t path_index = 0; path_index < 2; ++path_index) {
+            const auto path = path_index == 0 ? active_path() : previous_path();
             std::vector<std::uint8_t> bytes;
             const auto read_result = read_bytes(path, bytes);
             if (read_result == FileRegionHandoffJournalLoadResult::Missing) continue;
             if (read_result == FileRegionHandoffJournalLoadResult::IoError) {
                 out.clear();
+                if (active_candidate_count) *active_candidate_count = 0;
                 return FileRegionHandoffJournalLoadResult::IoError;
             }
             if (read_result == FileRegionHandoffJournalLoadResult::InvalidData) {
@@ -149,12 +153,15 @@ public:
                 continue;
             }
             RegionHandoffJournalManifest decoded;
-            if (RegionHandoffJournalManifestCodec::decode(bytes, decoded))
+            if (RegionHandoffJournalManifestCodec::decode(bytes, decoded)) {
                 candidates.push_back(decoded);
-            else
+                if (path_index == 0) ++valid_active_candidates;
+            } else {
                 saw_invalid = true;
+            }
         }
         out = std::move(candidates);
+        if (active_candidate_count) *active_candidate_count = valid_active_candidates;
         if (!out.empty()) return FileRegionHandoffJournalLoadResult::Loaded;
         return saw_invalid ? FileRegionHandoffJournalLoadResult::InvalidData
                            : FileRegionHandoffJournalLoadResult::Missing;

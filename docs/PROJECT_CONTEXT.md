@@ -2637,3 +2637,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject stale publication when the active handoff manifest is missing (2026-12-22)
 - The manifest store now applies the same previous-generation validation when the active file is missing as when it is corrupt. A retained valid previous manifest remains the generation floor; a publication at or below it is rejected as StaleGeneration.
 - Added regression coverage for deleting active while retaining previous, verifying stale rejection preserves the previous candidate and a strictly newer generation can repair the active slot. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve manifest origin in generation recovery results (2026-12-22)
+- Manifest candidate loading now optionally reports how many valid candidates came from the active slot, without changing existing call sites. Generation recovery uses that origin count instead of assuming candidate index zero is always active.
+- Added regression coverage where the active manifest is removed and recovery succeeds from the only remaining previous manifest; the result must be RecoveredPrevious. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

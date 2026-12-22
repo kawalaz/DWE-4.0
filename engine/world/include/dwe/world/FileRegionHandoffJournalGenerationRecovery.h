@@ -48,7 +48,8 @@ public:
   if(!coordination_lock.owns_lock())
    return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
   std::vector<RegionHandoffJournalManifest> candidates;
-  const auto manifest_result=manifests.load_candidates_result(candidates);
+  std::size_t active_candidate_count=0;
+  const auto manifest_result=manifests.load_candidates_result(candidates,&active_candidate_count);
   if(manifest_result==FileRegionHandoffJournalLoadResult::IoError)
    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
   if(manifest_result!=FileRegionHandoffJournalLoadResult::Loaded)
@@ -74,8 +75,8 @@ public:
    RegionHandoffJournal staged;
    if(!staged.recover_from_checkpoint(checkpoint,suffix))continue;
    journal=std::move(staged);
-   return index==0?RegionHandoffJournalGenerationRecoveryResult::RecoveredActive:
-                   RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious;
+   return index<active_candidate_count?RegionHandoffJournalGenerationRecoveryResult::RecoveredActive:
+                                        RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious;
   }
   return RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration;
  }
