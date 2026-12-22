@@ -349,11 +349,14 @@ public:
     for (const auto& [key, record] : latest_) { (void)key; records.push_back(record); }
     return records;
  }
- // Capture a checkpoint on the journal's owner thread, with appends quiesced.
- // The returned state retains every transfer identity, including terminal tombstones.
+ // Capture only while the caller owns the same cross-process lock used by
+ // append and generation publication. The owner thread must still quiesce local
+ // appends for the duration of this call. Terminal transfer identities are retained.
  std::optional<RegionHandoffJournalCheckpoint> create_checkpoint(
-     std::uint64_t generation) const {
-    if (recovery_required_ || generation == 0 || next_ == 0) return std::nullopt;
+     std::uint64_t generation,
+     const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
+    if (!coordination_lock.owns_lock() || recovery_required_ ||
+        generation == 0 || next_ == 0) return std::nullopt;
     RegionHandoffJournalCheckpoint checkpoint;
     checkpoint.generation = generation;
     checkpoint.last_global_sequence = next_ - 1;

@@ -332,13 +332,30 @@ int main(){
  const auto prefix_ok=prefix_recovery.recover(interrupted_prefix);
  const auto prefix_latest=prefix_recovery.latest(9001,{7},{10},{20},12);
  check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
- // Checkpoint capture is available only from a trusted journal state.
+ // Checkpoint capture requires the journal-wide lock and a trusted state.
  RegionHandoffJournal empty_journal;
- auto captured_empty=empty_journal.create_checkpoint(1);
- check(captured_empty&&captured_empty->last_global_sequence==0&&
-       captured_empty->latest_records.empty(),"capture empty journal checkpoint");
- check(!empty_journal.create_checkpoint(0),"reject zero checkpoint generation at capture");
- check(!bad.create_checkpoint(2),"refuse checkpoint capture while recovery is required");
+ const auto checkpoint_capture_lock_path=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-checkpoint-capture-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count())+".lock");
+ std::optional<RegionHandoffJournalCheckpoint> captured_empty,captured_checkpoint;
+ {
+  FileRegionHandoffJournalCoordinationLock checkpoint_capture_lock(checkpoint_capture_lock_path);
+  check(!empty_journal.create_checkpoint(1,checkpoint_capture_lock),
+        "refuse checkpoint capture without journal-wide lock ownership");
+  check(checkpoint_capture_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal-wide lock for checkpoint capture");
+  captured_empty=empty_journal.create_checkpoint(1,checkpoint_capture_lock);
+  check(captured_empty&&captured_empty->last_global_sequence==0&&
+        captured_empty->latest_records.empty(),"capture empty journal checkpoint while locked");
+  check(!empty_journal.create_checkpoint(0,checkpoint_capture_lock),
+        "reject zero checkpoint generation at capture");
+  check(!bad.create_checkpoint(2,checkpoint_capture_lock),
+        "refuse checkpoint capture while recovery is required");
+  captured_checkpoint=journal.create_checkpoint(7,checkpoint_capture_lock);
+ }
+ std::error_code checkpoint_capture_lock_cleanup_error;
+ std::filesystem::remove(checkpoint_capture_lock_path,checkpoint_capture_lock_cleanup_error);
+ check(!checkpoint_capture_lock_cleanup_error,"remove checkpoint capture lock fixture");
 
  // Checkpoint codec round-trips the latest state while retaining terminal ID tombstones.
  RegionHandoffJournalCheckpoint empty_checkpoint{1,0,{}};
@@ -347,7 +364,6 @@ int main(){
  check(empty_checkpoint_bytes&&RegionHandoffJournalCheckpointCodec::decode(*empty_checkpoint_bytes,empty_checkpoint_decoded)&&
        empty_checkpoint_decoded.generation==1&&empty_checkpoint_decoded.last_global_sequence==0&&
        empty_checkpoint_decoded.latest_records.empty(),"round-trip empty checkpoint");
- auto captured_checkpoint=journal.create_checkpoint(7);
  check(captured_checkpoint&&captured_checkpoint->last_global_sequence==journal.next_sequence()-1&&
        captured_checkpoint->latest_records.size()==journal.transfer_count(),
        "capture consistent checkpoint from journal state");

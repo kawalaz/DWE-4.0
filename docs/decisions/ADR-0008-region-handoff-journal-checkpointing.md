@@ -113,3 +113,8 @@ The handoff coordinator also rejects `source_epoch == UINT64_MAX` before writing
 ### Recovery result identifies the manifest slot, not candidate position
 
 Candidate loading can skip a missing or invalid active manifest. The recovery result therefore tracks how many valid candidates came from the active slot and classifies a recovery from a previous-only candidate as `RecoveredPrevious`, even when it is the first element in the candidate vector.
+
+
+### Checkpoint capture lock precondition
+
+Checkpoint capture now takes a reference to the journal-wide coordination lock and returns no checkpoint unless that lock is owned by the caller. This is the same cross-process lock used for durable append, immutable generation publication, manifest publication and recovery. The journal owner thread must additionally quiesce its own in-process appends while copying the checkpoint state; the file lock does not replace local thread synchronization.

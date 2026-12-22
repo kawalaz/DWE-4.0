@@ -2642,3 +2642,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Preserve manifest origin in generation recovery results (2026-12-22)
 - Manifest candidate loading now optionally reports how many valid candidates came from the active slot, without changing existing call sites. Generation recovery uses that origin count instead of assuming candidate index zero is always active.
 - Added regression coverage where the active manifest is removed and recovery succeeds from the only remaining previous manifest; the result must be RecoveredPrevious. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Require the journal-wide lock for checkpoint capture (2026-12-22)
+- `RegionHandoffJournal::create_checkpoint` now requires the same cross-process coordination lock used by durable append, generation publication and recovery, and refuses capture when the lock is not owned.
+- The API still requires the journal owner thread to quiesce local appends during capture; lock ownership alone does not make unsynchronized in-process mutation safe.
+- Added regression coverage for unlocked rejection, successful locked capture, zero generation and recovery-required rejection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
