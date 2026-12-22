@@ -423,14 +423,19 @@ int main(){
   ("dwe-handoff-manifests-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  {
   FileRegionHandoffJournalManifestStore manifest_store(manifest_directory);
-  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+  FileRegionHandoffJournalCoordinationLock manifest_lock(manifest_directory/"journal.lock");
+  check(manifest_store.publish(manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::LockNotHeld,
+        "refuse manifest publication without journal-wide coordination lock");
+  check(manifest_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock before manifest publication");
+  check(manifest_store.publish(manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::Durable,
         "publish first active manifest");
-  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::AlreadyCurrent,
+  check(manifest_store.publish(manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::AlreadyCurrent,
         "identical active manifest publication is idempotent");
   auto next_manifest=manifest;next_manifest.generation=4;next_manifest.log_generation=12;
-  check(manifest_store.publish(next_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+  check(manifest_store.publish(next_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::Durable,
         "publish newer manifest and preserve previous generation");
-  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::StaleGeneration,
+  check(manifest_store.publish(manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::StaleGeneration,
         "reject stale manifest generation");
   std::vector<RegionHandoffJournalManifest> candidates;
   check(manifest_store.load_candidates(candidates)&&candidates.size()==2&&
@@ -445,7 +450,7 @@ int main(){
         candidates.front().generation==3,
         "fall back to valid previous manifest when active is corrupt");
   auto invalid_manifest=next_manifest;invalid_manifest.generation=0;
-  check(manifest_store.publish(invalid_manifest)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
+  check(manifest_store.publish(invalid_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
         "reject invalid manifest before filesystem publication");
  }
  std::error_code manifest_cleanup_error;
@@ -462,6 +467,8 @@ int main(){
   FileRegionHandoffJournalLogSegmentStore generation_segments(generation_root/"segments");
   FileRegionHandoffJournalManifestStore generation_manifests(generation_root/"manifests");
   FileRegionHandoffJournalCoordinationLock generation_lock(generation_root/"journal.lock");
+  check(generation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock before generation manifest publication");
   auto generation_checkpoint=checkpoint;generation_checkpoint.generation=31;
   auto generation_segment=segment;generation_segment.generation=41;
   generation_segment.base_sequence=generation_checkpoint.last_global_sequence;
@@ -477,10 +484,10 @@ int main(){
    RegionHandoffJournalManifest good{1,31,41,generation_checkpoint.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp_bytes),
     RegionHandoffJournalLogSegmentCodec::digest(*log_bytes)};
-   check(generation_manifests.publish(good)==RegionHandoffJournalManifestStoreResult::Durable,
+   check(generation_manifests.publish(good,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish recoverable generation manifest");
    auto broken=good;broken.generation=2;broken.log_generation=42;
-   check(generation_manifests.publish(broken)==RegionHandoffJournalManifestStoreResult::Durable,
+   check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
    RegionHandoffJournal recovered_generation;
    check(FileRegionHandoffJournalGenerationRecovery::recover(
@@ -502,7 +509,7 @@ int main(){
    auto sentinel_record=r;sentinel_record.transfer_id=9900;
    check(sentinel.append(sentinel_store,sentinel_record),"seed live journal before failed recovery");
    auto broken_again=broken;broken_again.generation=3;broken_again.checkpoint_digest^=1;
-   check(generation_manifests.publish(broken_again)==RegionHandoffJournalManifestStoreResult::Durable,
+   check(generation_manifests.publish(broken_again,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with invalid checkpoint digest");
    const auto failed=FileRegionHandoffJournalGenerationRecovery::recover(
     sentinel,generation_manifests,generation_checkpoints,generation_segments,generation_lock);
@@ -522,6 +529,8 @@ int main(){
   FileRegionHandoffJournalLogSegmentStore logs(corrupt_generation_root/"segments");
   FileRegionHandoffJournalManifestStore mfs(corrupt_generation_root/"manifests");
   FileRegionHandoffJournalCoordinationLock corrupt_generation_lock(corrupt_generation_root/"journal.lock");
+  check(corrupt_generation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock before corrupt-generation manifest publication");
   auto cp1=checkpoint;cp1.generation=51;
   auto log1=segment;log1.generation=61;log1.base_sequence=cp1.last_global_sequence;
   log1.records.front().sequence=log1.base_sequence+1;
@@ -540,7 +549,7 @@ int main(){
    RegionHandoffJournalManifest previous_manifest{1,51,61,cp1.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp1_bytes),
     RegionHandoffJournalLogSegmentCodec::digest(*log1_bytes)};
-   check(mfs.publish(previous_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+   check(mfs.publish(previous_manifest,corrupt_generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish previous manifest before corrupt active generation");
    check(cps.publish(cp2)==RegionHandoffJournalCheckpointStoreResult::Durable&&
          logs.publish(log2)==RegionHandoffJournalLogSegmentStoreResult::Durable,
@@ -548,7 +557,7 @@ int main(){
    RegionHandoffJournalManifest active_manifest{2,52,62,cp2.last_global_sequence,
     region_handoff_journal_detail::checksum(*cp2_bytes),
     RegionHandoffJournalLogSegmentCodec::digest(*log2_bytes)};
-   check(mfs.publish(active_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+   check(mfs.publish(active_manifest,corrupt_generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with initially valid checkpoint");
    const auto active_checkpoint_path=corrupt_generation_root/"checkpoints"/"checkpoint-52.dwhc";
    {

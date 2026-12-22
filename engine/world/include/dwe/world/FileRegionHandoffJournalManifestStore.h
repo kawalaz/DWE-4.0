@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionHandoffJournalManifest.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 
 #include <algorithm>
 #include <atomic>
@@ -31,7 +32,7 @@
 namespace dwe::world {
 
 enum class RegionHandoffJournalManifestStoreResult : std::uint8_t {
-    Durable, AlreadyCurrent, InvalidManifest, StaleGeneration, IoError, Indeterminate
+    Durable, AlreadyCurrent, InvalidManifest, StaleGeneration, LockNotHeld, IoError, Indeterminate
 };
 
 // Publishes the active manifest only after preserving the previous active bytes.
@@ -50,7 +51,10 @@ public:
     }
 
     RegionHandoffJournalManifestStoreResult publish(
-        const RegionHandoffJournalManifest& manifest) const {
+        const RegionHandoffJournalManifest& manifest,
+        const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
+        if (!coordination_lock.owns_lock())
+            return RegionHandoffJournalManifestStoreResult::LockNotHeld;
         auto encoded = RegionHandoffJournalManifestCodec::encode(manifest);
         if (!encoded) return RegionHandoffJournalManifestStoreResult::InvalidManifest;
 
