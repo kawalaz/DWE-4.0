@@ -1023,6 +1023,30 @@ int main(){
         !recovered_after_segment_conflict.recovery_required(),
         "recovery remains on previous generation after immutable segment conflict");
 
+  // A checkpoint-generation collision must stop the transaction before the
+  // segment is written, just as a log-segment collision does.
+  RegionHandoffJournalRecord checkpoint_collision_record=collision_record;
+  checkpoint_collision_record.transfer_id=9903;
+  RegionHandoffJournalCheckpoint occupied_checkpoint{106,1,{checkpoint_collision_record}};
+  check(cps.publish(occupied_checkpoint,fault_lock)==RegionHandoffJournalCheckpointStoreResult::Durable,
+        "seed immutable checkpoint generation for publisher collision regression");
+  RegionHandoffJournalCheckpoint conflicting_checkpoint{106,0,{}};
+  RegionHandoffJournalLogSegment segment_after_checkpoint_conflict{107,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         conflicting_checkpoint,segment_after_checkpoint_conflict,2,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::CheckpointFailed&&
+        !std::filesystem::exists(fault_root/"segments"/"log-segment-107.dwhl"),
+        "reject conflicting immutable checkpoint before segment publication");
+  check(mfs.load_candidates(candidates)&&candidates.size()==1&&candidates.front().generation==1,
+        "immutable checkpoint conflict preserves previously committed manifest");
+  RegionHandoffJournal recovered_after_checkpoint_conflict;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_checkpoint_conflict,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_checkpoint_conflict.next_sequence()==1&&
+        !recovered_after_checkpoint_conflict.recovery_required(),
+        "recovery remains on previous generation after immutable checkpoint conflict");
+
   RegionHandoffJournalCheckpoint cp_c{93,0,{}};
   RegionHandoffJournalLogSegment log_c{103,0,{}};
   FailingManifestPublisher fail_manifest{mfs,true};
