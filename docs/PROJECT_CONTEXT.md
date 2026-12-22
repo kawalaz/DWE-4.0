@@ -2654,3 +2654,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `RegionHandoffJournal::create_checkpoint` now requires the journal store as well as the owned cross-process coordination lock, and performs a full recovery read while the lock is held before copying checkpoint state.
 - This prevents a process with a stale in-memory journal cache from publishing a checkpoint that omits records appended by another process since its last local recovery.
 - Added regression coverage that seeds a second writer's durable append after the original instance's last update and verifies checkpoint capture includes the new transfer and global sequence. Local tests were not run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+
+### Isolate checkpoint refresh regression fixtures (2026-12-22)
+- The new cross-process refresh test had appended its synthetic second transfer to the shared in-memory store used by later checkpoint codec and generation-recovery tests. That contaminated their one-transfer terminal-tombstone fixture and caused cascading recovery failures.
+- Split the test into two independent paths: preserve the original one-transfer checkpoint fixture, and run stale-cache refresh against a separate journal/store pair. The regression still proves checkpoint capture observes the external writer's second transfer and sequence 9 without mutating unrelated fixtures.
+- Test-only isolation; production checkpoint and recovery behavior is unchanged. Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.

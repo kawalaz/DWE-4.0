@@ -352,17 +352,28 @@ int main(){
         "reject zero checkpoint generation at capture");
   check(!bad.create_checkpoint(2,damaged,checkpoint_capture_lock),
         "refuse checkpoint capture while recovery is required");
-  // Simulate another process appending after this instance's last local update.
+  captured_checkpoint=journal.create_checkpoint(7,store,checkpoint_capture_lock);
+  check(captured_checkpoint&&captured_checkpoint->last_global_sequence==8&&
+        captured_checkpoint->latest_records.size()==1,
+        "capture original terminal transfer checkpoint");
+
+  // Exercise stale-cache refresh on an independent journal so this regression
+  // does not mutate the fixture used by the checkpoint codec and recovery tests.
+  MemoryStore refreshed_store;
+  refreshed_store.records=store.records;
+  RegionHandoffJournal stale_journal;
+  check(stale_journal.recover(refreshed_store),"recover stale journal view before external append");
   MemoryStore external_writer;
-  external_writer.records=store.records;
+  external_writer.records=refreshed_store.records;
   RegionHandoffJournal external_journal;
   check(external_journal.recover(external_writer),"recover external writer view before append");
   auto external_begin=r;external_begin.transfer_id=9002;
   check(external_journal.append(external_writer,external_begin),"append concurrent transfer through external writer");
-  store.records=external_writer.records;
-  captured_checkpoint=journal.create_checkpoint(7,store,checkpoint_capture_lock);
-  check(captured_checkpoint&&captured_checkpoint->last_global_sequence==9&&
-        captured_checkpoint->latest_records.size()==2,
+  refreshed_store.records=external_writer.records;
+  const auto refreshed_checkpoint=stale_journal.create_checkpoint(
+      8,refreshed_store,checkpoint_capture_lock);
+  check(refreshed_checkpoint&&refreshed_checkpoint->last_global_sequence==9&&
+        refreshed_checkpoint->latest_records.size()==2,
         "refresh durable journal state before checkpoint capture");
  }
  std::error_code checkpoint_capture_lock_cleanup_error;
