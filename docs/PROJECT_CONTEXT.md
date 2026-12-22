@@ -2627,3 +2627,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Repair zero-checkpoint generation test fixture declaration (2026-12-22)
 - Restored the dedicated `invalid_checkpoint_generation` fixture used by the zero-checkpoint-generation preflight case. The prior fixture-isolation edit renamed its declaration while leaving the later assertion call-site unchanged, causing a compile error across Linux, Windows, and OpenSSL CI builds.
 - Test/documentation-only correction. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct zero-manifest preflight artifact assertions (2026-12-22)
+- The first CI run after isolating the zero-manifest fixture showed that its absence assertions still referenced generation 71/81, which had already been published by the preceding success-path test. Updated them to check the actual attempted generation files 72/82.
+- The zero-manifest case now verifies that its own checkpoint and segment are not written; the prior successful generation remains valid. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

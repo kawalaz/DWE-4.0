@@ -844,8 +844,8 @@ int main(){
   check(FileRegionHandoffJournalGenerationPublisher::publish(
          checkpoint_for_zero_manifest,valid_segment_for_preflight,0,publish_checkpoints,publish_segments,
          publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
-        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-71.dwhc")&&
-        !std::filesystem::exists(publish_root/"segments"/"log-segment-81.dwhl"),
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-72.dwhc")&&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-82.dwhl"),
         "reject zero manifest generation before publishing checkpoint or segment");
   RegionHandoffJournalCheckpoint invalid_checkpoint_generation{0,0,{}};
   RegionHandoffJournalLogSegment valid_segment_for_invalid_checkpoint{83,0,{}};
