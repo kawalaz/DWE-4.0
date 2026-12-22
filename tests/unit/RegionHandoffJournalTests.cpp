@@ -72,6 +72,24 @@ struct CommitThenIndeterminateManifestPublisher {
       ? RegionHandoffJournalManifestStoreResult::Indeterminate : result;
  }
 };
+struct CommitThenIndeterminateCheckpointPublisher {
+ const FileRegionHandoffJournalCheckpointStore& store;
+ RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  const auto result=store.publish(value,lock);
+  return result==RegionHandoffJournalCheckpointStoreResult::Durable
+      ? RegionHandoffJournalCheckpointStoreResult::Indeterminate : result;
+ }
+};
+struct CommitThenIndeterminateLogSegmentPublisher {
+ const FileRegionHandoffJournalLogSegmentStore& store;
+ RegionHandoffJournalLogSegmentStoreResult publish(const RegionHandoffJournalLogSegment& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  const auto result=store.publish(value,lock);
+  return result==RegionHandoffJournalLogSegmentStoreResult::Durable
+      ? RegionHandoffJournalLogSegmentStoreResult::Indeterminate : result;
+ }
+};
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
@@ -1170,6 +1188,53 @@ int main(){
   check(mfs.load_candidates(candidates)&&candidates.size()==2&&
         candidates.front().generation==4,
         "idempotent retry preserves the committed active manifest");
+
+  // Immutable checkpoint bytes may reach stable storage while the caller
+  // receives an indeterminate result. Retrying must accept the identical file.
+  RegionHandoffJournalCheckpoint checkpoint_ack{98,0,{}};
+  RegionHandoffJournalLogSegment segment_after_checkpoint_ack{108,0,{}};
+  CommitThenIndeterminateCheckpointPublisher lost_checkpoint_ack{cps};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         checkpoint_ack,segment_after_checkpoint_ack,5,lost_checkpoint_ack,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-98.dwhc")&&
+        !std::filesystem::exists(fault_root/"segments"/"log-segment-108.dwhl"),
+        "stop after checkpoint commit with lost acknowledgement");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         checkpoint_ack,segment_after_checkpoint_ack,5,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,
+        "retry resumes after immutable checkpoint was already committed");
+  RegionHandoffJournal recovered_after_checkpoint_ack;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_checkpoint_ack,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_checkpoint_ack.next_sequence()==1&&
+        !recovered_after_checkpoint_ack.recovery_required(),
+        "recover generation after checkpoint acknowledgement loss");
+
+  // Apply the same lost-acknowledgement boundary to the immutable log segment.
+  RegionHandoffJournalCheckpoint segment_ack_checkpoint{99,0,{}};
+  RegionHandoffJournalLogSegment segment_ack_value{109,0,{}};
+  CommitThenIndeterminateLogSegmentPublisher lost_segment_ack{logs};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         segment_ack_checkpoint,segment_ack_value,6,cps,lost_segment_ack,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-99.dwhc")&&
+        std::filesystem::exists(fault_root/"segments"/"log-segment-109.dwhl"),
+        "stop after segment commit with lost acknowledgement");
+  check(mfs.load_candidates(candidates)&&candidates.front().generation==5,
+        "lost segment acknowledgement does not advance active manifest");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         segment_ack_checkpoint,segment_ack_value,6,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,
+        "retry resumes after immutable segment was already committed");
+  RegionHandoffJournal recovered_after_segment_ack;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_segment_ack,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_segment_ack.next_sequence()==1&&
+        !recovered_after_segment_ack.recovery_required(),
+        "recover generation after log-segment acknowledgement loss");
 
  }
  std::error_code fault_cleanup_error;

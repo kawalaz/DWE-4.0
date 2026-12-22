@@ -2697,3 +2697,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a publisher-level fault-injection case where the manifest store durably commits the active manifest but the adapter reports an indeterminate outcome, modeling a lost acknowledgement after commit.
 - The test verifies recovery discovers the newly committed generation and an exact retry returns AlreadyCurrent without changing the active manifest. This covers the crash/retry boundary where the caller cannot know whether the commit point was reached.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify retries after lost immutable checkpoint and log-segment acknowledgements (2026-12-22)
+- Added publisher-level fault injection where checkpoint or log-segment publication durably creates its immutable generation file but the caller receives an Indeterminate result.
+- The checkpoint case verifies later stages are not attempted, then an exact retry accepts the identical immutable checkpoint and completes publication.
+- The segment case verifies the active manifest remains unchanged after the ambiguous segment result, then an exact retry accepts the existing immutable segment and commits the new manifest. Recovery is checked after both successful retries.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
