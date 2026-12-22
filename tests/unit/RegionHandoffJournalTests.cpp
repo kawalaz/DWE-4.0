@@ -1005,16 +1005,21 @@ int main(){
           "reject checkpoint-relative source/target/epoch identity conflict before publication");
   }
 
-  // The maximum global sequence cannot be checkpointed because recovery
-  // must compute the next sequence without wrapping around to zero.
+  // Checkpoint encoding can represent UINT64_MAX, but a segment cannot use
+  // it as its base because no subsequent global sequence is representable.
+  // Recovery independently rejects this checkpoint before computing base + 1.
   const auto maximum_sequence = std::numeric_limits<std::uint64_t>::max();
   auto exhausted_checkpoint = checkpoint;
   exhausted_checkpoint.generation = 79;
   exhausted_checkpoint.last_global_sequence = maximum_sequence;
   exhausted_checkpoint.latest_records.front().sequence = maximum_sequence;
   RegionHandoffJournalLogSegment exhausted_segment{89,maximum_sequence,{}};
+  MemoryStore exhausted_suffix;
+  RegionHandoffJournal exhausted_recovery;
   check(RegionHandoffJournalCheckpointCodec::encode(exhausted_checkpoint).has_value() &&
-        RegionHandoffJournalLogSegmentCodec::encode(exhausted_segment).has_value() &&
+        !RegionHandoffJournalLogSegmentCodec::encode(exhausted_segment).has_value() &&
+        !exhausted_recovery.recover_from_checkpoint(exhausted_checkpoint,exhausted_suffix) &&
+        exhausted_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint &&
         FileRegionHandoffJournalGenerationPublisher::publish(
           exhausted_checkpoint,exhausted_segment,10,publish_checkpoints,publish_segments,
           publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration &&

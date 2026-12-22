@@ -2731,12 +2731,13 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 
 ### Reject generation publication at exhausted journal sequence (2026-12-23)
-- Added publisher-level regression coverage for a codec-valid checkpoint whose last global sequence is UINT64_MAX and an empty suffix based at that sequence.
-- Checkpoint and segment encodings are confirmed valid, but checkpoint-relative recovery must reject the generation because it cannot safely compute the next sequence without overflow. The test verifies no immutable checkpoint or segment is written.
+- Added boundary coverage for a checkpoint whose last global sequence is UINT64_MAX.
+- The checkpoint codec accepts this persisted value, while the log-segment codec correctly rejects it as a base because no following sequence is representable. Direct checkpoint recovery also rejects it as InvalidCheckpoint before computing base + 1.
+- The publisher rejects the generation before writing immutable checkpoint or segment files.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
 
 
 ### Fix codec names in exhausted-sequence publisher regression (2026-12-23)
 - Corrected the checkpoint and log-segment codec type names used by the UINT64_MAX publication test. CI for parent 513d63550fcc9a49734fbc3f5385bc80e1eaca86 showed this compile-only failure consistently across GCC, Clang, MSVC and mTLS builds.
-- The test still verifies both codecs accept the boundary fixtures while checkpoint-relative publisher validation rejects the exhausted sequence before writing immutable files.
+- CI then exposed an incorrect assumption in the regression: the log-segment codec intentionally rejects UINT64_MAX as a base sequence. Updated the test to assert that contract, directly verify recovery reports InvalidCheckpoint, and retain the publisher no-write assertion.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
