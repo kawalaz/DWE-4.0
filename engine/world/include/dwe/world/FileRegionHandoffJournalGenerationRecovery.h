@@ -1,0 +1,68 @@
+#pragma once
+#include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
+#include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
+#include "dwe/world/FileRegionHandoffJournalManifestStore.h"
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+namespace dwe::world {
+enum class RegionHandoffJournalGenerationRecoveryResult : std::uint8_t {
+ RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration
+};
+namespace region_handoff_generation_recovery_detail {
+class SegmentSuffixStore final : public IRegionHandoffJournalStore {
+public:
+ explicit SegmentSuffixStore(const RegionHandoffJournalLogSegment& segment) {
+  records_.reserve(segment.records.size());
+  for(const auto& record:segment.records) {
+   auto bytes=RegionHandoffJournalCodec::encode(record);
+   if(!bytes){valid_=false;records_.clear();return;}
+   records_.push_back(std::move(*bytes));
+  }
+ }
+ RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t>) override {
+  return RegionHandoffJournalAppendResult::NotWritten;
+ }
+ bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+  if(!valid_)return false;out=records_;return true;
+ }
+private:
+ std::vector<std::vector<std::uint8_t>> records_;
+ bool valid_{true};
+};
+}
+// Caller must hold the exclusive cross-process journal/recovery lock. Recovery
+// stages each candidate and replaces the live journal only after full validation.
+class FileRegionHandoffJournalGenerationRecovery final {
+public:
+ static RegionHandoffJournalGenerationRecoveryResult recover(
+  RegionHandoffJournal& journal,
+  const FileRegionHandoffJournalManifestStore& manifests,
+  const FileRegionHandoffJournalCheckpointStore& checkpoints,
+  const FileRegionHandoffJournalLogSegmentStore& segments) {
+  std::vector<RegionHandoffJournalManifest> candidates;
+  if(!manifests.load_candidates(candidates))
+   return RegionHandoffJournalGenerationRecoveryResult::NoManifest;
+  for(std::size_t index=0;index<candidates.size();++index) {
+   const auto& manifest=candidates[index];
+   RegionHandoffJournalCheckpoint checkpoint;
+   if(!checkpoints.load(manifest.checkpoint_generation,checkpoint)||
+      checkpoint.last_global_sequence!=manifest.base_sequence)continue;
+   const auto checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
+   if(!checkpoint_bytes||
+      region_handoff_journal_detail::checksum(*checkpoint_bytes)!=manifest.checkpoint_digest)continue;
+   RegionHandoffJournalLogSegment segment;
+   if(!segments.load(manifest.log_generation,manifest.base_sequence,
+                     manifest.log_segment_digest,segment))continue;
+   region_handoff_generation_recovery_detail::SegmentSuffixStore suffix(segment);
+   RegionHandoffJournal staged;
+   if(!staged.recover_from_checkpoint(checkpoint,suffix))continue;
+   journal=std::move(staged);
+   return index==0?RegionHandoffJournalGenerationRecoveryResult::RecoveredActive:
+                   RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious;
+  }
+  return RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration;
+ }
+};
+} // namespace dwe::world

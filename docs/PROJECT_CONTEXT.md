@@ -2397,3 +2397,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Identical generation retries are idempotent; different bytes for an existing generation are rejected as Conflict. Loading requires manifest-supplied generation, base sequence and digest, validates the DWHL codec and only then updates caller output.
 - Added codec/store tests for round-trip, durable publication, idempotency, generation conflict, wrong base, wrong digest, corruption and unchanged output on failed loads. Manifest test data now binds the actual encoded segment digest.
 - This remains an immutable file primitive: no append integration, shared journal lock, manifest-driven recovery coordinator, rotation, migration or garbage collection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Manifest-driven region handoff generation recovery (2026-12-22)
+- Added `FileRegionHandoffJournalGenerationRecovery.h`: tries active then previous manifest candidates; verifies referenced checkpoint generation/base/canonical digest and log segment generation/base/digest; replays the segment suffix using existing checkpoint recovery.
+- Recovery is staged in a temporary journal. The live journal is replaced only after a complete candidate succeeds. Invalid active data falls back to previous; if all candidates fail, existing live state remains unchanged.
+- Added filesystem integration tests for previous-generation fallback and fail-closed behavior preserving a pre-existing journal when no candidate is recoverable.
+- Caller must still hold the shared exclusive cross-process journal/recovery lock. Segment append/rotation, lock integration, v1 migration and garbage collection remain unimplemented. No local build/test was run; exact-SHA CI is required.

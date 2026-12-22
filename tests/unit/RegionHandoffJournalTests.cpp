@@ -5,6 +5,7 @@
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -424,6 +425,62 @@ int main(){
  std::error_code manifest_cleanup_error;
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");
+
+
+ // Manifest-driven generation recovery: validate the entire generation before
+ // replacing live state, and fall back from an incomplete active candidate.
+ const auto generation_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-generation-recovery-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore generation_checkpoints(generation_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore generation_segments(generation_root/"segments");
+  FileRegionHandoffJournalManifestStore generation_manifests(generation_root/"manifests");
+  auto generation_checkpoint=checkpoint;generation_checkpoint.generation=31;
+  auto generation_segment=segment;generation_segment.generation=41;
+  generation_segment.base_sequence=generation_checkpoint.last_global_sequence;
+  generation_segment.records.front().sequence=generation_segment.base_sequence+1;
+  auto cp_bytes=RegionHandoffJournalCheckpointCodec::encode(generation_checkpoint);
+  auto log_bytes=RegionHandoffJournalLogSegmentCodec::encode(generation_segment);
+  check(cp_bytes&&log_bytes,"encode recovery generation checkpoint and suffix");
+  if(cp_bytes&&log_bytes){
+   check(generation_checkpoints.publish(generation_checkpoint)==RegionHandoffJournalCheckpointStoreResult::Durable,
+         "publish recovery checkpoint generation");
+   check(generation_segments.publish(generation_segment)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+         "publish recovery log generation");
+   RegionHandoffJournalManifest good{1,31,41,generation_checkpoint.last_global_sequence,
+    region_handoff_journal_detail::checksum(*cp_bytes),
+    RegionHandoffJournalLogSegmentCodec::digest(*log_bytes)};
+   check(generation_manifests.publish(good)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish recoverable generation manifest");
+   auto broken=good;broken.generation=2;broken.log_generation=42;
+   check(generation_manifests.publish(broken)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish active manifest with missing segment");
+   RegionHandoffJournal recovered_generation;
+   const auto result=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered_generation,generation_manifests,generation_checkpoints,generation_segments);
+   check(result==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         !recovered_generation.recovery_required()&&
+         recovered_generation.next_sequence()==generation_checkpoint.last_global_sequence+2&&
+         recovered_generation.latest(9002,{7},{10},{20},12).has_value(),
+         "recover previous complete generation and replay suffix");
+   RegionHandoffJournal sentinel;
+   MemoryStore sentinel_store;
+   auto sentinel_record=r;sentinel_record.transfer_id=9900;
+   check(sentinel.append(sentinel_store,sentinel_record),"seed live journal before failed recovery");
+   auto broken_again=broken;broken_again.generation=3;broken_again.checkpoint_digest^=1;
+   check(generation_manifests.publish(broken_again)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish active manifest with invalid checkpoint digest");
+   const auto failed=FileRegionHandoffJournalGenerationRecovery::recover(
+    sentinel,generation_manifests,generation_checkpoints,generation_segments);
+   check(failed==RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
+         sentinel.transfer_count()==1&&sentinel.latest(9900,{7},{10},{20},12).has_value()&&
+         !sentinel.recovery_required(),
+         "leave live journal unchanged when all manifest generations fail");
+  }
+ }
+ std::error_code generation_cleanup_error;
+ std::filesystem::remove_all(generation_root,generation_cleanup_error);
+ check(!generation_cleanup_error,"remove generation recovery test directory");
 
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;
