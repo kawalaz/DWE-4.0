@@ -810,6 +810,25 @@ int main(){
          recovered.next_sequence()==cp1.last_global_sequence+2&&
          recovered.latest(9002,{7},{10},{20},12).has_value(),
          "fall back when active checkpoint file is present but corrupt");
+   // Restore the active checkpoint, then corrupt only its referenced log segment.
+   {
+    std::ofstream restore(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+    restore.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                  static_cast<std::streamsize>(cp2_bytes->size()));
+   }
+   const auto active_segment_path=corrupt_generation_root/"segments"/"log-segment-62.dwhl";
+   {
+    std::ofstream corrupt(active_segment_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','L'};
+    corrupt.write(damage,sizeof(damage));
+   }
+   RegionHandoffJournal recovered_corrupt_segment;
+   const auto segment_fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered_corrupt_segment,mfs,cps,logs,corrupt_generation_lock);
+   check(segment_fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         recovered_corrupt_segment.next_sequence()==cp1.last_global_sequence+2&&
+         recovered_corrupt_segment.latest(9002,{7},{10},{20},12).has_value(),
+         "fall back when active log segment is present but corrupt");
   }
  }
  std::error_code corrupt_generation_cleanup_error;

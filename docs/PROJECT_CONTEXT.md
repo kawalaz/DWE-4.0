@@ -1,3 +1,8 @@
+### Fall back from a corrupt active handoff log segment (2026-12-22)
+- Extended filesystem generation-recovery coverage by restoring the active checkpoint and then replacing only its referenced active DWHL segment with truncated/corrupt bytes.
+- Recovery must reject the active generation and replay the previous complete checkpoint plus suffix, matching the existing missing-segment and corrupt-checkpoint fallback guarantees.
+- Test/documentation-only hardening; production recovery behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify caller-owned handoff journal lock lifetime (2026-12-22)
 - Extended coordinator coverage for both lock ownership paths: the coordinator releases a lock it acquires itself, but preserves a lock already acquired by the host. This protects host transactions that span multiple durable journal/checkpoint/segment/manifest operations.
 - The test store verifies that the same owned lock reaches the journal append boundary in both cases. No production host integration or full generation-rotation transaction is introduced here. No local build/test was run; exact-SHA CI is required.
