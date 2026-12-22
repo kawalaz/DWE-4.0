@@ -997,6 +997,32 @@ int main(){
   check(FileRegionHandoffJournalGenerationPublisher::publish(cp_b,log_b,1,cps,logs,mfs,fault_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,"retry completes generation after segment failure");
 
+  // A pre-existing immutable segment with the same generation but
+  // different bytes must stop publication before the manifest commit point.
+  RegionHandoffJournalRecord collision_record;
+  collision_record.sequence=1;collision_record.transfer_id=9902;
+  collision_record.region={7};collision_record.source={10};collision_record.target={20};
+  collision_record.source_epoch=12;collision_record.event=RegionHandoffJournalEvent::Begun;
+  RegionHandoffJournalLogSegment occupied_segment{105,0,{collision_record}};
+  check(logs.publish(occupied_segment,fault_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+        "seed immutable segment generation for publisher collision regression");
+  RegionHandoffJournalCheckpoint cp_collision{95,0,{}};
+  RegionHandoffJournalLogSegment conflicting_segment{105,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         cp_collision,conflicting_segment,2,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::LogSegmentFailed&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-95.dwhc"),
+        "reject conflicting immutable segment after checkpoint but before manifest commit");
+  check(mfs.load_candidates(candidates)&&candidates.size()==1&&candidates.front().generation==1,
+        "immutable segment conflict preserves previously committed manifest");
+  RegionHandoffJournal recovered_after_segment_conflict;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_segment_conflict,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_segment_conflict.next_sequence()==1&&
+        !recovered_after_segment_conflict.recovery_required(),
+        "recovery remains on previous generation after immutable segment conflict");
+
   RegionHandoffJournalCheckpoint cp_c{93,0,{}};
   RegionHandoffJournalLogSegment log_c{103,0,{}};
   FailingManifestPublisher fail_manifest{mfs,true};

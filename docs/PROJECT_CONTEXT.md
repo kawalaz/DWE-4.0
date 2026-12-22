@@ -2673,3 +2673,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Generation publisher preflight now validates the proposed log segment by replaying its encoded records against the supplied checkpoint using the same recovery state machine as durable recovery.
 - This rejects contiguous, correctly checksummed suffixes that nevertheless contain transfer-ID identity conflicts or illegal handoff event progression, before immutable checkpoint/segment files or the manifest are written.
 - Added a regression using a structurally valid but illegal Begun → Activated transition and asserted no generation artifacts are created. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Verify immutable generation collision cannot advance manifest (2026-12-22)
+- Added publisher-level integration coverage for a pre-existing log-segment generation whose bytes differ from the requested payload.
+- The publisher may leave the newly written checkpoint as an unreferenced immutable artifact, but it must stop before manifest publication. The test verifies the previous manifest remains the only recovery candidate and recovery still loads the prior committed generation.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
