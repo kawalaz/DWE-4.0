@@ -1,3 +1,8 @@
+### Add versioned region handoff log segment image codec (2026-12-22)
+- Added DWHL v1 segment image format: generation, base sequence, header checksum, and contiguous encoded journal records. Empty suffix segments are valid; sequence overflow, gaps, malformed records, and header corruption are rejected.
+- Exposes a digest over the complete encoded segment image for the manifest's `log_segment_digest` field. FNV-1a is accidental-corruption detection only, not authentication.
+- This is a codec only. No durable segment file store, append locking, manifest-to-file recovery validation, rotation, or GC. No local build/test was run; exact-SHA CI is required.
+
 ### Publish active and previous region handoff journal manifests (2026-12-22)
 - Added FileRegionHandoffJournalManifestStore to publish fixed-size DWHM manifests through a verified temporary file, preserve the previous active manifest, and atomically replace the active pathname.
 - Candidate loading returns valid active then previous manifests; a corrupt active file does not prevent fallback to a valid previous manifest. Older generations are rejected and identical active publication is idempotent.

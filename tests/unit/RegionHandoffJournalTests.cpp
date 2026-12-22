@@ -2,6 +2,7 @@
 #include "dwe/world/FileRegionHandoffJournalStore.h"
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include "dwe/world/RegionHandoffJournalManifest.h"
+#include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include <algorithm>
 #include <chrono>
