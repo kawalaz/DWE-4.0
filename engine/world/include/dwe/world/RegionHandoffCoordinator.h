@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionMigrationCoordinator.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/RegionStateTransfer.h"
 
@@ -35,9 +36,11 @@ public:
                              RegionStateTransferReceiver& receiver,
                              RegionHandoffJournal& journal,
                              IRegionHandoffJournalStore& store,
-                             std::uint64_t transfer_id)
+                             std::uint64_t transfer_id,
+                             FileRegionHandoffJournalCoordinationLock* coordination_lock = nullptr)
         : migration_(migration), receiver_(receiver), journal_(&journal),
-          journal_store_(&store), transfer_id_(transfer_id) {}
+          journal_store_(&store), coordination_lock_(coordination_lock),
+          transfer_id_(transfer_id) {}
 
     // Durable snapshot mode: persist the verified payload before host staging.
     // The snapshot store and journal share the same stable transfer ID.
@@ -46,10 +49,11 @@ public:
                              RegionHandoffJournal& journal,
                              IRegionHandoffJournalStore& journal_store,
                              IRegionStateSnapshotStore& snapshot_store,
-                             std::uint64_t transfer_id)
+                             std::uint64_t transfer_id,
+                             FileRegionHandoffJournalCoordinationLock* coordination_lock = nullptr)
         : migration_(migration), receiver_(receiver), journal_(&journal),
           journal_store_(&journal_store), snapshot_store_(&snapshot_store),
-          transfer_id_(transfer_id) {}
+          coordination_lock_(coordination_lock), transfer_id_(transfer_id) {}
 
     bool begin(RegionID region, ServerID source, ServerID target,
                std::uint64_t source_epoch) {
@@ -317,7 +321,20 @@ private:
         record.event = event;
         record.snapshot_sequence = snapshot_sequence_;
         record.final_delta_sequence = final_sequence;
-        return journal_->append(*journal_store_, record);
+        bool acquired_here = false;
+        if (coordination_lock_ && !coordination_lock_->owns_lock()) {
+            const auto lock_result = coordination_lock_->lock();
+            if (lock_result != FileRegionHandoffJournalLockResult::Acquired &&
+                lock_result != FileRegionHandoffJournalLockResult::AlreadyOwned)
+                return false;
+            acquired_here = lock_result == FileRegionHandoffJournalLockResult::Acquired;
+        }
+        struct UnlockIfAcquired {
+            FileRegionHandoffJournalCoordinationLock* lock;
+            bool acquired;
+            ~UnlockIfAcquired() { if (acquired) lock->unlock(); }
+        } release{coordination_lock_, acquired_here};
+        return journal_->append(*journal_store_, record, coordination_lock_);
     }
 
     RegionMigrationCoordinator& migration_;
@@ -334,6 +351,7 @@ private:
     bool authority_commit_notification_required_{false};
     RegionHandoffJournal* journal_{nullptr};
     IRegionHandoffJournalStore* journal_store_{nullptr};
+    FileRegionHandoffJournalCoordinationLock* coordination_lock_{nullptr};
     IRegionStateSnapshotStore* snapshot_store_{nullptr};
     std::uint64_t transfer_id_{0};
     bool source_freeze_intent_recorded_{false};

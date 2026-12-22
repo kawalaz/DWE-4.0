@@ -2,6 +2,7 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/RegionHandoffRecovery.h"
 
+#include <filesystem>
 #include <iostream>
 
 using namespace dwe::world;
@@ -10,7 +11,9 @@ class MemoryJournalStore final : public IRegionHandoffJournalStore {
 public:
     RegionHandoffJournalAppendResult append_and_flush(
         std::span<const std::uint8_t> bytes,
-        const FileRegionHandoffJournalCoordinationLock* = nullptr) override {
+        const FileRegionHandoffJournalCoordinationLock* coordination_lock = nullptr) override {
+        if (coordination_lock && coordination_lock->owns_lock())
+            append_observed_with_lock = true;
         ++append_calls;
         if (append_calls == fail_on_append_call ||
             result == RegionHandoffJournalAppendResult::NotWritten)
@@ -27,6 +30,7 @@ public:
     RegionHandoffJournalAppendResult result{RegionHandoffJournalAppendResult::Durable};
     std::size_t append_calls{0};
     std::size_t fail_on_append_call{0};
+    bool append_observed_with_lock{false};
     bool read_ok{true};
 };
 
@@ -410,6 +414,34 @@ int main() {
     check(assess_region_handoff_recovery(std::nullopt, std::nullopt, std::nullopt)
         == RegionHandoffRecoveryDisposition::NoJournalRecord,
         "missing journal record is reported without mutation");
+
+    // Durable coordinator appends acquire the shared process lock for the write,
+    // pass it through to the store, and release only locks they acquired themselves.
+    const auto lock_path = std::filesystem::temp_directory_path() /
+        "dwe-region-handoff-coordinator-lock-test.lock";
+    std::error_code lock_cleanup_error;
+    std::filesystem::remove(lock_path, lock_cleanup_error);
+    {
+        RegionAuthority locked_authority;
+        WorldRegionDirectory locked_directory;
+        RegionMigrationCoordinator locked_migration(locked_authority, locked_directory);
+        check(locked_directory.register_server({61}), "register locked source");
+        check(locked_directory.register_server({62}), "register locked target");
+        check(locked_migration.assign_region({67}, {61}), "assign locked source region");
+        RegionStateTransferReceiver locked_receiver({62}, {61}, 1, limits);
+        RegionHandoffJournal locked_journal;
+        MemoryJournalStore locked_store;
+        FileRegionHandoffJournalCoordinationLock coordination_lock(lock_path);
+        RegionHandoffCoordinator locked_handoff(locked_migration, locked_receiver,
+            locked_journal, locked_store, 67001, &coordination_lock);
+        check(locked_handoff.begin({67}, {61}, {62}, 1),
+              "durable coordinator begins while holding journal lock during append");
+        check(locked_store.append_observed_with_lock,
+              "durable coordinator passes owned coordination lock to journal store");
+        check(!coordination_lock.owns_lock(),
+              "durable coordinator releases only its temporary append lock");
+    }
+    std::filesystem::remove(lock_path, lock_cleanup_error);
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";

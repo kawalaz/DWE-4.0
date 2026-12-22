@@ -1,3 +1,8 @@
+### Acquire the journal-wide lock for coordinator appends (2026-12-22)
+- Wired the shared FileRegionHandoffJournalCoordinationLock into the durable RegionHandoffCoordinator constructors. Each journal append acquires the lock when it is not already owned, passes the same lock into the store, and releases it only when the coordinator acquired it; a caller-held lock remains held for a larger append/checkpoint/segment/manifest transaction.
+- Added a coordinator regression proving the store observes the held lock and that the coordinator releases its own short-lived acquisition. Existing in-memory journal adapters remain usable without a lock.
+- This does not yet introduce a production host that constructs the durable coordinator or own the complete checkpoint/segment/manifest rotation workflow. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Fix repeated mTLS reconnect client completion accounting (2026-12-22)
 - The Windows separate-process repeated reconnect test now records the exact session that received a PONG and only completes after the latest authenticated peer-10 session receives its own PONG. This prevents a PONG from the previous replacement from satisfying the final-session condition and causing premature client shutdown before the server observes the final reconnect.
 - Root cause was test-side completion accounting; production mTLS transport was not changed. CI must validate Windows and Linux exact-SHA behavior. No local build/test was run.
