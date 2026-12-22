@@ -2741,3 +2741,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Corrected the checkpoint and log-segment codec type names used by the UINT64_MAX publication test. CI for parent 513d63550fcc9a49734fbc3f5385bc80e1eaca86 showed this compile-only failure consistently across GCC, Clang, MSVC and mTLS builds.
 - CI then exposed an incorrect assumption in the regression: the log-segment codec intentionally rejects UINT64_MAX as a base sequence. Updated the test to assert that contract, directly verify recovery reports InvalidCheckpoint, and retain the publisher no-write assertion.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Cover final representable journal sequence before exhaustion (2026-12-23)
+- Added the complementary UINT64_MAX-1 boundary case. A checkpoint and empty suffix at this base are valid and publishable; recovery advances next_sequence to UINT64_MAX without wrapping.
+- Both direct journal append and post-generation-recovery append must refuse further records while leaving the recovered state unchanged.
+- The UINT64_MAX checkpoint remains rejected as an invalid recovery base. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

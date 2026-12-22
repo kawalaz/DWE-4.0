@@ -1026,6 +1026,44 @@ int main(){
         !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-79.dwhc") &&
         !std::filesystem::exists(publish_root/"segments"/"log-segment-89.dwhl"),
         "reject exhausted global sequence before publishing immutable generation files");
+  // UINT64_MAX - 1 is the last recoverable checkpoint base: recovery can
+  // advance next_sequence to UINT64_MAX, after which append must refuse wrap.
+  auto final_recoverable_checkpoint = checkpoint;
+  final_recoverable_checkpoint.generation = 80;
+  final_recoverable_checkpoint.last_global_sequence = maximum_sequence - 1;
+  final_recoverable_checkpoint.latest_records.front().sequence = maximum_sequence - 1;
+  RegionHandoffJournalLogSegment final_recoverable_segment{
+      90, maximum_sequence - 1, {}};
+  MemoryStore final_recoverable_suffix;
+  RegionHandoffJournal final_recoverable_recovery;
+  check(RegionHandoffJournalCheckpointCodec::encode(final_recoverable_checkpoint).has_value() &&
+        RegionHandoffJournalLogSegmentCodec::encode(final_recoverable_segment).has_value() &&
+        final_recoverable_recovery.recover_from_checkpoint(
+            final_recoverable_checkpoint, final_recoverable_suffix) &&
+        final_recoverable_recovery.next_sequence() == maximum_sequence,
+        "recover final representable next sequence without wrapping");
+  auto append_after_exhaustion = r;
+  append_after_exhaustion.transfer_id = 9904;
+  check(!final_recoverable_recovery.append(final_recoverable_suffix, append_after_exhaustion) &&
+        final_recoverable_recovery.next_sequence() == maximum_sequence &&
+        final_recoverable_recovery.transfer_count() == final_recoverable_checkpoint.latest_records.size(),
+        "refuse append after final representable sequence without mutating journal");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+          final_recoverable_checkpoint, final_recoverable_segment, 11,
+          publish_checkpoints, publish_segments, publish_manifests, publish_lock) ==
+          RegionHandoffJournalGenerationPublishResult::Durable &&
+        std::filesystem::exists(publish_root / "checkpoints" / "checkpoint-80.dwhc") &&
+        std::filesystem::exists(publish_root / "segments" / "log-segment-90.dwhl"),
+        "publish final recoverable generation at UINT64_MAX minus one");
+  RegionHandoffJournal final_generation_recovery;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+          final_generation_recovery, publish_manifests, publish_checkpoints,
+          publish_segments, publish_lock) ==
+          RegionHandoffJournalGenerationRecoveryResult::RecoveredActive &&
+        final_generation_recovery.next_sequence() == maximum_sequence &&
+        !final_generation_recovery.append(final_recoverable_suffix, append_after_exhaustion),
+        "recover final generation and continue refusing sequence overflow");
+
 
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
