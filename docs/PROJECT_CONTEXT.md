@@ -2571,3 +2571,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fix FIFO regression test checkpoint type (2026-12-22)
 - Corrected the FIFO test output variable to use the existing `RegionHandoffJournalCheckpoint` type; the prior test-only typo prevented Linux GCC, Clang, ASan and Linux mTLS builds from compiling.
 - Re-run exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+### Verify Windows handoff file handles against reparse-point races (2026-12-22)
+- Windows checkpoint, log-segment and manifest readers now open with `FILE_FLAG_OPEN_REPARSE_POINT`, then validate the opened handle with `GetFileType`, `FileAttributeTagInfo` and `FileStandardInfo` before reading.
+- Reparse points and directory handles are rejected on the opened object itself, closing the gap where a path could be swapped to a reparse point after `symlink_status` but before `CreateFileW`.
+- Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.

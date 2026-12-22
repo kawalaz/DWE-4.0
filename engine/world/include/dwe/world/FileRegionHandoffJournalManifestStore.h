@@ -189,10 +189,14 @@ private:
         std::vector<std::uint8_t> bytes(64);
 #ifdef _WIN32
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
-            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file == INVALID_HANDLE_VALUE) return FileRegionHandoffJournalLoadResult::IoError;
-        LARGE_INTEGER actual{};
-        bool ok = GetFileSizeEx(file, &actual) != 0 && actual.QuadPart == 64;
+        FILE_ATTRIBUTE_TAG_INFO attributes{}; FILE_STANDARD_INFO standard{}; LARGE_INTEGER actual{};
+        bool ok = GetFileType(file) == FILE_TYPE_DISK &&
+                  GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
+                  (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
+                  GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)) != 0 &&
+                  !standard.Directory && GetFileSizeEx(file, &actual) != 0 && actual.QuadPart == 64;
         std::size_t offset = 0;
         while (ok && offset < bytes.size()) {
             DWORD received = 0;
