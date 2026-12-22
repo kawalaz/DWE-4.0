@@ -99,6 +99,40 @@ int main(){
   check(second.lock()==FileRegionHandoffJournalLockResult::AlreadyOwned,
         "blocking acquisition reports already owned");
  }
+ // Separate journal objects must refresh durable sequence and transfer identity
+ // state under the shared lock before appending. This models two server processes
+ // that started with empty in-memory journals but share one file-backed journal.
+ const auto multi_writer_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-multi-writer-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalStore durable_store(multi_writer_root/"journal.bin");
+  FileRegionHandoffJournalCoordinationLock writer_a_lock(multi_writer_root/"journal.lock");
+  FileRegionHandoffJournalCoordinationLock writer_b_lock(multi_writer_root/"journal.lock");
+  RegionHandoffJournal writer_a;
+  RegionHandoffJournal writer_b;
+  auto first_record=r;
+  first_record.transfer_id=9101;
+  check(writer_a_lock.lock()==FileRegionHandoffJournalLockResult::Acquired&&
+        writer_a.append(durable_store,first_record,&writer_a_lock),
+        "first durable writer appends sequence one under journal lock");
+  writer_a_lock.unlock();
+  auto second_record=r;
+  second_record.transfer_id=9102;
+  check(writer_b_lock.lock()==FileRegionHandoffJournalLockResult::Acquired&&
+        writer_b.append(durable_store,second_record,&writer_b_lock),
+        "second durable writer refreshes journal before appending");
+  writer_b_lock.unlock();
+  RegionHandoffJournal multi_writer_recovery;
+  check(multi_writer_recovery.recover(durable_store)&&
+        multi_writer_recovery.next_sequence()==3&&
+        multi_writer_recovery.latest(9101,{7},{10},{20},12)->sequence==1&&
+        multi_writer_recovery.latest(9102,{7},{10},{20},12)->sequence==2,
+        "multiple journal writers preserve contiguous global sequence");
+ }
+ std::error_code multi_writer_cleanup_error;
+ std::filesystem::remove_all(multi_writer_root,multi_writer_cleanup_error);
+ check(!multi_writer_cleanup_error,"remove multi-writer journal test directory");
+
  std::error_code coordination_cleanup_error;
  std::filesystem::remove_all(coordination_root,coordination_cleanup_error);
  check(!coordination_cleanup_error,"remove coordination lock test directory");

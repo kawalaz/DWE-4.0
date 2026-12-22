@@ -2484,3 +2484,7 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The file-backed append adapter now rejects direct or journal-mediated writes unless the caller supplies the currently owned journal-wide lock; it returns a distinct `LockNotHeld` result before opening or modifying the journal file.
 - Updated file-backed journal integration coverage to verify unlocked rejection and successful ordered appends while holding the same lock. The generation-recovery suffix adapter and in-memory test store implement the expanded interface.
 - This enforces the append boundary, but callers must still hold the lock continuously across append, checkpoint/segment publication, manifest publication and recovery. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Durable journal append refresh across processes (2026-12-22)
+When a caller supplies and owns the journal-wide coordination lock, `RegionHandoffJournal::append` now reloads and validates the durable journal before assigning the next sequence. This prevents a second server process with a stale in-memory journal from reusing an existing global sequence or missing a transfer-ID tombstone. The refresh and append occur while the same caller-owned cross-process lock remains held. A file-backed two-writer test verifies sequence 1 then sequence 2 from two independent journal instances. This does not replace the separate checkpoint/manifest rotation transaction; it hardens the append boundary.

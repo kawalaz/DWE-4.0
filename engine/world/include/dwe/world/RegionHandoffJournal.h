@@ -1,5 +1,6 @@
 #pragma once
 #include "dwe/world/WorldReplication.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -315,6 +316,11 @@ public:
  }
  bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r,
              const FileRegionHandoffJournalCoordinationLock* coordination_lock=nullptr){
+    // A caller holding the journal-wide lock may be a different process than
+    // the one that last appended. Rebuild from durable storage while the lock
+    // is held so this instance never appends using a stale global sequence or
+    // stale transfer-identity map.
+    if(coordination_lock && coordination_lock->owns_lock() && !recover(store))return false;
     if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
