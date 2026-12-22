@@ -59,6 +59,38 @@ struct FailingManifestPublisher {
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
+ // The append-only journal must reject a symlink/reparse point on both read and write.
+ const auto journal_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-journal-link-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto journal_target=journal_link_root/"target.log";
+ const auto journal_link=journal_link_root/"linked.log";
+ std::filesystem::create_directories(journal_link_root);
+ { std::ofstream output(journal_target,std::ios::binary); output<<"do not modify"; }
+#ifdef _WIN32
+ const bool journal_link_created=CreateSymbolicLinkW(journal_link.c_str(),journal_target.c_str(),
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)!=0;
+#else
+ std::error_code journal_link_error;
+ std::filesystem::create_symlink(journal_target,journal_link,journal_link_error);
+ const bool journal_link_created=!journal_link_error;
+#endif
+ check(journal_link_created,"create journal symlink fixture");
+ if(journal_link_created) {
+  FileRegionHandoffJournalStore linked_store(journal_link);
+  FileRegionHandoffJournalCoordinationLock linked_lock(journal_link_root/"journal.lock");
+  check(linked_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,"acquire linked journal coordination lock");
+  RegionHandoffJournalRecord linked_record;
+  linked_record.transfer_id=9002;linked_record.region={7};linked_record.source={10};
+  linked_record.target={20};linked_record.source_epoch=12;
+  const auto linked_bytes=RegionHandoffJournalCodec::encode(linked_record);
+  check(linked_store.append_and_flush(linked_bytes,&linked_lock)==RegionHandoffJournalAppendResult::NotWritten,
+        "reject append through journal symlink");
+  std::vector<std::vector<std::uint8_t>> linked_records;
+  check(!linked_store.read_all(linked_records),"reject read through journal symlink");
+ }
+ std::error_code journal_link_cleanup_error;
+ std::filesystem::remove_all(journal_link_root,journal_link_cleanup_error);
+ check(!journal_link_cleanup_error,"remove journal symlink fixture");
 #ifndef _WIN32
  // Reject non-regular filesystem objects without opening/blocking on a FIFO.
  const auto fifo_root=std::filesystem::temp_directory_path()/

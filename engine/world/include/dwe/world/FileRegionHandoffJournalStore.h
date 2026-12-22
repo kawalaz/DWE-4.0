@@ -62,8 +62,18 @@ public:
 #ifdef _WIN32
         HANDLE file = CreateFileW(file_.c_str(), FILE_APPEND_DATA | GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file == INVALID_HANDLE_VALUE) return RegionHandoffJournalAppendResult::NotWritten;
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        FILE_STANDARD_INFO standard{};
+        if (GetFileType(file) != FILE_TYPE_DISK ||
+            !GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+            (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            !GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)) ||
+            standard.Directory) {
+            CloseHandle(file);
+            return RegionHandoffJournalAppendResult::NotWritten;
+        }
         OVERLAPPED overlap{};
         if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap)) {
             CloseHandle(file);
@@ -90,8 +100,14 @@ public:
         return closed ? RegionHandoffJournalAppendResult::Durable
                       : RegionHandoffJournalAppendResult::Indeterminate;
 #else
-        const int fd = ::open(file_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+        const int fd = ::open(file_.c_str(), O_WRONLY | O_APPEND | O_CREAT |
+                                O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
         if (fd < 0) return RegionHandoffJournalAppendResult::NotWritten;
+        struct stat opened{};
+        if (::fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode)) {
+            ::close(fd);
+            return RegionHandoffJournalAppendResult::NotWritten;
+        }
         if (::flock(fd, LOCK_EX) != 0) {
             ::close(fd);
             return RegionHandoffJournalAppendResult::NotWritten;
@@ -131,9 +147,19 @@ public:
 #ifdef _WIN32
         HANDLE file = CreateFileW(file_.c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             return GetLastError() == ERROR_FILE_NOT_FOUND;
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        FILE_STANDARD_INFO standard{};
+        if (GetFileType(file) != FILE_TYPE_DISK ||
+            !GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+            (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            !GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)) ||
+            standard.Directory) {
+            CloseHandle(file);
+            return false;
+        }
         OVERLAPPED overlap{};
         if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap)) {
             CloseHandle(file);
@@ -159,8 +185,13 @@ public:
         split_records(bytes, out);
         return true;
 #else
-        const int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC);
+        const int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0) return errno == ENOENT;
+        struct stat opened{};
+        if (::fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode)) {
+            ::close(fd);
+            return false;
+        }
         if (::flock(fd, LOCK_EX) != 0) { ::close(fd); return false; }
         struct stat st{};
         bool ok = ::fstat(fd, &st) == 0 && st.st_size >= 0 &&

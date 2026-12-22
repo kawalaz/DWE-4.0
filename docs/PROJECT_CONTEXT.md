@@ -1,3 +1,8 @@
+### Reject reparse points for the append-only handoff journal (2026-12-22)
+- Hardened FileRegionHandoffJournalStore append and read paths: POSIX opens use O_NOFOLLOW|O_NONBLOCK and validate the opened descriptor with fstat/S_ISREG; Windows opens the reparse point itself and validates disk, non-reparse, non-directory handle metadata.
+- Added a cross-platform symlink regression proving append and read_all reject the linked journal path rather than touching its target. Existing FIFO tests for immutable generation stores remain unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Reject Windows reparse points in handoff generation reads (2026-12-22)
 - Added Windows-only filesystem regressions that create file symbolic links for checkpoint, DWHL segment, and active manifest paths, each targeting an ordinary file. All three load APIs must return IoError rather than follow the reparse point.
 - The tests use the unprivileged symbolic-link creation flag supported by current Windows CI runners. POSIX FIFO rejection coverage remains unchanged.
