@@ -86,6 +86,24 @@ public:
         return FileRegionHandoffJournalLockResult::Acquired;
     }
 
+    FileRegionHandoffJournalLockResult lock() noexcept {
+        if (locked_) return FileRegionHandoffJournalLockResult::AlreadyOwned;
+#ifdef _WIN32
+        OVERLAPPED overlap{};
+        if (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap))
+            return FileRegionHandoffJournalLockResult::IoError;
+        overlap_ = overlap;
+#else
+        int result = 0;
+        do {
+            result = ::flock(fd_, LOCK_EX);
+        } while (result != 0 && errno == EINTR);
+        if (result != 0) return FileRegionHandoffJournalLockResult::IoError;
+#endif
+        locked_ = true;
+        return FileRegionHandoffJournalLockResult::Acquired;
+    }
+
     bool try_lock() noexcept {
         const auto result = try_lock_result();
         return result == FileRegionHandoffJournalLockResult::Acquired ||

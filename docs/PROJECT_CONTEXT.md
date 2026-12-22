@@ -2423,3 +2423,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `try_lock_result()` with explicit `Acquired`, `AlreadyOwned`, `Busy` and `IoError` outcomes. Callers can distinguish expected contention from an OS locking failure.
 - Kept `try_lock()` as a compatibility convenience returning true only for acquired/already-owned states.
 - Extended tests for busy contention and repeated acquisition by the current owner. Locking remains opt-in: transaction entry points must still hold the shared lock explicitly. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Add blocking acquisition for handoff coordination transactions (2026-12-22)
+- Added `lock()` alongside non-blocking `try_lock_result()`. The blocking operation waits for exclusive ownership on POSIX/Windows and reports `IoError` if the OS lock operation fails; repeated acquisition by the same object reports `AlreadyOwned`.
+- Retained non-blocking acquisition for callers that need explicit back-pressure through `Busy`. Both APIs share the same ownership state and RAII release behavior.
+- Added tests for blocking acquisition and repeated acquisition. The lock remains an opt-in primitive; transaction entry points still need to hold it across the full recovery/append/manifest sequence. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

@@ -91,6 +91,11 @@ int main(){
   first.unlock();
   check(second.try_lock_result()==FileRegionHandoffJournalLockResult::Acquired&&second.owns_lock(),
         "coordination lock can be acquired after release");
+  second.unlock();
+  check(second.lock()==FileRegionHandoffJournalLockResult::Acquired&&second.owns_lock(),
+        "blocking coordination lock acquisition");
+  check(second.lock()==FileRegionHandoffJournalLockResult::AlreadyOwned,
+        "blocking acquisition reports already owned");
  }
  std::error_code coordination_cleanup_error;
  std::filesystem::remove_all(coordination_root,coordination_cleanup_error);
