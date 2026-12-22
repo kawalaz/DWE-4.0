@@ -93,6 +93,8 @@ Checkpoint and log-segment generation stores require the caller to hold the same
 
 The generation publisher preserves the stores' explicit `Indeterminate` result for checkpoint, log-segment, and manifest publication. An ambiguous write/flush/replace outcome must not be treated as an ordinary retryable stage failure: the caller must stop and perform manifest-driven recovery while holding the journal-wide lock before deciding whether another publication attempt is safe.
 
+Fault-injection tests also assert strict short-circuit behavior: an indeterminate checkpoint prevents segment and manifest calls; an indeterminate segment prevents manifest publication. An indeterminate manifest is returned only after the immutable checkpoint and segment stages have completed.
+
 ## Consequences
 
 - Compaction can remove historical transition records while retaining the latest state and identity tombstones for every transfer.

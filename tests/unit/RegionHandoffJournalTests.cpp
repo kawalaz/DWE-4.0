@@ -36,25 +36,28 @@ public:
 };
 
 struct FailingCheckpointPublisher {
- const FileRegionHandoffJournalCheckpointStore& store; bool fail{}; bool indeterminate{};
+ const FileRegionHandoffJournalCheckpointStore& store; bool fail{}; bool indeterminate{}; int* calls{};
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
+  if(calls) ++*calls;
   return indeterminate?RegionHandoffJournalCheckpointStoreResult::Indeterminate:
          (fail?RegionHandoffJournalCheckpointStoreResult::IoError:store.publish(value,lock));
  }
 };
 struct FailingLogSegmentPublisher {
- const FileRegionHandoffJournalLogSegmentStore& store; bool fail{}; bool indeterminate{};
+ const FileRegionHandoffJournalLogSegmentStore& store; bool fail{}; bool indeterminate{}; int* calls{};
  RegionHandoffJournalLogSegmentStoreResult publish(const RegionHandoffJournalLogSegment& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
+  if(calls) ++*calls;
   return indeterminate?RegionHandoffJournalLogSegmentStoreResult::Indeterminate:
          (fail?RegionHandoffJournalLogSegmentStoreResult::IoError:store.publish(value,lock));
  }
 };
 struct FailingManifestPublisher {
- const FileRegionHandoffJournalManifestStore& store; bool fail{}; bool indeterminate{};
+ const FileRegionHandoffJournalManifestStore& store; bool fail{}; bool indeterminate{}; int* calls{};
  RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
+  if(calls) ++*calls;
   return indeterminate?RegionHandoffJournalManifestStoreResult::Indeterminate:
          (fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock));
  }
@@ -894,18 +897,35 @@ int main(){
   // stage failure: the caller must stop and run recovery before retrying.
   RegionHandoffJournalCheckpoint cp_d{94,0,{}};
   RegionHandoffJournalLogSegment log_d{104,0,{}};
-  FailingCheckpointPublisher ambiguous_cp{cps,false,true};
-  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,ambiguous_cp,logs,mfs,fault_lock)==
-        RegionHandoffJournalGenerationPublishResult::Indeterminate,
-        "propagate ambiguous checkpoint publication outcome");
-  FailingLogSegmentPublisher ambiguous_log{logs,false,true};
-  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,cps,ambiguous_log,mfs,fault_lock)==
-        RegionHandoffJournalGenerationPublishResult::Indeterminate,
-        "propagate ambiguous log-segment publication outcome");
-  FailingManifestPublisher ambiguous_manifest{mfs,false,true};
-  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,cps,logs,ambiguous_manifest,fault_lock)==
-        RegionHandoffJournalGenerationPublishResult::Indeterminate,
-        "propagate ambiguous manifest publication outcome");
+  int checkpoint_calls=0, segment_calls=0, manifest_calls=0;
+  FailingCheckpointPublisher ambiguous_cp{cps,false,true,&checkpoint_calls};
+  FailingLogSegmentPublisher untouched_segment{logs,false,false,&segment_calls};
+  FailingManifestPublisher untouched_manifest{mfs,false,false,&manifest_calls};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         cp_d,log_d,3,ambiguous_cp,untouched_segment,untouched_manifest,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate&&
+        checkpoint_calls==1&&segment_calls==0&&manifest_calls==0,
+        "ambiguous checkpoint outcome stops all later publication stages");
+
+  checkpoint_calls=0;segment_calls=0;manifest_calls=0;
+  FailingCheckpointPublisher completed_checkpoint{cps,false,false,&checkpoint_calls};
+  FailingLogSegmentPublisher ambiguous_log{logs,false,true,&segment_calls};
+  FailingManifestPublisher untouched_manifest_after_segment{mfs,false,false,&manifest_calls};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         cp_d,log_d,3,completed_checkpoint,ambiguous_log,untouched_manifest_after_segment,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate&&
+        checkpoint_calls==1&&segment_calls==1&&manifest_calls==0,
+        "ambiguous segment outcome stops manifest publication");
+
+  checkpoint_calls=0;segment_calls=0;manifest_calls=0;
+  FailingCheckpointPublisher completed_checkpoint_for_manifest{cps,false,false,&checkpoint_calls};
+  FailingLogSegmentPublisher completed_segment{logs,false,false,&segment_calls};
+  FailingManifestPublisher ambiguous_manifest{mfs,false,true,&manifest_calls};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         cp_d,log_d,3,completed_checkpoint_for_manifest,completed_segment,ambiguous_manifest,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate&&
+        checkpoint_calls==1&&segment_calls==1&&manifest_calls==1,
+        "ambiguous manifest outcome is propagated after immutable files are prepared");
 
   check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,mfs,fault_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,

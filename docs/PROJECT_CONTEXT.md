@@ -1,3 +1,7 @@
+### Verify indeterminate publication short-circuits later stages (2026-12-22)
+- Extended generation-publisher fault injection to count calls at each storage boundary. An indeterminate checkpoint must prevent segment and manifest publication; an indeterminate segment must prevent manifest publication; an indeterminate manifest is propagated after both immutable inputs have been prepared.
+- This verifies that ambiguous outcomes stop the transaction immediately instead of allowing later writes to obscure which generation may have become durable. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Preserve indeterminate generation-publication outcomes (2026-12-22)
 - `FileRegionHandoffJournalGenerationPublisher` now propagates the explicit `Indeterminate` result from checkpoint, log-segment, and manifest stores instead of flattening it into a generic stage failure. Callers can distinguish a possibly durable operation from a known pre-commit failure and must stop for recovery before retrying.
 - Added fault-injection coverage for all three publication boundaries. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
