@@ -31,9 +31,7 @@ public:
         if (!coordination_lock.owns_lock())
             return RegionHandoffJournalGenerationPublishResult::LockNotHeld;
         if (!manifest_generation || !checkpoint.generation || !segment.generation ||
-            checkpoint.last_global_sequence != segment.base_sequence ||
-            !RegionHandoffJournalCheckpointCodec::encode(checkpoint) ||
-            !RegionHandoffJournalLogSegmentCodec::encode(segment))
+            checkpoint.last_global_sequence != segment.base_sequence)
             return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
 
         const auto checkpoint_bytes = RegionHandoffJournalCheckpointCodec::encode(checkpoint);

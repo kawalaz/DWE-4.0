@@ -2490,6 +2490,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 When a caller supplies and owns the journal-wide coordination lock, `RegionHandoffJournal::append` now reloads and validates the durable journal before assigning the next sequence. This prevents a second server process with a stale in-memory journal from reusing an existing global sequence or missing a transfer-ID tombstone. The refresh and append occur while the same caller-owned cross-process lock remains held. A file-backed two-writer test verifies sequence 1 then sequence 2 from two independent journal instances. This does not replace the separate checkpoint/manifest rotation transaction; it hardens the append boundary.
 
 
+### Verify recovery across failed generation commit (2026-12-22)
+- Extended publisher fault-injection tests to execute generation recovery after a simulated manifest publication failure and verify the previously committed generation remains loadable.
+- Added a second recovery assertion after retry commits the new manifest, proving recovery switches to the newly committed generation only after the commit point is published.
+- Removed duplicate checkpoint/segment codec work in the publisher: each payload is now encoded once and those exact bytes are used for validation and manifest digests.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Exercise durable generation publication failures and retries (2026-12-22)
 - Made the generation publisher accept store-compatible adapters so unit tests can deterministically inject checkpoint, log-segment and manifest publication failures without relying on fragile filesystem permissions or changing production stores.
 - Added failure-path coverage: checkpoint failure stops before later stages; segment failure can leave only an unreferenced checkpoint; manifest failure can leave both immutable files while preserving the previous committed manifest.

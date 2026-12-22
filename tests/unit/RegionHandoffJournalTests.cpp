@@ -629,11 +629,27 @@ int main(){
         "manifest failure leaves immutable checkpoint and segment uncommitted");
   check(mfs.load_candidates(candidates)&&candidates.size()==1&&candidates.front().generation==1,
         "manifest failure preserves previous committed generation");
+  RegionHandoffJournal recovered_after_manifest_failure;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_manifest_failure,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_manifest_failure.next_sequence()==1&&
+        !recovered_after_manifest_failure.recovery_required(),
+        "recovery loads the previous committed generation after failed manifest publication");
+
   check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,mfs,fault_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,
         "retry commits manifest after immutable files already exist");
   check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==2,
         "successful retry advances active manifest");
+  RegionHandoffJournal recovered_after_retry;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_retry,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_retry.next_sequence()==1&&
+        !recovered_after_retry.recovery_required(),
+        "recovery loads the new generation after manifest retry commits");
+
  }
  std::error_code fault_cleanup_error;
  std::filesystem::remove_all(fault_root,fault_cleanup_error);
