@@ -2340,3 +2340,11 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - This is diagnostic correctness only. Recovery remains fail-closed, and no truncation, compaction, replay, or automatic repair is performed.
 - Journal compaction is intentionally still unsupported: current recovery requires the physical history to begin at sequence 1 and validates each transfer from its original Begun event. Retaining only latest milestones or deleting terminal histories would create gaps or erase identity history. Safe compaction needs a versioned, checksummed checkpoint/base-sequence format plus an atomic checkpoint-and-log replacement protocol before it can be enabled.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+
+### Propose safe checkpointing for the region handoff journal (2026-12-22)
+- Added ADR-0008 as a design-only decision record for versioned checkpoints, immutable log generations, and an atomically replaced manifest. The existing v1 append-only journal remains unchanged.
+- The checkpoint must preserve one latest record and transfer-ID tombstone for every transfer, because current recovery rejects transfer-ID reuse even after terminal states. Compaction may discard historical transitions, not identity history.
+- Defined the manifest as the rotation commit point, a fail-closed recovery order, v1 migration/rollback constraints, and required crash/fault-injection coverage.
+- No checkpoint code, truncation, log rotation, migration, or cleanup was introduced. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

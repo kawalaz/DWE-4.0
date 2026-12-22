@@ -1,0 +1,85 @@
+# ADR-0008: Checkpointed region handoff journal
+
+- **Status:** Proposed design; implementation deferred
+- **Date:** 2026-12-22
+- **Scope:** Durable region handoff journal only
+
+## Context
+
+The current journal is an append-only sequence of fixed-size, checksummed records. Recovery starts at sequence 1, validates every record and every transfer's transition history, and rebuilds the latest record per transfer. The filesystem adapter has a bounded file size, but there is no safe compaction operation.
+
+Deleting old records or keeping only the latest record in the existing file is unsafe: recovery requires a contiguous global sequence beginning at 1, a `Begun` event for every transfer, and the complete transfer-ID identity history. A crash during in-place rewrite could also destroy the only recoverable history.
+
+## Decision
+
+Do not compact or truncate the current journal in place. The intended extension is a versioned checkpoint plus immutable log generations, selected by an atomically replaced manifest.
+
+### Checkpoint contents
+
+A checkpoint represents the complete trusted journal state at global sequence `S`:
+
+- checkpoint format version and generation;
+- `last_global_sequence = S` (zero for an empty journal);
+- count of transfer entries;
+- one latest valid `RegionHandoffJournalRecord` for every transfer ID ever accepted;
+- canonical ordering by transfer ID;
+- a checksum over the complete canonical checkpoint payload.
+
+The checkpoint must retain terminal transfers as identity tombstones. The current contract rejects reuse of a transfer ID even when the previous transfer is terminal; dropping those identities would silently weaken that invariant. A future bounded tombstone-retention policy requires an explicit transfer-ID uniqueness/reuse contract and is not implied by checkpointing.
+
+Checkpoint validation must reject unsupported versions, malformed lengths, non-canonical ordering, duplicate transfer IDs, invalid records, impossible sequence values, checksum mismatch, and trailing bytes. A checkpoint is a trusted recovery base only after all structural checks pass. The checkpoint's latest records are not replayed as if they were original `Begun` events; their already-validated transition history is represented by the checkpoint integrity boundary.
+
+### Log generations
+
+Each log segment has a versioned header containing its generation and base sequence. Its first record must have sequence `S + 1`; subsequent records must be contiguous. Recovery loads the selected checkpoint, seeds the latest-record and transfer-identity maps from it, then validates and replays only the segment suffix using the existing transition and immutable-milestone rules.
+
+A segment whose generation/base sequence does not match the manifest/checkpoint is rejected. Torn or corrupt suffix records remain fail-closed; they are not silently truncated.
+
+### Crash-safe publication protocol
+
+All checkpoint/rotation work is serialized with journal appends under the same cross-process writer lock.
+
+1. Capture a stable journal state at sequence `S` while appends are excluded.
+2. Write a uniquely named temporary checkpoint; flush its contents and verify it by reading it back.
+3. Publish the immutable checkpoint generation and flush the containing directory.
+4. Create a new empty log segment with base sequence `S`; flush the segment and directory.
+5. Write a new manifest to a temporary file. It names the checkpoint generation, log generation, base sequence, and integrity digests.
+6. Flush the temporary manifest, atomically replace the active manifest, then flush the containing directory.
+7. Only after the new manifest is durable may older log segments/checkpoints be considered for garbage collection. Keep at least one previous manifest generation and all files it references until a later verified startup/backup policy permits deletion.
+
+The manifest is the commit point. Before its atomic replacement, recovery uses the previous manifest and old log. After replacement, recovery uses the new checkpoint and new segment. Orphan temporary or unreferenced generation files are ignored during normal recovery and may be cleaned only by a separate, explicitly safe maintenance pass.
+
+If the platform/filesystem cannot provide the required atomic same-directory replacement and durability semantics, checkpoint rotation must return an indeterminate result and require recovery; it must not fall back to in-place truncation.
+
+### Recovery order
+
+1. Acquire the journal's exclusive recovery lock and prevent concurrent writers.
+2. Read and validate the active manifest; if it is corrupt, try the previous manifest generation.
+3. Validate every referenced checkpoint/segment identity, version, size and digest.
+4. Load checkpoint state, then replay the matching contiguous log suffix.
+5. Expose the rebuilt journal state only after the entire selected generation validates.
+6. If neither manifest generation is fully recoverable, keep writes blocked and report a specific recovery issue. Never guess a generation, merge unrelated segments, or discard a damaged suffix automatically.
+
+## Compatibility and migration
+
+The existing single-file journal remains format version 1 and must continue to recover unchanged. Introducing checkpoint generations requires a new store/format version and explicit migration tooling. Migration must first validate the entire v1 history, produce and verify a checkpoint, publish a manifest using the protocol above, and retain the original v1 file until the new generation has been independently reopened and verified. Rollback must remain possible without rewriting the v1 source.
+
+## Required tests before implementation
+
+- Empty journal checkpoint and first post-checkpoint append.
+- Checkpoint with active, aborted, activated and reconciliation-required transfers.
+- Preservation of transfer-ID tombstones and rejection of cross-region ID reuse after restart.
+- Exact continuation at `S + 1`, including sequence boundary/overflow cases.
+- Corrupt checksum, unsupported version, duplicate identity, malformed count/length and trailing-byte rejection.
+- Crash/fault injection after every publication step, proving recovery chooses either the old complete generation or the new complete generation.
+- Atomic manifest replacement and directory-flush behavior on supported Windows and POSIX filesystems.
+- Concurrent append exclusion during checkpoint capture and publication.
+- v1 migration, reopen verification, and rollback to the untouched v1 journal.
+- Disk-full, permission, short-write, flush-failure and indeterminate-outcome handling.
+
+## Consequences
+
+- Compaction can remove historical transition records while retaining the latest state and identity tombstones for every transfer.
+- The checkpoint and manifest become part of the durable recovery protocol and need independent versioning, integrity checks, backup and operational monitoring.
+- The number of retained transfer identities still grows unless a separately reviewed ID-retention policy is introduced.
+- No checkpointing, log rotation, automatic cleanup or migration is implemented by this ADR.
