@@ -126,10 +126,16 @@ public:
     std::map<Key,RegionHandoffJournalRecord> rebuilt;
     std::map<std::uint64_t,Key> transfer_identities;
     std::uint64_t expected=1;
-    for(const auto& b:bytes){
+    for(std::size_t index=0;index<bytes.size();++index){
+      const auto& b=bytes[index];
       RegionHandoffJournalRecord r;
-      if(!RegionHandoffJournalCodec::decode(b,r)){recovery_issue_=RegionHandoffJournalRecoveryIssue::CorruptRecord;failed_record_index_=static_cast<std::size_t>(&b-&bytes.front())+1;return false;}
-      failed_record_index_=static_cast<std::size_t>(&b-&bytes.front())+1;failed_sequence_=r.sequence;
+      if(!RegionHandoffJournalCodec::decode(b,r)){
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::CorruptRecord;
+        failed_record_index_=index+1;
+        failed_sequence_=0; // A malformed record has no trusted sequence value.
+        return false;
+      }
+      failed_record_index_=index+1;failed_sequence_=r.sequence;
       if(r.sequence!=expected||expected==std::numeric_limits<std::uint64_t>::max()){recovery_issue_=RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity;return false;}
       ++expected;
       const auto k=region_handoff_journal_detail::key(r);

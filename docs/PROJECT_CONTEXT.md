@@ -2331,3 +2331,12 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Recovery reads the complete byte stream and splits it into fixed-size records. A torn final record is preserved as a short record so the journal codec reports CorruptRecord; it is never silently discarded as a valid shorter history.
 - The adapter enforces a configurable maximum journal size (default 256 MiB). Retention/compaction and backup remain host responsibilities. No automatic truncation or repair is performed.
 - Added reopen/recovery and torn-tail tests. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+
+### Report corrupt journal records without leaking the previous sequence (2026-12-22)
+- Recovery now iterates with an explicit physical record index and clears `failed_sequence` when decoding fails. A malformed/torn record has no trusted sequence; previously the diagnostic could incorrectly retain the preceding valid record's sequence.
+- Extended the file-backed torn-tail regression to require the failing record index and a zero/unknown failed sequence.
+- This is diagnostic correctness only. Recovery remains fail-closed, and no truncation, compaction, replay, or automatic repair is performed.
+- Journal compaction is intentionally still unsupported: current recovery requires the physical history to begin at sequence 1 and validates each transfer from its original Begun event. Retaining only latest milestones or deleting terminal histories would create gaps or erase identity history. Safe compaction needs a versioned, checksummed checkpoint/base-sequence format plus an atomic checkpoint-and-log replacement protocol before it can be enabled.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

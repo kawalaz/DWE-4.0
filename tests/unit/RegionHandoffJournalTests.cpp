@@ -133,8 +133,9 @@ int main(){
   RegionHandoffJournal damaged_file_recovery;
   check(!damaged_file_recovery.recover(reopened)&&
         damaged_file_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::CorruptRecord&&
-        damaged_file_recovery.failed_record_index()==3,
-        "file journal exposes torn tail as a corrupt final record");
+        damaged_file_recovery.failed_record_index()==3&&
+        damaged_file_recovery.failed_sequence()==0,
+        "file journal exposes torn tail as corrupt with no trusted sequence");
  }
  std::error_code journal_cleanup_error;
  std::filesystem::remove_all(journal_path.parent_path(),journal_cleanup_error);
