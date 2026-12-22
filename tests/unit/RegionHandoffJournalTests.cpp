@@ -1,5 +1,6 @@
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalStore.h"
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -104,6 +105,71 @@ int main(){
  const auto prefix_ok=prefix_recovery.recover(interrupted_prefix);
  const auto prefix_latest=prefix_recovery.latest(9001,{7},{10},{20},12);
  check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
+ // Checkpoint codec round-trips the latest state while retaining terminal ID tombstones.
+ RegionHandoffJournalCheckpoint empty_checkpoint{1,0,{}};
+ auto empty_checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(empty_checkpoint);
+ RegionHandoffJournalCheckpoint empty_checkpoint_decoded;
+ check(empty_checkpoint_bytes&&RegionHandoffJournalCheckpointCodec::decode(*empty_checkpoint_bytes,empty_checkpoint_decoded)&&
+       empty_checkpoint_decoded.generation==1&&empty_checkpoint_decoded.last_global_sequence==0&&
+       empty_checkpoint_decoded.latest_records.empty(),"round-trip empty checkpoint");
+ RegionHandoffJournalCheckpoint checkpoint;
+ checkpoint.generation=7;
+ checkpoint.last_global_sequence=journal.next_sequence()-1;
+ checkpoint.latest_records=journal.latest_records();
+ auto checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
+ RegionHandoffJournalCheckpoint checkpoint_decoded;
+ check(checkpoint_bytes&&RegionHandoffJournalCheckpointCodec::decode(*checkpoint_bytes,checkpoint_decoded)&&
+       checkpoint_decoded.generation==7&&checkpoint_decoded.last_global_sequence==checkpoint.last_global_sequence&&
+       checkpoint_decoded.latest_records.size()==1&&
+       checkpoint_decoded.latest_records.front().event==RegionHandoffJournalEvent::Activated,
+       "round-trip terminal transfer checkpoint tombstone");
+ auto checkpoint_begin=r;checkpoint_begin.sequence=1;
+ auto checkpoint_other=r;checkpoint_other.sequence=2;checkpoint_other.transfer_id=9002;
+ RegionHandoffJournalCheckpoint two_transfer_checkpoint{2,2,{checkpoint_other,checkpoint_begin}};
+ auto canonical_checkpoint=RegionHandoffJournalCheckpointCodec::encode(two_transfer_checkpoint);
+ RegionHandoffJournalCheckpoint canonical_decoded;
+ check(canonical_checkpoint&&RegionHandoffJournalCheckpointCodec::decode(*canonical_checkpoint,canonical_decoded)&&
+       canonical_decoded.latest_records.size()==2&&canonical_decoded.latest_records[0].transfer_id==9001&&
+       canonical_decoded.latest_records[1].transfer_id==9002,
+       "checkpoint encoding canonicalizes transfer ID order");
+ auto refresh_checkpoint_checksum=[](std::vector<std::uint8_t>& bytes) {
+    const auto sum=region_handoff_journal_detail::checksum(
+        std::span<const std::uint8_t>(bytes.data(),bytes.size()-8));
+    for (int i=0;i<8;++i) bytes[bytes.size()-8+static_cast<std::size_t>(i)]=
+        static_cast<std::uint8_t>(sum>>(56-8*i));
+ };
+ if(canonical_checkpoint){
+   auto damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint.back()^=1;
+   RegionHandoffJournalCheckpoint ignored_checkpoint;
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
+         "reject checkpoint checksum damage");
+   damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[7]=2;refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
+         "reject unsupported checkpoint version");
+   damaged_checkpoint=*canonical_checkpoint;
+   damaged_checkpoint.insert(damaged_checkpoint.end()-8,0);refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
+         "reject checkpoint trailing payload byte");
+   damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[31]=3;refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
+         "reject checkpoint count and payload length mismatch");
+   damaged_checkpoint=*canonical_checkpoint;
+   for(std::size_t i=0;i<88;++i)std::swap(damaged_checkpoint[32+i],damaged_checkpoint[120+i]);
+   refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
+         "reject non-canonical checkpoint transfer ordering");
+ }
+ auto invalid_generation=checkpoint;invalid_generation.generation=0;
+ check(!RegionHandoffJournalCheckpointCodec::encode(invalid_generation),"reject zero checkpoint generation");
+ auto invalid_sequence=two_transfer_checkpoint;invalid_sequence.last_global_sequence=3;
+ check(!RegionHandoffJournalCheckpointCodec::encode(invalid_sequence),"reject checkpoint whose latest records do not reach base sequence");
+ auto duplicate_identity=two_transfer_checkpoint;duplicate_identity.latest_records[0].transfer_id=9001;
+ check(!RegionHandoffJournalCheckpointCodec::encode(duplicate_identity),"reject duplicate checkpoint transfer identity");
+ auto duplicate_sequence=two_transfer_checkpoint;duplicate_sequence.latest_records[0].sequence=1;
+ check(!RegionHandoffJournalCheckpointCodec::encode(duplicate_sequence),"reject duplicate checkpoint record sequence");
+ auto empty_bad_sequence=empty_checkpoint;empty_bad_sequence.last_global_sequence=1;
+ check(!RegionHandoffJournalCheckpointCodec::encode(empty_bad_sequence),"reject non-empty sequence with no checkpoint identities");
+
  // Exercise the file-backed adapter across reopen and preserve a torn tail for
  // the journal codec to reject instead of silently accepting a truncated history.
  const auto journal_path = std::filesystem::temp_directory_path() /

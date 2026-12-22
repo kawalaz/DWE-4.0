@@ -1,3 +1,9 @@
+### Implement versioned region handoff journal checkpoint codec (2026-12-22)
+- Added a standalone checkpoint data structure and v1 binary codec. The format carries a nonzero generation, last global sequence, transfer count, canonical latest-record entries, and a checksum over the complete header and record payload.
+- Encoding sorts entries by transfer ID; decoding requires canonical strictly increasing IDs, valid record checksums/fields, unique latest-record sequences, exact payload/count agreement, no trailing bytes, and a latest-record sequence equal to the checkpoint base sequence. Empty checkpoints are valid only at sequence zero. Terminal records remain present as transfer-ID tombstones.
+- Added unit coverage for empty and terminal checkpoints, canonical ordering, checksum/version/count/trailing-byte corruption, duplicate identities/sequences, zero generation, and impossible sequence state.
+- This is codec-only: the live journal still recovers from v1 full history. No checkpoint persistence, log generations, manifest publication, migration, truncation, or automatic cleanup is implemented. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Cover journal store read failure after a prior successful recovery (2026-12-21)
 - Extended the in-memory journal-store test double to simulate read failure and added a regression that first recovers valid records, then makes the store unreadable and retries recovery. The test verifies the journal reports StoreReadFailed, exposes no stale records, resets its next sequence, and remains recovery-required.
 - Complements the corrupt-record retry test from the preceding change. Recovery stays read-only and fail-closed; no replay, repair, authority mutation, or route changes. No local build/test was run; exact-SHA CI is required.

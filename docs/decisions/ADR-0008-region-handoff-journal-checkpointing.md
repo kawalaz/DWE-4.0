@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Proposed design; implementation deferred
+- **Status:** Accepted; checkpoint codec implemented, durable generations and rotation deferred
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 
@@ -64,7 +64,7 @@ If the platform/filesystem cannot provide the required atomic same-directory rep
 
 The existing single-file journal remains format version 1 and must continue to recover unchanged. Introducing checkpoint generations requires a new store/format version and explicit migration tooling. Migration must first validate the entire v1 history, produce and verify a checkpoint, publish a manifest using the protocol above, and retain the original v1 file until the new generation has been independently reopened and verified. Rollback must remain possible without rewriting the v1 source.
 
-## Required tests before implementation
+## Required tests for durable generation implementation
 
 - Empty journal checkpoint and first post-checkpoint append.
 - Checkpoint with active, aborted, activated and reconciliation-required transfers.

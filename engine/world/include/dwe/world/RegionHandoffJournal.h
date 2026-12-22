@@ -1,9 +1,11 @@
 #pragma once
 #include "dwe/world/WorldReplication.h"
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <limits>
 #include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -92,6 +94,98 @@ public:
     out=r;return true;
  }
 };
+// A checkpoint is a validated recovery base, not a replayable event history.
+struct RegionHandoffJournalCheckpoint {
+ std::uint64_t generation{0};
+ std::uint64_t last_global_sequence{0};
+ std::vector<RegionHandoffJournalRecord> latest_records;
+};
+class RegionHandoffJournalCheckpointCodec {
+ static constexpr std::uint32_t checkpoint_magic=0x44574843; // DWHC
+ static constexpr std::uint32_t checkpoint_version=1;
+ static constexpr std::size_t header_bytes=32;
+ static constexpr std::size_t trailer_bytes=8;
+ static bool validate_records(std::uint64_t last_sequence,
+                              const std::vector<RegionHandoffJournalRecord>& records) {
+    if ((last_sequence==0) != records.empty()) return false;
+    std::set<std::uint64_t> sequences;
+    std::uint64_t maximum_sequence=0;
+    std::uint64_t previous_id=0;
+    bool first=true;
+    for (const auto& record:records) {
+      if (!region_handoff_journal_detail::valid(record) ||
+          record.sequence>last_sequence ||
+          (!first && record.transfer_id<=previous_id) ||
+          !sequences.insert(record.sequence).second) return false;
+      first=false;previous_id=record.transfer_id;
+      if (record.sequence>maximum_sequence) maximum_sequence=record.sequence;
+    }
+    return last_sequence==0 || maximum_sequence==last_sequence;
+ }
+public:
+ static std::optional<std::vector<std::uint8_t>> encode(
+     const RegionHandoffJournalCheckpoint& checkpoint) {
+    if (!checkpoint.generation) return std::nullopt;
+    auto records=checkpoint.latest_records;
+    std::sort(records.begin(),records.end(),[](const auto& a,const auto& b){
+      return a.transfer_id<b.transfer_id;
+    });
+    if (!validate_records(checkpoint.last_global_sequence,records)) return std::nullopt;
+    constexpr auto record_bytes=region_handoff_journal_detail::encoded_bytes;
+    const auto maximum=std::vector<std::uint8_t>{}.max_size();
+    if (records.size()>(maximum-header_bytes-trailer_bytes)/record_bytes) return std::nullopt;
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(header_bytes+records.size()*record_bytes+trailer_bytes);
+    region_handoff_journal_detail::put32(bytes,checkpoint_magic);
+    region_handoff_journal_detail::put32(bytes,checkpoint_version);
+    region_handoff_journal_detail::put64(bytes,checkpoint.generation);
+    region_handoff_journal_detail::put64(bytes,checkpoint.last_global_sequence);
+    region_handoff_journal_detail::put64(bytes,static_cast<std::uint64_t>(records.size()));
+    for (const auto& record:records) {
+      auto encoded=RegionHandoffJournalCodec::encode(record);
+      if (!encoded) return std::nullopt;
+      bytes.insert(bytes.end(),encoded->begin(),encoded->end());
+    }
+    region_handoff_journal_detail::put64(bytes,region_handoff_journal_detail::checksum(bytes));
+    return bytes;
+ }
+ static bool decode(std::span<const std::uint8_t> bytes,
+                    RegionHandoffJournalCheckpoint& out) {
+    constexpr auto record_bytes=region_handoff_journal_detail::encoded_bytes;
+    if (bytes.size()<header_bytes+trailer_bytes) return false;
+    const auto payload_bytes=bytes.size()-header_bytes-trailer_bytes;
+    if (payload_bytes%record_bytes) return false;
+    std::size_t checksum_position=bytes.size()-trailer_bytes;
+    std::size_t checksum_cursor=checksum_position;
+    std::uint64_t stored_checksum{};
+    if (!region_handoff_journal_detail::get64(bytes,checksum_cursor,stored_checksum) ||
+        stored_checksum!=region_handoff_journal_detail::checksum(bytes.first(checksum_position))) return false;
+    std::size_t position=0;
+    std::uint32_t magic{},version{};
+    std::uint64_t generation{},last_sequence{},count{};
+    if (!region_handoff_journal_detail::get32(bytes,position,magic) || magic!=checkpoint_magic ||
+        !region_handoff_journal_detail::get32(bytes,position,version) || version!=checkpoint_version ||
+        !region_handoff_journal_detail::get64(bytes,position,generation) || !generation ||
+        !region_handoff_journal_detail::get64(bytes,position,last_sequence) ||
+        !region_handoff_journal_detail::get64(bytes,position,count) ||
+        count!=payload_bytes/record_bytes) return false;
+    RegionHandoffJournalCheckpoint decoded;
+    decoded.generation=generation;
+    decoded.last_global_sequence=last_sequence;
+    decoded.latest_records.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t i=0;i<count;++i) {
+      RegionHandoffJournalRecord record;
+      if (!RegionHandoffJournalCodec::decode(bytes.subspan(position,record_bytes),record)) return false;
+      decoded.latest_records.push_back(record);
+      position+=record_bytes;
+    }
+    if (position!=checksum_position ||
+        !validate_records(decoded.last_global_sequence,decoded.latest_records)) return false;
+    out=std::move(decoded);
+    return true;
+ }
+};
+
 enum class RegionHandoffJournalRecoveryIssue : std::uint8_t { None, StoreReadFailed, CorruptRecord, SequenceDiscontinuity, TransferIdentityConflict, InvalidProgression };
 enum class RegionHandoffJournalAppendResult : std::uint8_t {
  Durable,       // The complete record is durable.
