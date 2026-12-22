@@ -2616,3 +2616,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - POSIX opens with `O_NOFOLLOW | O_NONBLOCK`, then validates the descriptor with `fstat` and `S_ISREG`.
 - Added a cross-platform symlink fixture asserting that construction rejects a linked coordination-lock path.
 - The lock remains a persistent regular file; existing cross-process locking semantics are unchanged. CI must validate Linux, Windows, and sanitizer builds.
+
+
+### Reject invalid handoff generation metadata before publication side effects (2026-12-22)
+- Extended generation-publisher preflight regression coverage for a zero manifest generation, zero checkpoint generation, and zero log-segment generation.
+- Each invalid input must return InvalidGeneration before either immutable checkpoint or segment file is written. This verifies the publisher validates the complete generation tuple before beginning its checkpoint → segment → manifest sequence.
+- Test/documentation-only change. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

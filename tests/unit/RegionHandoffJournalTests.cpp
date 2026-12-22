@@ -837,6 +837,31 @@ int main(){
          publish_checkpoint,mismatched_segment,2,publish_checkpoints,publish_segments,
          publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration,
         "reject segment whose base does not match checkpoint");
+  // Invalid generation metadata must be rejected before either immutable
+  // generation file is written; otherwise a failed transaction leaks artifacts.
+  RegionHandoffJournalCheckpoint invalid_checkpoint_generation{0,0,{}};
+  RegionHandoffJournalLogSegment valid_segment_for_preflight{82,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         publish_checkpoint,valid_segment_for_preflight,0,publish_checkpoints,publish_segments,
+         publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-71.dwhc")&&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-81.dwhl"),
+        "reject zero manifest generation before publishing checkpoint or segment");
+  RegionHandoffJournalLogSegment valid_segment_for_invalid_checkpoint{83,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         invalid_checkpoint_generation,valid_segment_for_invalid_checkpoint,3,
+         publish_checkpoints,publish_segments,publish_manifests,publish_lock)==
+         RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-83.dwhl"),
+        "reject zero checkpoint generation before publishing the valid segment");
+  RegionHandoffJournalCheckpoint valid_checkpoint_for_invalid_segment{74,0,{}};
+  RegionHandoffJournalLogSegment invalid_segment_generation{0,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         valid_checkpoint_for_invalid_segment,invalid_segment_generation,4,
+         publish_checkpoints,publish_segments,publish_manifests,publish_lock)==
+         RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-74.dwhc"),
+        "reject zero segment generation before publishing the valid checkpoint");
  }
  std::error_code publish_cleanup_error;
  std::filesystem::remove_all(publish_root,publish_cleanup_error);
