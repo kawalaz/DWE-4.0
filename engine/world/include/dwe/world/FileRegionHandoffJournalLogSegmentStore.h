@@ -62,11 +62,14 @@ public:
 
         const auto destination = segment_path(segment.generation);
         std::vector<std::uint8_t> existing;
-        if (read_bytes(destination, existing) == FileRegionHandoffJournalLoadResult::Loaded)
+        const auto existing_result = read_bytes(destination, existing);
+        if (existing_result == FileRegionHandoffJournalLoadResult::Loaded)
             return existing == *encoded
                 ? RegionHandoffJournalLogSegmentStoreResult::AlreadyExists
                 : RegionHandoffJournalLogSegmentStoreResult::Conflict;
-        if (path_exists(destination))
+        if (existing_result == FileRegionHandoffJournalLoadResult::InvalidData)
+            return RegionHandoffJournalLogSegmentStoreResult::Conflict;
+        if (existing_result == FileRegionHandoffJournalLoadResult::IoError)
             return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
 
         std::filesystem::path temporary;
@@ -218,12 +221,6 @@ private:
             counter.fetch_add(1, std::memory_order_relaxed));
         return directory_ / (".log-segment-" + std::to_string(generation) +
             ".tmp-" + std::to_string(process) + "-" + std::to_string(serial));
-    }
-
-    bool path_exists(const std::filesystem::path& path) const {
-        std::error_code ec;
-        const bool exists = std::filesystem::exists(path, ec);
-        return exists || static_cast<bool>(ec);
     }
 
     FileRegionHandoffJournalLoadResult read_bytes(

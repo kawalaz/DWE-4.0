@@ -45,10 +45,14 @@ public:
   if(!encoded||encoded->size()>max_bytes_) return RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint;
   const auto destination=checkpoint_path(checkpoint.generation);
   std::vector<std::uint8_t> existing;
-  if(read_bytes(destination,existing)==FileRegionHandoffJournalLoadResult::Loaded)
+  const auto existing_result=read_bytes(destination,existing);
+  if(existing_result==FileRegionHandoffJournalLoadResult::Loaded)
    return existing==*encoded?RegionHandoffJournalCheckpointStoreResult::AlreadyExists:
                               RegionHandoffJournalCheckpointStoreResult::Conflict;
-  if(path_exists(destination)) return RegionHandoffJournalCheckpointStoreResult::IoError;
+  if(existing_result==FileRegionHandoffJournalLoadResult::InvalidData)
+   return RegionHandoffJournalCheckpointStoreResult::Conflict;
+  if(existing_result==FileRegionHandoffJournalLoadResult::IoError)
+   return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
   std::filesystem::path temporary;
 #ifdef _WIN32
   HANDLE file=INVALID_HANDLE_VALUE;
@@ -159,9 +163,6 @@ private:
   const auto serial=static_cast<unsigned long long>(counter.fetch_add(1,std::memory_order_relaxed));
   return directory_/(".checkpoint-"+std::to_string(generation)+".tmp-"+
       std::to_string(process)+"-"+std::to_string(serial));
- }
- bool path_exists(const std::filesystem::path& path) const {
-  std::error_code ec;const bool exists=std::filesystem::exists(path,ec);return exists||static_cast<bool>(ec);
  }
  FileRegionHandoffJournalLoadResult read_bytes(const std::filesystem::path& path,std::vector<std::uint8_t>& out) const {
   std::error_code status_error;

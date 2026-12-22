@@ -419,6 +419,35 @@ int main(){
         loaded_segment.base_sequence==unchanged_segment.base_sequence,
         "reject corrupt log segment without changing caller output");
  }
+ // An oversized immutable segment is an occupied generation, not an ambiguous I/O failure.
+ const auto oversized_segment_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-segment-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  const auto encoded=RegionHandoffJournalLogSegmentCodec::encode(segment);
+  if(encoded){
+   const auto limit=encoded->size()+1;
+   FileRegionHandoffJournalLogSegmentStore bounded_existing_store(oversized_segment_directory,limit);
+   FileRegionHandoffJournalCoordinationLock bounded_existing_lock(oversized_segment_directory/"journal.lock");
+   check(bounded_existing_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+         "acquire lock for oversized log segment generation conflict test");
+   const auto occupied=oversized_segment_directory/
+       ("log-segment-"+std::to_string(segment.generation)+".dwhl");
+   {
+    std::ofstream file(occupied,std::ios::binary|std::ios::trunc);
+    std::vector<std::uint8_t> bytes(limit+1,0xA5);
+    file.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+   }
+   check(bounded_existing_store.publish(segment,bounded_existing_lock)==
+         RegionHandoffJournalLogSegmentStoreResult::Conflict,
+         "classify oversized existing log segment generation as immutable conflict");
+   check(std::filesystem::file_size(occupied)==limit+1,
+         "preserve oversized log segment generation after conflict");
+  }
+ }
+ std::error_code oversized_segment_cleanup_error;
+ std::filesystem::remove_all(oversized_segment_directory,oversized_segment_cleanup_error);
+ check(!oversized_segment_cleanup_error,"remove oversized log segment conflict test directory");
+
  std::error_code segment_cleanup_error;
  std::filesystem::remove_all(segment_directory,segment_cleanup_error);
  check(!segment_cleanup_error,"remove log segment generation test directory");
@@ -496,6 +525,35 @@ int main(){
   check(bounded_store.publish(checkpoint,bounded_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "enforce checkpoint store maximum byte size");
  }
+ // An oversized immutable generation is occupied data, not an I/O failure.
+ const auto oversized_checkpoint_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-checkpoint-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  const auto encoded=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
+  if(encoded){
+   const auto limit=encoded->size()+1;
+   FileRegionHandoffJournalCheckpointStore bounded_existing_store(oversized_checkpoint_directory,limit);
+   FileRegionHandoffJournalCoordinationLock bounded_existing_lock(oversized_checkpoint_directory/"journal.lock");
+   check(bounded_existing_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+         "acquire lock for oversized checkpoint generation conflict test");
+   const auto occupied=oversized_checkpoint_directory/
+       ("checkpoint-"+std::to_string(checkpoint.generation)+".dwhc");
+   {
+    std::ofstream file(occupied,std::ios::binary|std::ios::trunc);
+    std::vector<std::uint8_t> bytes(limit+1,0xA5);
+    file.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+   }
+   check(bounded_existing_store.publish(checkpoint,bounded_existing_lock)==
+         RegionHandoffJournalCheckpointStoreResult::Conflict,
+         "classify oversized existing checkpoint generation as immutable conflict");
+   check(std::filesystem::file_size(occupied)==limit+1,
+         "preserve oversized checkpoint generation after conflict");
+  }
+ }
+ std::error_code oversized_checkpoint_cleanup_error;
+ std::filesystem::remove_all(oversized_checkpoint_directory,oversized_checkpoint_cleanup_error);
+ check(!oversized_checkpoint_cleanup_error,"remove oversized checkpoint conflict test directory");
+
  std::error_code checkpoint_cleanup_error;
  std::filesystem::remove_all(checkpoint_directory,checkpoint_cleanup_error);
  check(!checkpoint_cleanup_error,"remove checkpoint generation test directory");

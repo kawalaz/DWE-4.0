@@ -2553,3 +2553,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Manifest publication and temporary-file verification now use the same classification, preventing an unreadable active/previous manifest from being mistaken for corrupt data during repair.
 - Added a generation-recovery integration test with an active manifest path that is present but unreadable; it verifies Indeterminate and unchanged live state rather than falling back.
 - Existing bool load_candidates API remains as a compatibility wrapper. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Classify occupied oversized handoff generations as immutable conflicts (2026-12-22)
+- Checkpoint and log-segment publication now consume the typed read result for an existing generation path: identical bytes remain idempotent, different/oversized bytes return Conflict, and an actual read/status I/O failure returns Indeterminate.
+- Removed the follow-up boolean path-existence probe, which collapsed invalid data and filesystem errors into a single ambiguous outcome and performed a second path lookup.
+- Added regression tests for oversized pre-existing checkpoint and segment files. Publication must report Conflict and preserve the occupied generation bytes/size rather than treating it as an I/O failure or attempting replacement.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
