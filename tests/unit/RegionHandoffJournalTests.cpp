@@ -65,7 +65,7 @@ int main(){
   FileRegionHandoffJournalCheckpointStore fifo_checkpoints(fifo_checkpoint_dir);
   FileRegionHandoffJournalLogSegmentStore fifo_segments(fifo_segment_dir);
   FileRegionHandoffJournalManifestStore fifo_manifests(fifo_manifest_dir);
-  FileRegionHandoffJournalCheckpoint checkpoint_out;
+  RegionHandoffJournalCheckpoint checkpoint_out;
   RegionHandoffJournalLogSegment segment_out;
   std::vector<RegionHandoffJournalManifest> manifest_out;
   const auto checkpoint_fifo=fifo_checkpoint_dir/"checkpoint-77.dwhc";

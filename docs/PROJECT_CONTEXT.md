@@ -2567,3 +2567,7 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - POSIX opens use O_NOFOLLOW and O_NONBLOCK, then verify the opened descriptor is a regular file with fstat. This closes the FIFO blocking hazard and narrows path-swap races between metadata inspection and open.
 - Added POSIX regression coverage using named pipes at active checkpoint, segment and manifest paths; each read must return IoError promptly rather than blocking or accepting non-file content.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Fix FIFO regression test checkpoint type (2026-12-22)
+- Corrected the FIFO test output variable to use the existing `RegionHandoffJournalCheckpoint` type; the prior test-only typo prevented Linux GCC, Clang, ASan and Linux mTLS builds from compiling.
+- Re-run exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
