@@ -829,6 +829,27 @@ int main(){
          recovered_corrupt_segment.next_sequence()==cp1.last_global_sequence+2&&
          recovered_corrupt_segment.latest(9002,{7},{10},{20},12).has_value(),
          "fall back when active log segment is present but corrupt");
+   // A validly encoded replacement must still be rejected when its digest
+   // no longer matches the active manifest.
+   auto tampered_log2=log2;
+   tampered_log2.records.front().transfer_id+=1;
+   auto tampered_log2_bytes=RegionHandoffJournalLogSegmentCodec::encode(tampered_log2);
+   check(tampered_log2_bytes.has_value(),
+         "encode a valid replacement segment with changed record content");
+   if(tampered_log2_bytes){
+    {
+     std::ofstream replace(active_segment_path,std::ios::binary|std::ios::trunc);
+     replace.write(reinterpret_cast<const char*>(tampered_log2_bytes->data()),
+                   static_cast<std::streamsize>(tampered_log2_bytes->size()));
+    }
+    RegionHandoffJournal recovered_digest_mismatch;
+    const auto digest_fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+     recovered_digest_mismatch,mfs,cps,logs,corrupt_generation_lock);
+    check(digest_fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+          recovered_digest_mismatch.next_sequence()==cp1.last_global_sequence+2&&
+          recovered_digest_mismatch.latest(9002,{7},{10},{20},12).has_value(),
+          "reject validly encoded active log segment when manifest digest mismatches");
+   }
   }
  }
  std::error_code corrupt_generation_cleanup_error;

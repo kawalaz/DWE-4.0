@@ -1,3 +1,8 @@
+### Reject validly encoded handoff segments with a manifest digest mismatch (2026-12-22)
+- Extended generation-recovery tests with an active DWHL segment that remains structurally valid but has changed record content, while the active manifest retains the original segment digest.
+- Recovery must reject the active candidate on digest mismatch and restore the previous complete generation. This exercises integrity validation separately from truncated/undecodable segment handling.
+- Test/documentation-only; production recovery already checks the digest before decoding. No local build/test was run; exact-SHA CI is required.
+
 ### Fall back from a corrupt active handoff log segment (2026-12-22)
 - Extended filesystem generation-recovery coverage by restoring the active checkpoint and then replacing only its referenced active DWHL segment with truncated/corrupt bytes.
 - Recovery must reject the active generation and replay the previous complete checkpoint plus suffix, matching the existing missing-segment and corrupt-checkpoint fallback guarantees.
