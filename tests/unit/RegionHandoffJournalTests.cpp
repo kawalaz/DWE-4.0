@@ -979,6 +979,31 @@ int main(){
         !std::filesystem::exists(publish_root/"segments"/"log-segment-86.dwhl"),
         "reject checkpoint-relative transfer identity conflict before generation publication");
 
+  // The immutable transfer identity also includes source, target and source
+  // epoch. Exercise each field independently while keeping the suffix event legal.
+  for (int identity_case = 0; identity_case < 3; ++identity_case) {
+    RegionHandoffJournalRecord changed_identity = checkpoint_begin;
+    changed_identity.sequence = 2;
+    changed_identity.event = RegionHandoffJournalEvent::SnapshotStaged;
+    changed_identity.snapshot_sequence = 1;
+    if (identity_case == 0) changed_identity.source = {11};
+    if (identity_case == 1) changed_identity.target = {21};
+    if (identity_case == 2) changed_identity.source_epoch = 13;
+    const std::uint64_t checkpoint_generation = 77 + static_cast<std::uint64_t>(identity_case);
+    const std::uint64_t segment_generation = 87 + static_cast<std::uint64_t>(identity_case);
+    RegionHandoffJournalCheckpoint identity_checkpoint{checkpoint_generation,1,{checkpoint_begin}};
+    RegionHandoffJournalLogSegment identity_segment{segment_generation,1,{changed_identity}};
+    check(FileRegionHandoffJournalGenerationPublisher::publish(
+           identity_checkpoint,identity_segment,7 + static_cast<std::uint64_t>(identity_case),
+           publish_checkpoints,publish_segments,publish_manifests,publish_lock)==
+           RegionHandoffJournalGenerationPublishResult::InvalidGeneration &&
+          !std::filesystem::exists(publish_root/"checkpoints"/
+              ("checkpoint-"+std::to_string(checkpoint_generation)+".dwhc")) &&
+          !std::filesystem::exists(publish_root/"segments"/
+              ("log-segment-"+std::to_string(segment_generation)+".dwhl")),
+          "reject checkpoint-relative source/target/epoch identity conflict before publication");
+  }
+
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
   RegionHandoffJournalCheckpoint checkpoint_for_zero_manifest{72,0,{}};

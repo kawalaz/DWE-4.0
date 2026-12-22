@@ -2722,3 +2722,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added publisher-level coverage for a structurally valid, contiguous suffix whose legal next event reuses a checkpoint transfer ID but changes the transfer's immutable region identity.
 - The generation publisher must reject the candidate through checkpoint-relative journal recovery before writing either immutable generation file or publishing a manifest. This complements the existing illegal-event-progression preflight test.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Publisher preflight covers every immutable transfer identity field (2026-12-22)
+- Extended generation-publisher regression coverage beyond region changes: a contiguous, legal `SnapshotStaged` suffix reusing a checkpoint transfer ID is independently rejected when source server, target server, or source epoch differs.
+- Each case asserts rejection occurs before either immutable checkpoint or log-segment file is created. This exercises the full transfer identity tuple through checkpoint-relative recovery validation.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
