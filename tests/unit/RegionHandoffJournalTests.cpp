@@ -62,6 +62,16 @@ struct FailingManifestPublisher {
          (fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock));
  }
 };
+struct CommitThenIndeterminateManifestPublisher {
+ const FileRegionHandoffJournalManifestStore& store;
+ RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  const auto result=store.publish(value,lock);
+  return result==RegionHandoffJournalManifestStoreResult::Durable||
+         result==RegionHandoffJournalManifestStoreResult::AlreadyCurrent
+      ? RegionHandoffJournalManifestStoreResult::Indeterminate : result;
+ }
+};
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
@@ -1132,6 +1142,34 @@ int main(){
         recovered_after_stale_publish.next_sequence()==1&&
         !recovered_after_stale_publish.recovery_required(),
         "recovery ignores orphan files from stale manifest publication");
+
+  // Simulate a lost acknowledgement after the active manifest was durably
+  // replaced. Recovery must discover the committed generation, and retrying
+  // the exact transaction must be idempotent rather than advancing it again.
+  RegionHandoffJournalCheckpoint ack_checkpoint{97,0,{}};
+  RegionHandoffJournalLogSegment ack_segment{107,0,{}};
+  CommitThenIndeterminateManifestPublisher lost_manifest_ack{mfs};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         ack_checkpoint,ack_segment,4,cps,logs,lost_manifest_ack,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate,
+        "propagate lost manifest acknowledgement as indeterminate");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&
+        candidates.front().generation==4,
+        "manifest committed despite lost publication acknowledgement");
+  RegionHandoffJournal recovered_after_lost_ack;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_after_lost_ack,mfs,cps,logs,fault_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_lost_ack.next_sequence()==1&&
+        !recovered_after_lost_ack.recovery_required(),
+        "recovery discovers generation committed before acknowledgement loss");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         ack_checkpoint,ack_segment,4,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::AlreadyCurrent,
+        "retry after lost acknowledgement recognizes already committed generation");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&
+        candidates.front().generation==4,
+        "idempotent retry preserves the committed active manifest");
 
  }
  std::error_code fault_cleanup_error;

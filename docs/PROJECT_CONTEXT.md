@@ -2691,3 +2691,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added publisher-level coverage for a stale manifest generation after a newer generation is already active.
 - The publisher may prepare immutable checkpoint and segment files, but the manifest store rejects the stale generation. The test verifies the active/previous manifest candidates are unchanged and recovery continues from the committed active generation, ignoring the orphan immutable files.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify idempotent recovery after a lost generation-publication acknowledgement (2026-12-22)
+- Added a publisher-level fault-injection case where the manifest store durably commits the active manifest but the adapter reports an indeterminate outcome, modeling a lost acknowledgement after commit.
+- The test verifies recovery discovers the newly committed generation and an exact retry returns AlreadyCurrent without changing the active manifest. This covers the crash/retry boundary where the caller cannot know whether the commit point was reached.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
