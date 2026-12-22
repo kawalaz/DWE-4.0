@@ -2510,3 +2510,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Manifest publication can now recover from a decodable-file corruption in `manifest.active.dwhm`: it validates the existing previous manifest, requires the replacement generation to be newer, and atomically replaces only the active file.
 - The corrupt active bytes are never copied over the last known-good previous manifest. An unreadable previous file returns Indeterminate; a present but invalid previous manifest fails closed. Normal valid-active rotation semantics are unchanged.
 - Added regression coverage proving a corrupt active manifest can be replaced while the previous valid generation remains the fallback candidate. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Distinguish truncated active manifest from manifest I/O failure (2026-12-22)
+- CI exposed that the fixed-size manifest reader classifies a truncated active manifest as an I/O failure before recovery can treat it as corrupt data.
+- Publication now checks the file size after a failed fixed-size read: a size other than the encoded 64 bytes enters the corruption-repair path; an inaccessible file or a correctly sized file that cannot be read remains Indeterminate.
+- The previous valid manifest is still validated and preserved before replacing the active manifest. Regression test added in the preceding commit now exercises this exact truncated-file case.

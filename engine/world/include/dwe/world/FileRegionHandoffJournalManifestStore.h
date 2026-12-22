@@ -64,10 +64,18 @@ public:
         std::vector<std::uint8_t> current;
         const bool active_exists = path_exists(active);
         if (active_exists) {
-            if (!read_bytes(active, current))
-                return RegionHandoffJournalManifestStoreResult::Indeterminate;
+            bool active_corrupt = false;
+            if (!read_bytes(active, current)) {
+                // read_bytes deliberately accepts only the fixed manifest size.
+                // A different on-disk size is corruption, not an I/O failure.
+                std::error_code size_error;
+                const auto active_size = std::filesystem::file_size(active, size_error);
+                if (size_error || active_size == 64)
+                    return RegionHandoffJournalManifestStoreResult::Indeterminate;
+                active_corrupt = true;
+            }
             RegionHandoffJournalManifest decoded;
-            if (!RegionHandoffJournalManifestCodec::decode(current, decoded)) {
+            if (active_corrupt || !RegionHandoffJournalManifestCodec::decode(current, decoded)) {
                 // Do not copy corrupt active bytes over the last known-good
                 // previous manifest. Validate that fallback and advance beyond it.
                 if (path_exists(previous)) {
