@@ -2522,3 +2522,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended manifest-store regression coverage for the fail-closed repair boundary: when the active manifest is truncated and the previous manifest has a valid fixed size but fails its checksum, publication returns `InvalidManifest`.
 - The test verifies neither active nor previous bytes are replaced and no recovery candidate is exposed. This protects the last-known-good fallback rule from silently accepting a corrupt backup.
 - Production behavior is unchanged; no local build/test was run. Exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject stale repair of a corrupt active handoff manifest (2026-12-22)
+- Added a regression case where the active manifest is truncated but the previous manifest is valid at generation 3; attempting repair at generation 3 must return `StaleGeneration`.
+- The test confirms the corrupt active file and valid previous fallback remain unchanged after rejection, before a later newer generation successfully repairs the active manifest.
+- Test/documentation-only change. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

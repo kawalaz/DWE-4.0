@@ -531,6 +531,13 @@ int main(){
   check(manifest_store.load_candidates(candidates)&&candidates.size()==1&&
         candidates.front().generation==3,
         "fall back to valid previous manifest when active is corrupt");
+  auto stale_repair=next_manifest;stale_repair.generation=3;
+  check(manifest_store.publish(stale_repair,manifest_lock)==
+        RegionHandoffJournalManifestStoreResult::StaleGeneration,
+        "reject corrupt-active repair that does not advance beyond previous generation");
+  check(std::filesystem::file_size(manifest_directory/"manifest.active.dwhm")==4&&
+        std::filesystem::file_size(manifest_directory/"manifest.previous.dwhm")==64,
+        "preserve corrupt active and valid previous files after stale repair rejection");
   auto repaired_manifest=next_manifest;repaired_manifest.generation=5;
   check(manifest_store.publish(repaired_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::Durable,
         "repair corrupt active manifest without overwriting the valid previous generation");
