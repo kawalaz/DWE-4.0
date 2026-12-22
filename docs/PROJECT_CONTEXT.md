@@ -2404,3 +2404,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Recovery is staged in a temporary journal. The live journal is replaced only after a complete candidate succeeds. Invalid active data falls back to previous; if all candidates fail, existing live state remains unchanged.
 - Added filesystem integration tests for previous-generation fallback and fail-closed behavior preserving a pre-existing journal when no candidate is recoverable.
 - Caller must still hold the shared exclusive cross-process journal/recovery lock. Segment append/rotation, lock integration, v1 migration and garbage collection remain unimplemented. No local build/test was run; exact-SHA CI is required.
+
+
+### Fall back from a corrupt active handoff checkpoint generation (2026-12-22)
+- Extended manifest-driven generation recovery integration coverage: after publishing two complete generations and advancing the manifest, the active checkpoint file is overwritten with malformed bytes while the previous generation remains intact.
+- Recovery must reject the active checkpoint and restore the previous checkpoint plus its validated log suffix. This complements the existing missing-active-segment fallback and verifies that a present-but-corrupt checkpoint is not treated as usable.
+- Test-only hardening; recovery remains fail-closed and does not repair or overwrite corrupt generation files. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

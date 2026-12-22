@@ -478,6 +478,62 @@ int main(){
          "leave live journal unchanged when all manifest generations fail");
   }
  }
+
+ // A present but corrupt active checkpoint must fall back to the previous
+ // complete generation, just like a missing active log segment.
+ const auto corrupt_generation_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-corrupt-generation-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore cps(corrupt_generation_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore logs(corrupt_generation_root/"segments");
+  FileRegionHandoffJournalManifestStore mfs(corrupt_generation_root/"manifests");
+  auto cp1=checkpoint;cp1.generation=51;
+  auto log1=segment;log1.generation=61;log1.base_sequence=cp1.last_global_sequence;
+  log1.records.front().sequence=log1.base_sequence+1;
+  auto cp1_bytes=RegionHandoffJournalCheckpointCodec::encode(cp1);
+  auto log1_bytes=RegionHandoffJournalLogSegmentCodec::encode(log1);
+  auto cp2=cp1;cp2.generation=52;
+  auto log2=log1;log2.generation=62;
+  auto cp2_bytes=RegionHandoffJournalCheckpointCodec::encode(cp2);
+  auto log2_bytes=RegionHandoffJournalLogSegmentCodec::encode(log2);
+  check(cp1_bytes&&log1_bytes&&cp2_bytes&&log2_bytes,
+        "encode two generations for corrupt-checkpoint fallback");
+  if(cp1_bytes&&log1_bytes&&cp2_bytes&&log2_bytes){
+   check(cps.publish(cp1)==RegionHandoffJournalCheckpointStoreResult::Durable&&
+         logs.publish(log1)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+         "publish previous complete recovery generation");
+   RegionHandoffJournalManifest previous_manifest{1,51,61,cp1.last_global_sequence,
+    region_handoff_journal_detail::checksum(*cp1_bytes),
+    RegionHandoffJournalLogSegmentCodec::digest(*log1_bytes)};
+   check(mfs.publish(previous_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish previous manifest before corrupt active generation");
+   check(cps.publish(cp2)==RegionHandoffJournalCheckpointStoreResult::Durable&&
+         logs.publish(log2)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+         "publish active recovery generation files");
+   RegionHandoffJournalManifest active_manifest{2,52,62,cp2.last_global_sequence,
+    region_handoff_journal_detail::checksum(*cp2_bytes),
+    RegionHandoffJournalLogSegmentCodec::digest(*log2_bytes)};
+   check(mfs.publish(active_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish active manifest with initially valid checkpoint");
+   const auto active_checkpoint_path=corrupt_generation_root/"checkpoints"/"checkpoint-52.dwhc";
+   {
+    std::ofstream corrupt(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','C'};
+    corrupt.write(damage,sizeof(damage));
+   }
+   RegionHandoffJournal recovered;
+   const auto fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered,mfs,cps,logs);
+   check(fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         recovered.next_sequence()==cp1.last_global_sequence+2&&
+         recovered.latest(9002,{7},{10},{20},12).has_value(),
+         "fall back when active checkpoint file is present but corrupt");
+  }
+ }
+ std::error_code corrupt_generation_cleanup_error;
+ std::filesystem::remove_all(corrupt_generation_root,corrupt_generation_cleanup_error);
+ check(!corrupt_generation_cleanup_error,"remove corrupt generation recovery test directory");
+
  std::error_code generation_cleanup_error;
  std::filesystem::remove_all(generation_root,generation_cleanup_error);
  check(!generation_cleanup_error,"remove generation recovery test directory");
