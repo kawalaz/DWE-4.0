@@ -170,6 +170,48 @@ int main(){
  auto empty_bad_sequence=empty_checkpoint;empty_bad_sequence.last_global_sequence=1;
  check(!RegionHandoffJournalCheckpointCodec::encode(empty_bad_sequence),"reject non-empty sequence with no checkpoint identities");
 
+ // Restore from a validated checkpoint and replay only its contiguous suffix.
+ MemoryStore suffix_store;
+ auto suffix_record=active;suffix_record.sequence=checkpoint.last_global_sequence+1;
+ suffix_record.event=RegionHandoffJournalEvent::ReconciliationRequired;
+ auto suffix_bytes=RegionHandoffJournalCodec::encode(suffix_record);
+ if(suffix_bytes)suffix_store.records.push_back(*suffix_bytes);
+ RegionHandoffJournal checkpoint_recovery;
+ auto suffix_latest_expected=checkpoint_recovery.recover_from_checkpoint(checkpoint,suffix_store);
+ auto suffix_latest=suffix_latest_expected?checkpoint_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ check(suffix_bytes&&suffix_latest_expected&&checkpoint_recovery.next_sequence()==checkpoint.last_global_sequence+2&&
+       suffix_latest&&suffix_latest->event==RegionHandoffJournalEvent::ReconciliationRequired,
+       "recover checkpoint state and replay contiguous suffix");
+ MemoryStore empty_suffix;
+ RegionHandoffJournal checkpoint_only_recovery;
+ auto checkpoint_only_ok=checkpoint_only_recovery.recover_from_checkpoint(checkpoint,empty_suffix);
+ auto checkpoint_only_latest=checkpoint_only_ok?checkpoint_only_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ check(checkpoint_only_ok&&checkpoint_only_recovery.next_sequence()==checkpoint.last_global_sequence+1&&
+       checkpoint_only_latest&&checkpoint_only_latest->event==RegionHandoffJournalEvent::Activated,
+       "recover checkpoint without suffix");
+ MemoryStore bad_suffix;
+ auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
+ auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
+ if(bad_suffix_bytes)bad_suffix.records.push_back(*bad_suffix_bytes);
+ RegionHandoffJournal bad_suffix_recovery;
+ check(!bad_suffix_recovery.recover_from_checkpoint(checkpoint,bad_suffix)&&
+       bad_suffix_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity&&
+       bad_suffix_recovery.recovery_required()&&bad_suffix_recovery.transfer_count()==0,
+       "reject non-contiguous checkpoint suffix without exposing partial state");
+ MemoryStore identity_suffix;
+ auto reused_suffix=r;reused_suffix.sequence=checkpoint.last_global_sequence+1;reused_suffix.region={99};
+ auto reused_suffix_bytes=RegionHandoffJournalCodec::encode(reused_suffix);
+ if(reused_suffix_bytes)identity_suffix.records.push_back(*reused_suffix_bytes);
+ RegionHandoffJournal identity_suffix_recovery;
+ check(!identity_suffix_recovery.recover_from_checkpoint(checkpoint,identity_suffix)&&
+       identity_suffix_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::TransferIdentityConflict,
+       "checkpoint preserves transfer ID tombstones across suffix replay");
+ auto invalid_checkpoint_for_recovery=checkpoint;invalid_checkpoint_for_recovery.generation=0;
+ RegionHandoffJournal invalid_checkpoint_recovery;
+ check(!invalid_checkpoint_recovery.recover_from_checkpoint(invalid_checkpoint_for_recovery,empty_suffix)&&
+       invalid_checkpoint_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint,
+       "reject invalid checkpoint before reading suffix");
+
  // Exercise the file-backed adapter across reopen and preserve a torn tail for
  // the journal codec to reject instead of silently accepting a truncated history.
  const auto journal_path = std::filesystem::temp_directory_path() /

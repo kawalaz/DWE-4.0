@@ -1,3 +1,9 @@
+### Recover region handoff journal from checkpoint plus suffix (2026-12-22)
+- Added RegionHandoffJournal::recover_from_checkpoint(): it validates the checkpoint base, seeds latest-record and transfer-ID identity indexes, then replays only the contiguous post-checkpoint suffix through the existing transition and immutable-milestone checks.
+- Checkpoint and suffix are staged in temporary maps; any invalid checkpoint, unreadable suffix, corrupt record, sequence gap, transfer-ID identity conflict, or invalid transition leaves the journal empty and recovery-required. Terminal transfer records remain identity tombstones.
+- Added tests for checkpoint-only recovery, a valid suffix transition, sequence-gap rejection, transfer-ID reuse rejection after checkpoint, and invalid checkpoint rejection.
+- This remains a caller-supplied checkpoint/suffix API. The filesystem store still persists the v1 append-only log only; no checkpoint file persistence, manifest, atomic generation rotation, migration, truncation, or cleanup is implemented. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Implement versioned region handoff journal checkpoint codec (2026-12-22)
 - Added a standalone checkpoint data structure and v1 binary codec. The format carries a nonzero generation, last global sequence, transfer count, canonical latest-record entries, and a checksum over the complete header and record payload.
 - Encoding sorts entries by transfer ID; decoding requires canonical strictly increasing IDs, valid record checksums/fields, unique latest-record sequences, exact payload/count agreement, no trailing bytes, and a latest-record sequence equal to the checkpoint base sequence. Empty checkpoints are valid only at sequence zero. Terminal records remain present as transfer-ID tombstones.

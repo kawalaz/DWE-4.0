@@ -73,6 +73,10 @@ inline bool follows(RegionHandoffJournalEvent a,RegionHandoffJournalEvent b) noe
 }
 class RegionHandoffJournalCodec {
 public:
+ static bool validate(const RegionHandoffJournalCheckpoint& checkpoint) {
+    return checkpoint.generation!=0 &&
+           validate_records(checkpoint.last_global_sequence,checkpoint.latest_records);
+ }
  static std::optional<std::vector<std::uint8_t>> encode(const RegionHandoffJournalRecord& r){
     using namespace region_handoff_journal_detail;if(!valid(r))return std::nullopt;
     std::vector<std::uint8_t> o;o.reserve(encoded_bytes);put32(o,magic);o.push_back(1);o.insert(o.end(),3,0);
@@ -186,7 +190,7 @@ public:
  }
 };
 
-enum class RegionHandoffJournalRecoveryIssue : std::uint8_t { None, StoreReadFailed, CorruptRecord, SequenceDiscontinuity, TransferIdentityConflict, InvalidProgression };
+enum class RegionHandoffJournalRecoveryIssue : std::uint8_t { None, StoreReadFailed, CorruptRecord, SequenceDiscontinuity, TransferIdentityConflict, InvalidProgression, InvalidCheckpoint };
 enum class RegionHandoffJournalAppendResult : std::uint8_t {
  Durable,       // The complete record is durable.
  NotWritten,    // The adapter guarantees no bytes from this record were appended.
@@ -210,6 +214,69 @@ class RegionHandoffJournal {
  std::size_t failed_record_index_{0};
  std::uint64_t failed_sequence_{0};
 public:
+ bool recover_from_checkpoint(const RegionHandoffJournalCheckpoint& checkpoint,
+                            IRegionHandoffJournalStore& suffix_store) {
+    latest_.clear(); next_=1;
+    recovery_required_=true; recovery_issue_=RegionHandoffJournalRecoveryIssue::None;
+    failed_record_index_=0; failed_sequence_=0;
+    if (!RegionHandoffJournalCheckpointCodec::validate(checkpoint) ||
+        checkpoint.last_global_sequence==std::numeric_limits<std::uint64_t>::max()) {
+      recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidCheckpoint;
+      return false;
+    }
+    std::map<Key,RegionHandoffJournalRecord> rebuilt;
+    std::map<std::uint64_t,Key> transfer_identities;
+    for (const auto& record:checkpoint.latest_records) {
+      const auto k=region_handoff_journal_detail::key(record);
+      if (!transfer_identities.emplace(record.transfer_id,k).second ||
+          !rebuilt.emplace(k,record).second) {
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidCheckpoint;
+        return false;
+      }
+    }
+    std::vector<std::vector<std::uint8_t>> bytes;
+    if (!suffix_store.read_all(bytes)) {
+      recovery_issue_=RegionHandoffJournalRecoveryIssue::StoreReadFailed;
+      return false;
+    }
+    std::uint64_t expected=checkpoint.last_global_sequence+1;
+    for (std::size_t index=0;index<bytes.size();++index) {
+      RegionHandoffJournalRecord record;
+      if (!RegionHandoffJournalCodec::decode(bytes[index],record)) {
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::CorruptRecord;
+        failed_record_index_=index+1;failed_sequence_=0;
+        return false;
+      }
+      failed_record_index_=index+1;failed_sequence_=record.sequence;
+      if (record.sequence!=expected || expected==std::numeric_limits<std::uint64_t>::max()) {
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity;
+        return false;
+      }
+      ++expected;
+      const auto k=region_handoff_journal_detail::key(record);
+      const auto [identity,inserted]=transfer_identities.emplace(record.transfer_id,k);
+      if (!inserted && identity->second!=k) {
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::TransferIdentityConflict;
+        return false;
+      }
+      auto previous=rebuilt.find(k);
+      if (previous==rebuilt.end()) {
+        if (record.event!=RegionHandoffJournalEvent::Begun) {
+          recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidProgression;
+          return false;
+        }
+      } else if (!region_handoff_journal_detail::follows(previous->second.event,record.event) ||
+                 !region_handoff_journal_detail::progress_consistent(previous->second,record)) {
+        recovery_issue_=RegionHandoffJournalRecoveryIssue::InvalidProgression;
+        return false;
+      }
+      rebuilt[k]=record;
+    }
+    latest_=std::move(rebuilt);next_=expected;recovery_required_=false;
+    recovery_issue_=RegionHandoffJournalRecoveryIssue::None;
+    failed_record_index_=0;failed_sequence_=0;
+    return true;
+ }
  bool recover(IRegionHandoffJournalStore& store){
     // Never leave records from an earlier successful recovery visible when a
     // later read or validation fails. A failed recovery exposes no trusted state.
