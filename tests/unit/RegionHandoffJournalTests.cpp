@@ -962,6 +962,23 @@ int main(){
         !std::filesystem::exists(publish_root/"segments"/"log-segment-85.dwhl"),
         "reject checkpoint-relative invalid progression before generation publication");
 
+  // A suffix can use a legal event and contiguous sequence while reusing a
+  // checkpoint transfer ID with a different immutable identity. The publisher
+  // must reject it through the same recovery state machine before writing files.
+  RegionHandoffJournalRecord identity_conflict = checkpoint_begin;
+  identity_conflict.sequence = 2;
+  identity_conflict.region = {8};
+  identity_conflict.event = RegionHandoffJournalEvent::SnapshotStaged;
+  identity_conflict.snapshot_sequence = 1;
+  RegionHandoffJournalCheckpoint identity_checkpoint{76,1,{checkpoint_begin}};
+  RegionHandoffJournalLogSegment identity_segment{86,1,{identity_conflict}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         identity_checkpoint,identity_segment,6,publish_checkpoints,publish_segments,
+         publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-76.dwhc")&&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-86.dwhl"),
+        "reject checkpoint-relative transfer identity conflict before generation publication");
+
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
   RegionHandoffJournalCheckpoint checkpoint_for_zero_manifest{72,0,{}};

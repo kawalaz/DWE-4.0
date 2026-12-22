@@ -2716,3 +2716,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The exact retry test now commits manifest generation 3. Updated the following stale-generation regression to assert that generation 3 remains active when generation 2 is rejected; the old assertion still expected generation 2 from the previous test sequence.
 - CI for parent 5e43e1543e979de8381ee54bad49be8b28e8f0ba exposed this single failing assertion in the journal test across GCC, Clang/ASan and MSVC test runs. Build completed; 46 of 47 CTest cases passed, with this assertion the reported failure.
 - No local build/test was run. Exact-SHA CI is required; no PR/merge and master remains untouched.
+
+
+### Reject checkpoint-relative transfer identity conflicts before publication (2026-12-22)
+- Added publisher-level coverage for a structurally valid, contiguous suffix whose legal next event reuses a checkpoint transfer ID but changes the transfer's immutable region identity.
+- The generation publisher must reject the candidate through checkpoint-relative journal recovery before writing either immutable generation file or publishing a manifest. This complements the existing illegal-event-progression preflight test.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
