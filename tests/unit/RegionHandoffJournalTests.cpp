@@ -83,7 +83,7 @@ int main(){
   linked_record.transfer_id=9002;linked_record.region={7};linked_record.source={10};
   linked_record.target={20};linked_record.source_epoch=12;
   const auto linked_bytes=RegionHandoffJournalCodec::encode(linked_record);
-  check(linked_store.append_and_flush(linked_bytes,&linked_lock)==RegionHandoffJournalAppendResult::NotWritten,
+  check(linked_bytes&&linked_store.append_and_flush(*linked_bytes,&linked_lock)==RegionHandoffJournalAppendResult::NotWritten,
         "reject append through journal symlink");
   std::vector<std::vector<std::uint8_t>> linked_records;
   check(!linked_store.read_all(linked_records),"reject read through journal symlink");
