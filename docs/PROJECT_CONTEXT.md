@@ -2417,3 +2417,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The lock is deliberately separate from store-local append/read locks. A caller can hold it across recovery, checkpoint/segment validation, append coordination and manifest publication without recursively acquiring the same lock through existing store methods.
 - Added a test proving a second independent handle is excluded until the first releases the lock, after which acquisition succeeds.
 - This is a coordination primitive only; existing append/recovery/publication entry points do not yet acquire it automatically. Callers must explicitly hold the same lock-file path around the entire transaction. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Distinguish handoff coordination lock contention from I/O failure (2026-12-22)
+- Added `try_lock_result()` with explicit `Acquired`, `AlreadyOwned`, `Busy` and `IoError` outcomes. Callers can distinguish expected contention from an OS locking failure.
+- Kept `try_lock()` as a compatibility convenience returning true only for acquired/already-owned states.
+- Extended tests for busy contention and repeated acquisition by the current owner. Locking remains opt-in: transaction entry points must still hold the shared lock explicitly. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

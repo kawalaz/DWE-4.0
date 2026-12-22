@@ -82,10 +82,15 @@ int main(){
  {
   FileRegionHandoffJournalCoordinationLock first(coordination_root/"journal.lock");
   FileRegionHandoffJournalCoordinationLock second(coordination_root/"journal.lock");
-  check(first.try_lock()&&first.owns_lock(),"first coordination lock acquisition");
-  check(!second.try_lock()&&!second.owns_lock(),"second coordination lock is excluded");
+  check(first.try_lock_result()==FileRegionHandoffJournalLockResult::Acquired&&first.owns_lock(),
+        "first coordination lock acquisition");
+  check(second.try_lock_result()==FileRegionHandoffJournalLockResult::Busy&&!second.owns_lock(),
+        "second coordination lock reports busy");
+  check(first.try_lock_result()==FileRegionHandoffJournalLockResult::AlreadyOwned,
+        "repeated acquisition reports already owned");
   first.unlock();
-  check(second.try_lock()&&second.owns_lock(),"coordination lock can be acquired after release");
+  check(second.try_lock_result()==FileRegionHandoffJournalLockResult::Acquired&&second.owns_lock(),
+        "coordination lock can be acquired after release");
  }
  std::error_code coordination_cleanup_error;
  std::filesystem::remove_all(coordination_root,coordination_cleanup_error);

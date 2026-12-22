@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <stdexcept>
 #include <utility>
@@ -18,6 +19,8 @@
 #endif
 
 namespace dwe::world {
+
+enum class FileRegionHandoffJournalLockResult : std::uint8_t { Acquired, AlreadyOwned, Busy, IoError };
 
 // Explicit journal-wide process lock. Hold one instance across a complete
 // append/recovery/manifest-publication transaction. Store-local locks remain
@@ -61,19 +64,32 @@ public:
     FileRegionHandoffJournalCoordinationLock& operator=(
         const FileRegionHandoffJournalCoordinationLock&) = delete;
 
-    bool try_lock() noexcept {
-        if (locked_) return true;
+    FileRegionHandoffJournalLockResult try_lock_result() noexcept {
+        if (locked_) return FileRegionHandoffJournalLockResult::AlreadyOwned;
 #ifdef _WIN32
         OVERLAPPED overlap{};
         if (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-                        0, MAXDWORD, MAXDWORD, &overlap))
-            return false;
+                        0, MAXDWORD, MAXDWORD, &overlap)) {
+            return GetLastError() == ERROR_LOCK_VIOLATION
+                ? FileRegionHandoffJournalLockResult::Busy
+                : FileRegionHandoffJournalLockResult::IoError;
+        }
         overlap_ = overlap;
 #else
-        if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) return false;
+        if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+            if (errno == EWOULDBLOCK || errno == EAGAIN)
+                return FileRegionHandoffJournalLockResult::Busy;
+            return FileRegionHandoffJournalLockResult::IoError;
+        }
 #endif
         locked_ = true;
-        return true;
+        return FileRegionHandoffJournalLockResult::Acquired;
+    }
+
+    bool try_lock() noexcept {
+        const auto result = try_lock_result();
+        return result == FileRegionHandoffJournalLockResult::Acquired ||
+               result == FileRegionHandoffJournalLockResult::AlreadyOwned;
     }
 
     void unlock() noexcept {
