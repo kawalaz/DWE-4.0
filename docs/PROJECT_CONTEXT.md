@@ -1,3 +1,7 @@
+### Reject handoff at the maximum authority epoch (2026-12-22)
+- `RegionHandoffCoordinator::begin` now rejects `source_epoch == UINT64_MAX` before writing `Begun` or invoking migration preflight. The migration coordinator cannot advance that epoch, so persisting a transfer that can never commit only creates unnecessary abort/reconciliation state.
+- Added a regression proving the maximum epoch is rejected with zero journal appends and the coordinator remains idle. This is input validation only; authority, route and journal recovery semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject reparse points for the append-only handoff journal (2026-12-22)
 - Hardened FileRegionHandoffJournalStore append and read paths: POSIX opens use O_NOFOLLOW|O_NONBLOCK and validate the opened descriptor with fstat/S_ISREG; Windows opens the reparse point itself and validates disk, non-reparse, non-directory handle metadata.
 - Added a cross-platform symlink regression proving append and read_all reject the linked journal path rather than touching its target. Existing FIFO tests for immutable generation stores remain unchanged.

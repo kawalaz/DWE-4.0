@@ -58,7 +58,8 @@ public:
     bool begin(RegionID region, ServerID source, ServerID target,
                std::uint64_t source_epoch) {
         if (phase_ != RegionHandoffPhase::Idle || journal_failed_ || !region || !source || !target ||
-            source == target || source_epoch == 0)
+            source == target || source_epoch == 0 ||
+            source_epoch == std::numeric_limits<std::uint64_t>::max())
             return false;
         region_ = region;
         source_ = source;

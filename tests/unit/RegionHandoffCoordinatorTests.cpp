@@ -40,6 +40,27 @@ int main() {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
 
+    // The next authority epoch must be representable. Reject the maximum source
+    // epoch before persisting Begun or entering migration preflight.
+    RegionAuthority overflow_authority;
+    WorldRegionDirectory overflow_directory;
+    RegionMigrationCoordinator overflow_migration(overflow_authority, overflow_directory);
+    check(overflow_directory.register_server({61}), "register epoch-overflow source");
+    check(overflow_directory.register_server({62}), "register epoch-overflow target");
+    check(overflow_migration.assign_region({67}, {61}), "assign epoch-overflow region");
+    RegionStateTransferReceiver overflow_receiver({62}, {61},
+        std::numeric_limits<std::uint64_t>::max(), limits);
+    MemoryJournalStore overflow_store;
+    RegionHandoffJournal overflow_journal;
+    RegionHandoffCoordinator overflow_handoff(overflow_migration, overflow_receiver,
+        overflow_journal, overflow_store, 67001);
+    check(!overflow_handoff.begin({67}, {61}, {62},
+        std::numeric_limits<std::uint64_t>::max()), "reject unadvanceable source epoch");
+    check(overflow_store.append_calls == 0 && overflow_store.records.empty(),
+        "epoch overflow rejection writes no Begun journal record");
+    check(overflow_handoff.phase() == RegionHandoffPhase::Idle,
+        "epoch overflow rejection leaves coordinator idle");
+
     RegionAuthority authority;
     WorldRegionDirectory directory;
     RegionMigrationCoordinator migration(authority, directory);
