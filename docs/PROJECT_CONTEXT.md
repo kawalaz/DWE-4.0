@@ -2488,3 +2488,7 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 
 ### Durable journal append refresh across processes (2026-12-22)
 When a caller supplies and owns the journal-wide coordination lock, `RegionHandoffJournal::append` now reloads and validates the durable journal before assigning the next sequence. This prevents a second server process with a stale in-memory journal from reusing an existing global sequence or missing a transfer-ID tombstone. The refresh and append occur while the same caller-owned cross-process lock remains held. A file-backed two-writer test verifies sequence 1 then sequence 2 from two independent journal instances. This does not replace the separate checkpoint/manifest rotation transaction; it hardens the append boundary.
+
+
+### Durable generation publication transaction (2026-12-22)
+Added a generation publisher that requires the journal-wide lock, validates the checkpoint/segment base relationship, durably publishes immutable checkpoint and log-segment files first, and publishes the manifest last as the single recovery-visible commit point. Failed pre-commit publication leaves only unreferenced immutable files; recovery continues to use the previous manifest. Repeated publication of the same committed generation is idempotent. The host remains responsible for capturing a consistent checkpoint/segment while appends are quiesced under the same lock.

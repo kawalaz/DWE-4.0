@@ -7,6 +7,7 @@
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -515,6 +516,53 @@ int main(){
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");
 
+
+ // The generation publisher writes immutable checkpoint and log files first,
+ // then commits them with the active manifest as the single recovery-visible point.
+ const auto publish_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-generation-publish-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore publish_checkpoints(publish_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore publish_segments(publish_root/"segments");
+  FileRegionHandoffJournalManifestStore publish_manifests(publish_root/"manifests");
+  FileRegionHandoffJournalCoordinationLock publish_lock(publish_root/"journal.lock");
+  RegionHandoffJournalCheckpoint publish_checkpoint{71,0,{}};
+  RegionHandoffJournalLogSegment publish_segment{81,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         publish_checkpoint,publish_segment,1,publish_checkpoints,publish_segments,
+         publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::LockNotHeld,
+        "refuse generation publication without journal-wide lock");
+  check(publish_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal-wide lock before generation transaction");
+  const auto publish_result=FileRegionHandoffJournalGenerationPublisher::publish(
+      publish_checkpoint,publish_segment,1,publish_checkpoints,publish_segments,
+      publish_manifests,publish_lock);
+  check(publish_result==RegionHandoffJournalGenerationPublishResult::Durable,
+        "publish checkpoint and segment before committing generation manifest");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         publish_checkpoint,publish_segment,1,publish_checkpoints,publish_segments,
+         publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::AlreadyCurrent,
+        "generation transaction retry is idempotent");
+  std::vector<RegionHandoffJournalManifest> published_candidates;
+  check(publish_manifests.load_candidates(published_candidates)&&
+        published_candidates.size()==1&&published_candidates.front().generation==1,
+        "only committed manifest makes a generation recovery-visible");
+  RegionHandoffJournal published_recovery;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         published_recovery,publish_manifests,publish_checkpoints,publish_segments,
+         publish_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        published_recovery.next_sequence()==1,
+        "recover generation committed by publisher");
+  auto mismatched_segment=publish_segment;
+  mismatched_segment.base_sequence=1;
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         publish_checkpoint,mismatched_segment,2,publish_checkpoints,publish_segments,
+         publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration,
+        "reject segment whose base does not match checkpoint");
+ }
+ std::error_code publish_cleanup_error;
+ std::filesystem::remove_all(publish_root,publish_cleanup_error);
+ check(!publish_cleanup_error,"remove generation publication test directory");
 
  // Manifest-driven generation recovery: validate the entire generation before
  // replacing live state, and fall back from an incomplete active candidate.

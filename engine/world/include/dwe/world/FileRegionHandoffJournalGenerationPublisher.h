@@ -1,0 +1,69 @@
+#pragma once
+
+#include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
+#include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
+#include "dwe/world/FileRegionHandoffJournalManifestStore.h"
+#include "dwe/world/RegionHandoffJournalManifest.h"
+
+#include <cstdint>
+
+namespace dwe::world {
+
+enum class RegionHandoffJournalGenerationPublishResult : std::uint8_t {
+    Durable, AlreadyCurrent, InvalidGeneration, LockNotHeld,
+    CheckpointFailed, LogSegmentFailed, ManifestFailed
+};
+
+// The manifest is the commit point: immutable data files are made durable
+// before the active manifest can reference them. Callers must capture the
+// checkpoint and suffix from one quiesced journal state while holding lock.
+class FileRegionHandoffJournalGenerationPublisher final {
+public:
+    static RegionHandoffJournalGenerationPublishResult publish(
+        const RegionHandoffJournalCheckpoint& checkpoint,
+        const RegionHandoffJournalLogSegment& segment,
+        std::uint64_t manifest_generation,
+        const FileRegionHandoffJournalCheckpointStore& checkpoints,
+        const FileRegionHandoffJournalLogSegmentStore& segments,
+        const FileRegionHandoffJournalManifestStore& manifests,
+        const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+        if (!coordination_lock.owns_lock())
+            return RegionHandoffJournalGenerationPublishResult::LockNotHeld;
+        if (!manifest_generation || !checkpoint.generation || !segment.generation ||
+            checkpoint.last_global_sequence != segment.base_sequence ||
+            !RegionHandoffJournalCheckpointCodec::encode(checkpoint) ||
+            !RegionHandoffJournalLogSegmentCodec::encode(segment))
+            return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
+
+        const auto checkpoint_bytes = RegionHandoffJournalCheckpointCodec::encode(checkpoint);
+        const auto segment_bytes = RegionHandoffJournalLogSegmentCodec::encode(segment);
+        if (!checkpoint_bytes || !segment_bytes)
+            return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
+
+        const auto checkpoint_result = checkpoints.publish(checkpoint, coordination_lock);
+        if (checkpoint_result != RegionHandoffJournalCheckpointStoreResult::Durable &&
+            checkpoint_result != RegionHandoffJournalCheckpointStoreResult::AlreadyExists)
+            return RegionHandoffJournalGenerationPublishResult::CheckpointFailed;
+
+        const auto segment_result = segments.publish(segment, coordination_lock);
+        if (segment_result != RegionHandoffJournalLogSegmentStoreResult::Durable &&
+            segment_result != RegionHandoffJournalLogSegmentStoreResult::AlreadyExists)
+            return RegionHandoffJournalGenerationPublishResult::LogSegmentFailed;
+
+        const RegionHandoffJournalManifest manifest{
+            manifest_generation,
+            checkpoint.generation,
+            segment.generation,
+            checkpoint.last_global_sequence,
+            region_handoff_journal_detail::checksum(*checkpoint_bytes),
+            RegionHandoffJournalLogSegmentCodec::digest(*segment_bytes)};
+        const auto manifest_result = manifests.publish(manifest, coordination_lock);
+        if (manifest_result == RegionHandoffJournalManifestStoreResult::AlreadyCurrent)
+            return RegionHandoffJournalGenerationPublishResult::AlreadyCurrent;
+        if (manifest_result != RegionHandoffJournalManifestStoreResult::Durable)
+            return RegionHandoffJournalGenerationPublishResult::ManifestFailed;
+        return RegionHandoffJournalGenerationPublishResult::Durable;
+    }
+};
+
+} // namespace dwe::world
