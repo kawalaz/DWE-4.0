@@ -2,6 +2,7 @@
 #include "dwe/world/FileRegionHandoffJournalStore.h"
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include "dwe/world/RegionHandoffJournalManifest.h"
+#include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -331,6 +332,40 @@ int main(){
  std::error_code checkpoint_cleanup_error;
  std::filesystem::remove_all(checkpoint_directory,checkpoint_cleanup_error);
  check(!checkpoint_cleanup_error,"remove checkpoint generation test directory");
+
+ // Active/previous manifest publication preserves the last committed generation.
+ const auto manifest_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-manifests-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalManifestStore manifest_store(manifest_directory);
+  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+        "publish first active manifest");
+  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::AlreadyCurrent,
+        "identical active manifest publication is idempotent");
+  auto next_manifest=manifest;next_manifest.generation=4;next_manifest.log_generation=12;
+  check(manifest_store.publish(next_manifest)==RegionHandoffJournalManifestStoreResult::Durable,
+        "publish newer manifest and preserve previous generation");
+  check(manifest_store.publish(manifest)==RegionHandoffJournalManifestStoreResult::StaleGeneration,
+        "reject stale manifest generation");
+  std::vector<RegionHandoffJournalManifest> candidates;
+  check(manifest_store.load_candidates(candidates)&&candidates.size()==2&&
+        candidates[0].generation==4&&candidates[1].generation==3,
+        "load active then previous manifest candidates");
+  {
+   std::ofstream corrupt(manifest_directory/"manifest.active.dwhm",
+                        std::ios::binary|std::ios::trunc);
+   const char invalid[]={'D','W','H','M'};corrupt.write(invalid,sizeof(invalid));
+  }
+  check(manifest_store.load_candidates(candidates)&&candidates.size()==1&&
+        candidates.front().generation==3,
+        "fall back to valid previous manifest when active is corrupt");
+  auto invalid_manifest=next_manifest;invalid_manifest.generation=0;
+  check(manifest_store.publish(invalid_manifest)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
+        "reject invalid manifest before filesystem publication");
+ }
+ std::error_code manifest_cleanup_error;
+ std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
+ check(!manifest_cleanup_error,"remove manifest store test directory");
 
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;

@@ -1,3 +1,8 @@
+### Publish active and previous region handoff journal manifests (2026-12-22)
+- Added FileRegionHandoffJournalManifestStore to publish fixed-size DWHM manifests through a verified temporary file, preserve the previous active manifest, and atomically replace the active pathname.
+- Candidate loading returns valid active then previous manifests; a corrupt active file does not prevent fallback to a valid previous manifest. Older generations are rejected and identical active publication is idempotent.
+- This remains a storage primitive: it does not validate referenced checkpoint/log digests or generations, add log segment headers/rotation, coordinate with journal append locks, migrate v1 journals, or garbage-collect files. Callers must externally serialize publication and appends. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Recover region handoff journal from checkpoint plus suffix (2026-12-22)
 - Added RegionHandoffJournal::recover_from_checkpoint(): it validates the checkpoint base, seeds latest-record and transfer-ID identity indexes, then replays only the contiguous post-checkpoint suffix through the existing transition and immutable-milestone checks.
 - Checkpoint and suffix are staged in temporary maps; any invalid checkpoint, unreadable suffix, corrupt record, sequence gap, transfer-ID identity conflict, or invalid transition leaves the journal empty and recovery-required. Terminal transfer records remain identity tombstones.

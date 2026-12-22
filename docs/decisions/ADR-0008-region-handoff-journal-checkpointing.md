@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Accepted; checkpoint capture API, codec, suffix recovery and immutable checkpoint generation files implemented; manifest publication and rotation deferred
+- **Status:** Accepted; checkpoint capture API, codec, suffix recovery and immutable checkpoint generation files implemented; active/previous manifest file publication implemented; log rotation and recovery orchestration deferred
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 
@@ -79,7 +79,7 @@ The existing single-file journal remains format version 1 and must continue to r
 
 ## Implementation status
 
-The checkpoint capture API, canonical checkpoint codec, checkpoint-plus-suffix recovery, a create-only filesystem checkpoint generation store, and a fixed-size versioned manifest codec are implemented. The generation store verifies temporary-file contents before publication and refuses to replace an existing generation. The manifest codec binds checkpoint/log generation IDs, base sequence, and content digests. It is not yet a rotation protocol: manifest files are not yet published or selected, log segments have no generation header, there is no shared append/checkpoint lock, no v1 migration, and no garbage collection. Callers must externally quiesce journal appends during capture and must not infer that a published checkpoint is the active recovery base until a future manifest protocol selects it.
+The checkpoint capture API, canonical checkpoint codec, checkpoint-plus-suffix recovery, a create-only filesystem checkpoint generation store, a fixed-size versioned manifest codec, and an active/previous manifest file store are implemented. The generation store verifies temporary-file contents before publication and refuses to replace an existing generation. The manifest codec binds checkpoint/log generation IDs, base sequence, and content digests. The manifest store writes and verifies a temporary 64-byte manifest, preserves the prior active bytes as the previous candidate, then atomically replaces the active pathname. Candidate loading returns valid active then previous manifests and permits fallback when active is corrupt. This is still not a complete rotation/recovery protocol: referenced checkpoint/log files are not yet checked against manifest digests, log segments have no generation header, the store does not share the journal append lock, no v1 migration exists, and no garbage collection is implemented. Callers must externally serialize manifest publication and journal appends; Windows durability relies on flushed file handles and MoveFileExW with MOVEFILE_WRITE_THROUGH, while POSIX additionally fsyncs the containing directory. Callers must externally quiesce journal appends during capture and must not infer that a published checkpoint is the active recovery base until a future manifest protocol selects it.
 
 ## Consequences
 
