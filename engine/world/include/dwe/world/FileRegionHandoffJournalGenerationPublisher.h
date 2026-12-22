@@ -19,13 +19,14 @@ enum class RegionHandoffJournalGenerationPublishResult : std::uint8_t {
 // checkpoint and suffix from one quiesced journal state while holding lock.
 class FileRegionHandoffJournalGenerationPublisher final {
 public:
+    template <typename CheckpointStore, typename LogSegmentStore, typename ManifestStore>
     static RegionHandoffJournalGenerationPublishResult publish(
         const RegionHandoffJournalCheckpoint& checkpoint,
         const RegionHandoffJournalLogSegment& segment,
         std::uint64_t manifest_generation,
-        const FileRegionHandoffJournalCheckpointStore& checkpoints,
-        const FileRegionHandoffJournalLogSegmentStore& segments,
-        const FileRegionHandoffJournalManifestStore& manifests,
+        const CheckpointStore& checkpoints,
+        const LogSegmentStore& segments,
+        const ManifestStore& manifests,
         const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
         if (!coordination_lock.owns_lock())
             return RegionHandoffJournalGenerationPublishResult::LockNotHeld;

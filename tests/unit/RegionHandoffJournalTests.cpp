@@ -26,6 +26,29 @@ public:
  bool read_all(std::vector<std::vector<std::uint8_t>>& out)override{if(!read_ok)return false;out=records;return true;}
  std::vector<std::vector<std::uint8_t>> records;bool read_ok{true};RegionHandoffJournalAppendResult outcome{RegionHandoffJournalAppendResult::Durable};
 };
+
+struct FailingCheckpointPublisher {
+ const FileRegionHandoffJournalCheckpointStore& store; bool fail{};
+ RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  return fail?RegionHandoffJournalCheckpointStoreResult::IoError:store.publish(value,lock);
+ }
+};
+struct FailingLogSegmentPublisher {
+ const FileRegionHandoffJournalLogSegmentStore& store; bool fail{};
+ RegionHandoffJournalLogSegmentStoreResult publish(const RegionHandoffJournalLogSegment& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  return fail?RegionHandoffJournalLogSegmentStoreResult::IoError:store.publish(value,lock);
+ }
+};
+struct FailingManifestPublisher {
+ const FileRegionHandoffJournalManifestStore& store; bool fail{};
+ RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  return fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock);
+ }
+};
+
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
@@ -563,6 +586,59 @@ int main(){
  std::error_code publish_cleanup_error;
  std::filesystem::remove_all(publish_root,publish_cleanup_error);
  check(!publish_cleanup_error,"remove generation publication test directory");
+
+ // Deterministic failure injection proves that the manifest alone advances the
+ // recovery-visible generation, and that retries reuse already durable files.
+ const auto fault_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-publisher-faults-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore cps(fault_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore logs(fault_root/"segments");
+  FileRegionHandoffJournalManifestStore mfs(fault_root/"manifests");
+  FileRegionHandoffJournalCoordinationLock fault_lock(fault_root/"journal.lock");
+  check(fault_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,"acquire publisher fault-test lock");
+  RegionHandoffJournalCheckpoint cp_a{91,0,{}};
+  RegionHandoffJournalLogSegment log_a{101,0,{}};
+  FailingCheckpointPublisher fail_cp{cps,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_a,log_a,1,fail_cp,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::CheckpointFailed&&
+        !std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-91.dwhc"),
+        "checkpoint failure stops transaction before writing later stages");
+  std::vector<RegionHandoffJournalManifest> candidates;
+  check(!mfs.load_candidates(candidates)&&candidates.empty(),"checkpoint failure publishes no manifest");
+
+  RegionHandoffJournalCheckpoint cp_b{92,0,{}};
+  RegionHandoffJournalLogSegment log_b{102,0,{}};
+  FailingLogSegmentPublisher fail_log{logs,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_b,log_b,1,cps,fail_log,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::LogSegmentFailed&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-92.dwhc")&&
+        !std::filesystem::exists(fault_root/"segments"/"log-segment-102.dwhl"),
+        "segment failure leaves at most an orphan checkpoint");
+  check(!mfs.load_candidates(candidates)&&candidates.empty(),"segment failure does not advance recovery view");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_b,log_b,1,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,"retry completes generation after segment failure");
+
+  RegionHandoffJournalCheckpoint cp_c{93,0,{}};
+  RegionHandoffJournalLogSegment log_c{103,0,{}};
+  FailingManifestPublisher fail_manifest{mfs,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,fail_manifest,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::ManifestFailed&&
+        std::filesystem::exists(fault_root/"checkpoints"/"checkpoint-93.dwhc")&&
+        std::filesystem::exists(fault_root/"segments"/"log-segment-103.dwhl"),
+        "manifest failure leaves immutable checkpoint and segment uncommitted");
+  check(mfs.load_candidates(candidates)&&candidates.size()==1&&candidates.front().generation==1,
+        "manifest failure preserves previous committed generation");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,
+        "retry commits manifest after immutable files already exist");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==2,
+        "successful retry advances active manifest");
+ }
+ std::error_code fault_cleanup_error;
+ std::filesystem::remove_all(fault_root,fault_cleanup_error);
+ check(!fault_cleanup_error,"remove publisher fault-injection directory");
+
 
  // Manifest-driven generation recovery: validate the entire generation before
  // replacing live state, and fall back from an incomplete active candidate.
