@@ -1013,8 +1013,8 @@ int main(){
   exhausted_checkpoint.last_global_sequence = maximum_sequence;
   exhausted_checkpoint.latest_records.front().sequence = maximum_sequence;
   RegionHandoffJournalLogSegment exhausted_segment{89,maximum_sequence,{}};
-  check(FileRegionHandoffJournalCheckpointCodec::encode(exhausted_checkpoint).has_value() &&
-        FileRegionHandoffJournalLogSegmentCodec::encode(exhausted_segment).has_value() &&
+  check(RegionHandoffJournalCheckpointCodec::encode(exhausted_checkpoint).has_value() &&
+        RegionHandoffJournalLogSegmentCodec::encode(exhausted_segment).has_value() &&
         FileRegionHandoffJournalGenerationPublisher::publish(
           exhausted_checkpoint,exhausted_segment,10,publish_checkpoints,publish_segments,
           publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration &&
