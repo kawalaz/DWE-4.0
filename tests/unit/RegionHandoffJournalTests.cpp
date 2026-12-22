@@ -13,7 +13,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 using namespace dwe::world;
@@ -84,6 +89,45 @@ int main(){
  std::error_code fifo_cleanup_error;
  std::filesystem::remove_all(fifo_root,fifo_cleanup_error);
  check(!fifo_cleanup_error,"remove FIFO rejection test directory");
+#else
+ // Windows reparse points must be rejected after opening the path itself,
+ // rather than following the link to an otherwise regular target file.
+ const auto reparse_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-reparse-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto reparse_checkpoint_dir=reparse_root/"checkpoints";
+ const auto reparse_segment_dir=reparse_root/"segments";
+ const auto reparse_manifest_dir=reparse_root/"manifests";
+ {
+  FileRegionHandoffJournalCheckpointStore reparse_checkpoints(reparse_checkpoint_dir);
+  FileRegionHandoffJournalLogSegmentStore reparse_segments(reparse_segment_dir);
+  FileRegionHandoffJournalManifestStore reparse_manifests(reparse_manifest_dir);
+  const auto target=reparse_root/"regular-target.bin";
+  { std::ofstream output(target,std::ios::binary); output<<"regular target"; }
+  const auto checkpoint_link=reparse_checkpoint_dir/"checkpoint-77.dwhc";
+  const auto segment_link=reparse_segment_dir/"log-segment-77.dwhl";
+  const auto manifest_link=reparse_manifest_dir/"manifest.active.dwhm";
+  const DWORD link_flags=SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+  const bool checkpoint_linked=CreateSymbolicLinkW(checkpoint_link.c_str(),target.c_str(),link_flags)!=0;
+  const bool segment_linked=CreateSymbolicLinkW(segment_link.c_str(),target.c_str(),link_flags)!=0;
+  const bool manifest_linked=CreateSymbolicLinkW(manifest_link.c_str(),target.c_str(),link_flags)!=0;
+  check(checkpoint_linked,"create checkpoint reparse fixture");
+  check(segment_linked,"create log segment reparse fixture");
+  check(manifest_linked,"create manifest reparse fixture");
+  if(checkpoint_linked&&segment_linked&&manifest_linked) {
+   RegionHandoffJournalCheckpoint checkpoint_out;
+   RegionHandoffJournalLogSegment segment_out;
+   std::vector<RegionHandoffJournalManifest> manifest_out;
+   check(reparse_checkpoints.load_result(77,checkpoint_out)==FileRegionHandoffJournalLoadResult::IoError,
+         "reject checkpoint reparse point");
+   check(reparse_segments.load_result(77,0,0,segment_out)==FileRegionHandoffJournalLoadResult::IoError,
+         "reject log segment reparse point");
+   check(reparse_manifests.load_candidates_result(manifest_out)==FileRegionHandoffJournalLoadResult::IoError,
+         "reject manifest reparse point");
+  }
+ }
+ std::error_code reparse_cleanup_error;
+ std::filesystem::remove_all(reparse_root,reparse_cleanup_error);
+ check(!reparse_cleanup_error,"remove reparse rejection test directory");
 #endif
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
  r.transfer_id=9001;r.region={7};r.source={10};r.target={20};r.source_epoch=12;

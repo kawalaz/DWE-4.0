@@ -1,3 +1,8 @@
+### Reject Windows reparse points in handoff generation reads (2026-12-22)
+- Added Windows-only filesystem regressions that create file symbolic links for checkpoint, DWHL segment, and active manifest paths, each targeting an ordinary file. All three load APIs must return IoError rather than follow the reparse point.
+- The tests use the unprivileged symbolic-link creation flag supported by current Windows CI runners. POSIX FIFO rejection coverage remains unchanged.
+- Test/documentation-only; production handle validation is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Reject validly encoded handoff segments with a manifest digest mismatch (2026-12-22)
 - Extended generation-recovery tests with an active DWHL segment that remains structurally valid but has changed record content, while the active manifest retains the original segment digest.
 - Recovery must reject the active candidate on digest mismatch and restore the previous complete generation. This exercises integrity validation separately from truncated/undecodable segment handling.
