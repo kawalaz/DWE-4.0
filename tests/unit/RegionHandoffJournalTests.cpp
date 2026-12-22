@@ -266,7 +266,8 @@ int main(){
   FileRegionHandoffJournalCoordinationLock file_lock(journal_path.parent_path()/"journal.lock");
   check(file_lock.lock()==FileRegionHandoffJournalLockResult::Acquired&&file_lock.owns_lock(),
         "file journal coordination lock acquired before append");
-  auto encoded_begin=RegionHandoffJournalCodec::encode(r);
+  auto direct_append_record=r;direct_append_record.sequence=1;
+  auto encoded_begin=RegionHandoffJournalCodec::encode(direct_append_record);
   check(encoded_begin&&file_store.append_and_flush(*encoded_begin)==RegionHandoffJournalAppendResult::LockNotHeld,
         "file journal store rejects append without journal-wide coordination lock");
   RegionHandoffJournal file_writer;
