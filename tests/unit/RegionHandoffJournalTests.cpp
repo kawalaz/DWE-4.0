@@ -4,6 +4,7 @@
 #include "dwe/world/RegionHandoffJournalManifest.h"
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
+#include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -265,11 +266,67 @@ int main(){
 
 
 
+ // DWHL v1 segment codec and immutable generation store bind a suffix to its checkpoint base.
+ RegionHandoffJournalLogSegment segment;
+ segment.generation=11;
+ segment.base_sequence=checkpoint.last_global_sequence;
+ auto segment_record=r;
+ segment_record.sequence=segment.base_sequence+1;
+ segment_record.transfer_id=9002;
+ segment_record.event=RegionHandoffJournalEvent::Begun;
+ segment.records.push_back(segment_record);
+ auto segment_bytes=RegionHandoffJournalLogSegmentCodec::encode(segment);
+ RegionHandoffJournalLogSegment segment_decoded;
+ check(segment_bytes&&RegionHandoffJournalLogSegmentCodec::decode(*segment_bytes,segment_decoded)&&
+       segment_decoded.generation==segment.generation&&
+       segment_decoded.base_sequence==segment.base_sequence&&
+       segment_decoded.records.size()==1&&
+       segment_decoded.records.front().sequence==segment.base_sequence+1,
+       "round-trip versioned handoff journal log segment");
+ const auto segment_digest=segment_bytes
+     ? RegionHandoffJournalLogSegmentCodec::digest(*segment_bytes) : 0;
+ const auto segment_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-log-segments-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalLogSegmentStore segment_store(segment_directory);
+  check(segment_store.publish(segment)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+        "publish immutable log segment generation");
+  check(segment_store.publish(segment)==RegionHandoffJournalLogSegmentStoreResult::AlreadyExists,
+        "identical log segment publication is idempotent");
+  RegionHandoffJournalLogSegment loaded_segment;
+  check(segment_store.load(segment.generation,segment.base_sequence,segment_digest,loaded_segment)&&
+        loaded_segment.records.size()==1&&loaded_segment.records.front().transfer_id==9002,
+        "load log segment with manifest generation, base and digest binding");
+  auto conflicting_segment=segment;
+  conflicting_segment.records.front().region={99};
+  check(segment_store.publish(conflicting_segment)==RegionHandoffJournalLogSegmentStoreResult::Conflict,
+        "refuse different bytes for an existing immutable log segment generation");
+  auto unchanged_segment=loaded_segment;
+  check(!segment_store.load(segment.generation,segment.base_sequence+1,segment_digest,loaded_segment)&&
+        loaded_segment.base_sequence==unchanged_segment.base_sequence,
+        "reject wrong manifest base without changing caller output");
+  check(!segment_store.load(segment.generation,segment.base_sequence,segment_digest^1,loaded_segment)&&
+        loaded_segment.base_sequence==unchanged_segment.base_sequence,
+        "reject wrong manifest digest without changing caller output");
+  const auto segment_file=segment_directory/
+      ("log-segment-"+std::to_string(segment.generation)+".dwhl");
+  {
+   std::ofstream corrupt(segment_file,std::ios::binary|std::ios::trunc);
+   const char damaged[]={'D','W','H','L'};corrupt.write(damaged,sizeof(damaged));
+  }
+  check(!segment_store.load(segment.generation,segment.base_sequence,segment_digest,loaded_segment)&&
+        loaded_segment.base_sequence==unchanged_segment.base_sequence,
+        "reject corrupt log segment without changing caller output");
+ }
+ std::error_code segment_cleanup_error;
+ std::filesystem::remove_all(segment_directory,segment_cleanup_error);
+ check(!segment_cleanup_error,"remove log segment generation test directory");
+
  // Versioned manifest codec binds immutable checkpoint/log generations to a base sequence.
  RegionHandoffJournalManifest manifest{3,checkpoint.generation,11,
      checkpoint.last_global_sequence,
      region_handoff_journal_detail::checksum(*checkpoint_bytes),
-     region_handoff_journal_detail::checksum(std::span<const std::uint8_t>{})};
+     segment_digest};
  auto manifest_bytes=RegionHandoffJournalManifestCodec::encode(manifest);
  RegionHandoffJournalManifest manifest_decoded;
  check(manifest_bytes&&manifest_bytes->size()==64&&

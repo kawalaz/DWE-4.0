@@ -2390,3 +2390,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added a fixed-size DWHM v1 manifest codec binding a manifest generation to checkpoint generation, log generation, base sequence, and checkpoint/log-segment content digests.
 - The codec validates nonzero generation references, exact size, magic/version, and checksum; decode publishes output only after full validation. Digests reuse the journal FNV-1a checksum and are corruption detection, not cryptographic authentication.
 - This is serialization and validation only. It does not write or atomically replace active/previous manifest files, validate referenced files on disk, coordinate append locks, or perform rotation/recovery selection. No local build/test was run; exact-SHA CI is required.
+
+
+### Persist immutable region handoff journal log-segment generations (2026-12-22)
+- Added `FileRegionHandoffJournalLogSegmentStore` for immutable `log-segment-<generation>.dwhl` files. Publication writes a unique temporary file, flushes it, reads it back byte-for-byte, and uses no-replace publication (POSIX hard link + directory fsync; Windows MoveFileExW with WRITE_THROUGH).
+- Identical generation retries are idempotent; different bytes for an existing generation are rejected as Conflict. Loading requires manifest-supplied generation, base sequence and digest, validates the DWHL codec and only then updates caller output.
+- Added codec/store tests for round-trip, durable publication, idempotency, generation conflict, wrong base, wrong digest, corruption and unchanged output on failed loads. Manifest test data now binds the actual encoded segment digest.
+- This remains an immutable file primitive: no append integration, shared journal lock, manifest-driven recovery coordinator, rotation, migration or garbage collection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
