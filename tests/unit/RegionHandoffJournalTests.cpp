@@ -915,6 +915,25 @@ int main(){
          publish_checkpoint,mismatched_segment,2,publish_checkpoints,publish_segments,
          publish_manifests,publish_lock)==RegionHandoffJournalGenerationPublishResult::InvalidGeneration,
         "reject segment whose base does not match checkpoint");
+  // A structurally valid suffix can still violate the checkpoint's transfer
+  // state machine. Reject it before publishing either immutable file or manifest.
+  RegionHandoffJournalRecord checkpoint_begin;
+  checkpoint_begin.sequence=1;checkpoint_begin.transfer_id=9901;checkpoint_begin.region={7};
+  checkpoint_begin.source={10};checkpoint_begin.target={20};checkpoint_begin.source_epoch=12;
+  checkpoint_begin.event=RegionHandoffJournalEvent::Begun;
+  RegionHandoffJournalRecord invalid_followup=checkpoint_begin;
+  invalid_followup.sequence=2;invalid_followup.event=RegionHandoffJournalEvent::Activated;
+  invalid_followup.snapshot_sequence=1;invalid_followup.final_delta_sequence=1;
+  RegionHandoffJournalCheckpoint semantically_valid_checkpoint{75,1,{checkpoint_begin}};
+  RegionHandoffJournalLogSegment invalid_progression_segment{85,1,{invalid_followup}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         semantically_valid_checkpoint,invalid_progression_segment,5,
+         publish_checkpoints,publish_segments,publish_manifests,publish_lock)==
+         RegionHandoffJournalGenerationPublishResult::InvalidGeneration&&
+        !std::filesystem::exists(publish_root/"checkpoints"/"checkpoint-75.dwhc")&&
+        !std::filesystem::exists(publish_root/"segments"/"log-segment-85.dwhl"),
+        "reject checkpoint-relative invalid progression before generation publication");
+
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
   RegionHandoffJournalCheckpoint checkpoint_for_zero_manifest{72,0,{}};

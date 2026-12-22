@@ -2667,3 +2667,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - RegionHandoffJournal::create_checkpoint now rejects an unowned lock or generation zero before reading/recovering the journal store. Previously generation zero still triggered a full recovery read before returning failure, creating needless I/O and potentially clearing a previously trusted in-memory view if the read failed.
 - Extended the in-memory test store with a read counter and asserted that generation-zero capture performs no read and leaves the empty journal trusted and unchanged.
 - Production behavior for valid generations is unchanged; exact-SHA CI is required. No local build/test was run. No PR/merge; master remains untouched.
+
+
+### Validate checkpoint-relative journal suffix before generation publication (2026-12-22)
+- Generation publisher preflight now validates the proposed log segment by replaying its encoded records against the supplied checkpoint using the same recovery state machine as durable recovery.
+- This rejects contiguous, correctly checksummed suffixes that nevertheless contain transfer-ID identity conflicts or illegal handoff event progression, before immutable checkpoint/segment files or the manifest are written.
+- Added a regression using a structurally valid but illegal Begun → Activated transition and asserted no generation artifacts are created. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

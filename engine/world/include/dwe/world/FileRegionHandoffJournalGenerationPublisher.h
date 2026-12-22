@@ -39,6 +39,33 @@ public:
         if (!checkpoint_bytes || !segment_bytes)
             return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
 
+        // Structural codec validation is not enough: a contiguous suffix can
+        // still violate transfer identity or state-machine progression relative
+        // to the checkpoint. Never commit a manifest that recovery cannot load.
+        class SuffixValidationStore final : public IRegionHandoffJournalStore {
+        public:
+            std::vector<std::vector<std::uint8_t>> records;
+            RegionHandoffJournalAppendResult append_and_flush(
+                std::span<const std::uint8_t>,
+                const FileRegionHandoffJournalCoordinationLock* = nullptr) override {
+                return RegionHandoffJournalAppendResult::NotWritten;
+            }
+            bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
+                out = records;
+                return true;
+            }
+        } suffix_store;
+        suffix_store.records.reserve(segment.records.size());
+        for (const auto& record : segment.records) {
+            const auto encoded = RegionHandoffJournalCodec::encode(record);
+            if (!encoded)
+                return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
+            suffix_store.records.push_back(*encoded);
+        }
+        RegionHandoffJournal validation_journal;
+        if (!validation_journal.recover_from_checkpoint(checkpoint, suffix_store))
+            return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
+
         const auto checkpoint_result = checkpoints.publish(checkpoint, coordination_lock);
         if (checkpoint_result == RegionHandoffJournalCheckpointStoreResult::Indeterminate)
             return RegionHandoffJournalGenerationPublishResult::Indeterminate;
