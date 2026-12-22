@@ -19,7 +19,9 @@ using namespace dwe::world;
 
 class MemoryHandoffJournalStore final : public IRegionHandoffJournalStore {
 public:
-    RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> bytes) override {
+    RegionHandoffJournalAppendResult append_and_flush(
+        std::span<const std::uint8_t> bytes,
+        const FileRegionHandoffJournalCoordinationLock* = nullptr) override {
         records.emplace_back(bytes.begin(), bytes.end());
         return RegionHandoffJournalAppendResult::Durable;
     }

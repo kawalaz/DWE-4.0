@@ -8,7 +8,9 @@ using namespace dwe::world;
 
 class MemoryJournalStore final : public IRegionHandoffJournalStore {
 public:
-    RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> bytes) override {
+    RegionHandoffJournalAppendResult append_and_flush(
+        std::span<const std::uint8_t> bytes,
+        const FileRegionHandoffJournalCoordinationLock* = nullptr) override {
         ++append_calls;
         if (append_calls == fail_on_append_call ||
             result == RegionHandoffJournalAppendResult::NotWritten)
