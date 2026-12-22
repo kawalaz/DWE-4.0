@@ -89,7 +89,7 @@ An immutable DWHL segment store now writes `log-segment-<generation>.dwhl` throu
 
 Checkpoint and log-segment generation stores require the caller to hold the same exclusive `FileRegionHandoffJournalCoordinationLock` used by manifest publication and generation recovery. A publication attempt without ownership returns `LockNotHeld` before encoding or filesystem access. This enforces the lock precondition at each durable-generation write boundary; the caller must still hold the lock continuously across journal capture, immutable writes, and manifest publication.
 
-## Consequences
+### Indeterminate publisher outcomes\n\nThe generation publisher preserves the stores' explicit `Indeterminate` result for checkpoint, log-segment, and manifest publication. An ambiguous write/flush/replace outcome must not be treated as an ordinary retryable stage failure: the caller must stop and perform manifest-driven recovery while holding the journal-wide lock before deciding whether another publication attempt is safe.\n\n## Consequences
 
 - Compaction can remove historical transition records while retaining the latest state and identity tombstones for every transfer.
 - The checkpoint and manifest become part of the durable recovery protocol and need independent versioning, integrity checks, backup and operational monitoring.

@@ -36,24 +36,27 @@ public:
 };
 
 struct FailingCheckpointPublisher {
- const FileRegionHandoffJournalCheckpointStore& store; bool fail{};
+ const FileRegionHandoffJournalCheckpointStore& store; bool fail{}; bool indeterminate{};
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
-  return fail?RegionHandoffJournalCheckpointStoreResult::IoError:store.publish(value,lock);
+  return indeterminate?RegionHandoffJournalCheckpointStoreResult::Indeterminate:
+         (fail?RegionHandoffJournalCheckpointStoreResult::IoError:store.publish(value,lock));
  }
 };
 struct FailingLogSegmentPublisher {
- const FileRegionHandoffJournalLogSegmentStore& store; bool fail{};
+ const FileRegionHandoffJournalLogSegmentStore& store; bool fail{}; bool indeterminate{};
  RegionHandoffJournalLogSegmentStoreResult publish(const RegionHandoffJournalLogSegment& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
-  return fail?RegionHandoffJournalLogSegmentStoreResult::IoError:store.publish(value,lock);
+  return indeterminate?RegionHandoffJournalLogSegmentStoreResult::Indeterminate:
+         (fail?RegionHandoffJournalLogSegmentStoreResult::IoError:store.publish(value,lock));
  }
 };
 struct FailingManifestPublisher {
- const FileRegionHandoffJournalManifestStore& store; bool fail{};
+ const FileRegionHandoffJournalManifestStore& store; bool fail{}; bool indeterminate{};
  RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
   const FileRegionHandoffJournalCoordinationLock& lock) const {
-  return fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock);
+  return indeterminate?RegionHandoffJournalManifestStoreResult::Indeterminate:
+         (fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock));
  }
 };
 
@@ -885,6 +888,24 @@ int main(){
         recovered_after_manifest_failure.next_sequence()==1&&
         !recovered_after_manifest_failure.recovery_required(),
         "recovery loads the previous committed generation after failed manifest publication");
+
+
+  // An ambiguous durable-write outcome must not be collapsed into an ordinary
+  // stage failure: the caller must stop and run recovery before retrying.
+  RegionHandoffJournalCheckpoint cp_d{94,0,{}};
+  RegionHandoffJournalLogSegment log_d{104,0,{}};
+  FailingCheckpointPublisher ambiguous_cp{cps,false,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,ambiguous_cp,logs,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate,
+        "propagate ambiguous checkpoint publication outcome");
+  FailingLogSegmentPublisher ambiguous_log{logs,false,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,cps,ambiguous_log,mfs,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate,
+        "propagate ambiguous log-segment publication outcome");
+  FailingManifestPublisher ambiguous_manifest{mfs,false,true};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,cps,logs,ambiguous_manifest,fault_lock)==
+        RegionHandoffJournalGenerationPublishResult::Indeterminate,
+        "propagate ambiguous manifest publication outcome");
 
   check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,mfs,fault_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,

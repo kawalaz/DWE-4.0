@@ -11,7 +11,7 @@ namespace dwe::world {
 
 enum class RegionHandoffJournalGenerationPublishResult : std::uint8_t {
     Durable, AlreadyCurrent, InvalidGeneration, LockNotHeld,
-    CheckpointFailed, LogSegmentFailed, ManifestFailed
+    CheckpointFailed, LogSegmentFailed, ManifestFailed, Indeterminate
 };
 
 // The manifest is the commit point: immutable data files are made durable
@@ -40,11 +40,15 @@ public:
             return RegionHandoffJournalGenerationPublishResult::InvalidGeneration;
 
         const auto checkpoint_result = checkpoints.publish(checkpoint, coordination_lock);
+        if (checkpoint_result == RegionHandoffJournalCheckpointStoreResult::Indeterminate)
+            return RegionHandoffJournalGenerationPublishResult::Indeterminate;
         if (checkpoint_result != RegionHandoffJournalCheckpointStoreResult::Durable &&
             checkpoint_result != RegionHandoffJournalCheckpointStoreResult::AlreadyExists)
             return RegionHandoffJournalGenerationPublishResult::CheckpointFailed;
 
         const auto segment_result = segments.publish(segment, coordination_lock);
+        if (segment_result == RegionHandoffJournalLogSegmentStoreResult::Indeterminate)
+            return RegionHandoffJournalGenerationPublishResult::Indeterminate;
         if (segment_result != RegionHandoffJournalLogSegmentStoreResult::Durable &&
             segment_result != RegionHandoffJournalLogSegmentStoreResult::AlreadyExists)
             return RegionHandoffJournalGenerationPublishResult::LogSegmentFailed;
@@ -59,6 +63,8 @@ public:
         const auto manifest_result = manifests.publish(manifest, coordination_lock);
         if (manifest_result == RegionHandoffJournalManifestStoreResult::AlreadyCurrent)
             return RegionHandoffJournalGenerationPublishResult::AlreadyCurrent;
+        if (manifest_result == RegionHandoffJournalManifestStoreResult::Indeterminate)
+            return RegionHandoffJournalGenerationPublishResult::Indeterminate;
         if (manifest_result != RegionHandoffJournalManifestStoreResult::Durable)
             return RegionHandoffJournalGenerationPublishResult::ManifestFailed;
         return RegionHandoffJournalGenerationPublishResult::Durable;
