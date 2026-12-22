@@ -22,7 +22,9 @@ public:
    records_.push_back(std::move(*bytes));
   }
  }
- RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t>) override {
+ RegionHandoffJournalAppendResult append_and_flush(
+     std::span<const std::uint8_t>,
+     const FileRegionHandoffJournalCoordinationLock* = nullptr) override {
   return RegionHandoffJournalAppendResult::NotWritten;
  }
  bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {

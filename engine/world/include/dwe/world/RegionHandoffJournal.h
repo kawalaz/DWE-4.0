@@ -194,14 +194,18 @@ enum class RegionHandoffJournalRecoveryIssue : std::uint8_t { None, StoreReadFai
 enum class RegionHandoffJournalAppendResult : std::uint8_t {
  Durable,       // The complete record is durable.
  NotWritten,    // The adapter guarantees no bytes from this record were appended.
- Indeterminate  // The record may or may not be durable; recovery is mandatory.
+ Indeterminate, // The record may or may not be durable; recovery is mandatory.
+ LockNotHeld    // A required journal-wide coordination lock was not supplied/owned.
 };
 // Durable requires the adapter's required flush. NotWritten must guarantee no partial append.
 // Indeterminate covers ambiguous I/O/flush failures. read_all preserves order and reports damage.
+class FileRegionHandoffJournalCoordinationLock;
 class IRegionHandoffJournalStore {
 public:
  virtual ~IRegionHandoffJournalStore()=default;
- virtual RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t>)=0;
+ virtual RegionHandoffJournalAppendResult append_and_flush(
+     std::span<const std::uint8_t>,
+     const FileRegionHandoffJournalCoordinationLock* coordination_lock=nullptr)=0;
  virtual bool read_all(std::vector<std::vector<std::uint8_t>>&) =0;
 };
 // Validates history only. It never replays callbacks, mutates authority, or persists snapshot bytes.
@@ -309,7 +313,8 @@ public:
     }
     latest_=std::move(rebuilt);next_=expected;recovery_required_=false;recovery_issue_=RegionHandoffJournalRecoveryIssue::None;failed_record_index_=0;failed_sequence_=0;return true;
  }
- bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r){
+ bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r,
+             const FileRegionHandoffJournalCoordinationLock* coordination_lock=nullptr){
     if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
@@ -323,7 +328,7 @@ public:
     else if(!region_handoff_journal_detail::follows(it->second.event,r.event)||
             !region_handoff_journal_detail::progress_consistent(it->second,r))return false;
     auto bytes=RegionHandoffJournalCodec::encode(r);if(!bytes)return false;
-    const auto result=store.append_and_flush(*bytes);
+    const auto result=store.append_and_flush(*bytes,coordination_lock);
     if(result==RegionHandoffJournalAppendResult::Indeterminate){recovery_required_=true;return false;}
     if(result!=RegionHandoffJournalAppendResult::Durable)return false;
     latest_[k]=r;++next_;return true;

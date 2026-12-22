@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -51,7 +52,10 @@ public:
     }
 
     RegionHandoffJournalAppendResult append_and_flush(
-        std::span<const std::uint8_t> record) override {
+        std::span<const std::uint8_t> record,
+        const FileRegionHandoffJournalCoordinationLock* coordination_lock = nullptr) override {
+        if (!coordination_lock || !coordination_lock->owns_lock())
+            return RegionHandoffJournalAppendResult::LockNotHeld;
         if (record.size() != region_handoff_journal_detail::encoded_bytes)
             return RegionHandoffJournalAppendResult::NotWritten;
         std::lock_guard lock(mutex_);

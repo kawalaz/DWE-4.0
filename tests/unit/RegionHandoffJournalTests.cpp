@@ -15,7 +15,9 @@
 using namespace dwe::world;
 class MemoryStore final:public IRegionHandoffJournalStore{
 public:
- RegionHandoffJournalAppendResult append_and_flush(std::span<const std::uint8_t> b)override{
+ RegionHandoffJournalAppendResult append_and_flush(
+     std::span<const std::uint8_t> b,
+     const FileRegionHandoffJournalCoordinationLock* = nullptr)override{
     if(outcome==RegionHandoffJournalAppendResult::NotWritten)return outcome;
     records.emplace_back(b.begin(),b.end());
     return outcome;
@@ -261,10 +263,18 @@ int main(){
          std::chrono::steady_clock::now().time_since_epoch().count())) / "handoff.log";
  {
   FileRegionHandoffJournalStore file_store(journal_path);
+  FileRegionHandoffJournalCoordinationLock file_lock(journal_path.parent_path()/"journal.lock");
+  check(file_lock.lock()==FileRegionHandoffJournalLockResult::Acquired&&file_lock.owns_lock(),
+        "file journal coordination lock acquired before append");
+  auto encoded_begin=RegionHandoffJournalCodec::encode(r);
+  check(encoded_begin&&file_store.append_and_flush(*encoded_begin)==RegionHandoffJournalAppendResult::LockNotHeld,
+        "file journal store rejects append without journal-wide coordination lock");
   RegionHandoffJournal file_writer;
-  check(file_writer.append(file_store,r),"file journal durably appends begin record");
+  check(!file_writer.append(file_store,r)&&file_writer.next_sequence()==1&&file_writer.transfer_count()==0,
+        "journal append rejects missing coordination lock without advancing state");
+  check(file_writer.append(file_store,r,&file_lock),"file journal durably appends begin record while coordinated");
   auto staged=r;staged.event=RegionHandoffJournalEvent::SnapshotStaged;staged.snapshot_sequence=40;
-  check(file_writer.append(file_store,staged),"file journal durably appends next milestone");
+  check(file_writer.append(file_store,staged,&file_lock),"file journal durably appends next milestone while coordinated");
  }
  {
   FileRegionHandoffJournalStore reopened(journal_path);

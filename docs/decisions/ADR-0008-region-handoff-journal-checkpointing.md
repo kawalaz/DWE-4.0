@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Accepted; checkpoint capture/API, checkpoint and segment codecs, suffix recovery, immutable checkpoint/segment generation files, active/previous manifest publication, and manifest-driven generation recovery implemented; rotation and migration deferred
+- **Status:** Accepted; checkpoint capture/API, checkpoint and segment codecs, suffix recovery, immutable checkpoint/segment generation files, active/previous manifest publication, manifest-driven generation recovery, and coordination-lock enforcement at append/publication/recovery boundaries implemented; end-to-end rotation orchestration and migration deferred
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 
@@ -95,3 +95,8 @@ Checkpoint and log-segment generation stores require the caller to hold the same
 - The checkpoint and manifest become part of the durable recovery protocol and need independent versioning, integrity checks, backup and operational monitoring.
 - The number of retained transfer identities still grows unless a separately reviewed ID-retention policy is introduced.
 - No checkpointing, log rotation, automatic cleanup or migration is implemented by this ADR.
+
+
+### Journal append coordination boundary
+
+The file-backed journal append API requires the same journal-wide coordination lock used by checkpoint/segment publication, manifest publication and generation recovery. It rejects an append with `LockNotHeld` before opening or modifying the journal file when the caller does not own that lock. In-memory stores remain usable without a filesystem lock for deterministic state-machine tests. The transaction owner is responsible for holding one lock instance continuously across the complete append/checkpoint/manifest/recovery transaction; store-local file locks do not replace it.

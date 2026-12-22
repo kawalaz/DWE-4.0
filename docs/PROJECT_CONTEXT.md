@@ -2468,3 +2468,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The Windows OpenSSL integration run showed the repeated-abort target recorded two inbound pings/aborts but only one replacement authentication, while the client-side repeated-reconnect test completed.
 - Added server-side authenticated-session sequence to the child-process diagnostic file so the next exact-SHA run distinguishes a missing third handshake from a missing third application frame.
 - Diagnostic-only test instrumentation; no production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Require journal-wide coordination lock for durable journal append (2026-12-22)
+- Extended the journal-store append contract to carry the shared `FileRegionHandoffJournalCoordinationLock` without forcing in-memory stores to acquire filesystem locks.
+- The file-backed append adapter now rejects direct or journal-mediated writes unless the caller supplies the currently owned journal-wide lock; it returns a distinct `LockNotHeld` result before opening or modifying the journal file.
+- Updated file-backed journal integration coverage to verify unlocked rejection and successful ordered appends while holding the same lock. The generation-recovery suffix adapter and in-memory test store implement the expanded interface.
+- This enforces the append boundary, but callers must still hold the lock continuously across append, checkpoint/segment publication, manifest publication and recovery. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
