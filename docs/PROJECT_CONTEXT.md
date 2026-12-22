@@ -1,3 +1,7 @@
+### Verify caller-owned handoff journal lock lifetime (2026-12-22)
+- Extended coordinator coverage for both lock ownership paths: the coordinator releases a lock it acquires itself, but preserves a lock already acquired by the host. This protects host transactions that span multiple durable journal/checkpoint/segment/manifest operations.
+- The test store verifies that the same owned lock reaches the journal append boundary in both cases. No production host integration or full generation-rotation transaction is introduced here. No local build/test was run; exact-SHA CI is required.
+
 ### Acquire the journal-wide lock for coordinator appends (2026-12-22)
 - Wired the shared FileRegionHandoffJournalCoordinationLock into the durable RegionHandoffCoordinator constructors. Each journal append acquires the lock when it is not already owned, passes the same lock into the store, and releases it only when the coordinator acquired it; a caller-held lock remains held for a larger append/checkpoint/segment/manifest transaction.
 - Added a coordinator regression proving the store observes the held lock and that the coordinator releases its own short-lived acquisition. Existing in-memory journal adapters remain usable without a lock.

@@ -441,6 +441,29 @@ int main() {
         check(!coordination_lock.owns_lock(),
               "durable coordinator releases only its temporary append lock");
     }
+    {
+        RegionAuthority caller_authority;
+        WorldRegionDirectory caller_directory;
+        RegionMigrationCoordinator caller_migration(caller_authority, caller_directory);
+        check(caller_directory.register_server({71}), "register caller-locked source");
+        check(caller_directory.register_server({72}), "register caller-locked target");
+        check(caller_migration.assign_region({77}, {71}), "assign caller-locked source region");
+        RegionStateTransferReceiver caller_receiver({72}, {71}, 1, limits);
+        RegionHandoffJournal caller_journal;
+        MemoryJournalStore caller_store;
+        FileRegionHandoffJournalCoordinationLock caller_lock(lock_path);
+        check(caller_lock.lock() == FileRegionHandoffJournalLockResult::Acquired,
+              "host acquires journal lock before coordinator append");
+        RegionHandoffCoordinator caller_locked_handoff(caller_migration, caller_receiver,
+            caller_journal, caller_store, 77001, &caller_lock);
+        check(caller_locked_handoff.begin({77}, {71}, {72}, 1),
+              "coordinator appends while host retains journal lock");
+        check(caller_store.append_observed_with_lock,
+              "caller-held lock reaches journal store");
+        check(caller_lock.owns_lock(),
+              "coordinator preserves lock acquired by host");
+        caller_lock.unlock();
+    }
     std::filesystem::remove(lock_path, lock_cleanup_error);
 
     if (failures) std::cerr << failures << " failure(s)\n";
