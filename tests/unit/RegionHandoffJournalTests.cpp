@@ -796,6 +796,29 @@ int main(){
    check(mfs.publish(active_manifest,corrupt_generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with initially valid checkpoint");
    const auto active_checkpoint_path=corrupt_generation_root/"checkpoints"/"checkpoint-52.dwhc";
+   // An existing but unreadable active file is not proof of corruption. Do not
+   // roll back to the previous generation when the read outcome is ambiguous.
+   std::error_code checkpoint_io_error;
+   std::filesystem::remove(active_checkpoint_path,checkpoint_io_error);
+   checkpoint_io_error.clear();
+   std::filesystem::create_directory(active_checkpoint_path,checkpoint_io_error);
+   check(!checkpoint_io_error,"replace active checkpoint with unreadable directory fixture");
+   if(!checkpoint_io_error){
+    RegionHandoffJournal io_sentinel;
+    MemoryStore io_sentinel_store;
+    auto io_record=r;io_record.transfer_id=9911;
+    check(io_sentinel.append(io_sentinel_store,io_record),"seed journal before ambiguous checkpoint read");
+    const auto io_result=FileRegionHandoffJournalGenerationRecovery::recover(
+     io_sentinel,mfs,cps,logs,corrupt_generation_lock);
+    check(io_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+          io_sentinel.transfer_count()==1&&io_sentinel.latest(9911,{7},{10},{20},12).has_value(),
+          "do not fall back when active checkpoint read fails with I/O error");
+    std::filesystem::remove_all(active_checkpoint_path,checkpoint_io_error);
+    checkpoint_io_error.clear();
+    std::ofstream restore(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+    restore.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                  static_cast<std::streamsize>(cp2_bytes->size()));
+   }
    {
     std::ofstream corrupt(active_checkpoint_path,std::ios::binary|std::ios::trunc);
     const char damage[]={'D','W','H','C'};
@@ -817,6 +840,30 @@ int main(){
                   static_cast<std::streamsize>(cp2_bytes->size()));
    }
    const auto active_segment_path=corrupt_generation_root/"segments"/"log-segment-62.dwhl";
+   // Apply the same fail-closed rule to a present but unreadable log segment.
+   std::error_code segment_io_error;
+   std::filesystem::remove(active_segment_path,segment_io_error);
+   segment_io_error.clear();
+   std::filesystem::create_directory(active_segment_path,segment_io_error);
+   check(!segment_io_error,"replace active log segment with unreadable directory fixture");
+   if(!segment_io_error){
+    RegionHandoffJournal io_segment_sentinel;
+    MemoryStore io_segment_store;
+    auto io_segment_record=r;io_segment_record.transfer_id=9912;
+    check(io_segment_sentinel.append(io_segment_store,io_segment_record),
+          "seed journal before ambiguous log segment read");
+    const auto io_segment_result=FileRegionHandoffJournalGenerationRecovery::recover(
+     io_segment_sentinel,mfs,cps,logs,corrupt_generation_lock);
+    check(io_segment_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+          io_segment_sentinel.transfer_count()==1&&
+          io_segment_sentinel.latest(9912,{7},{10},{20},12).has_value(),
+          "do not fall back when active log segment read fails with I/O error");
+    std::filesystem::remove_all(active_segment_path,segment_io_error);
+    segment_io_error.clear();
+    std::ofstream restore(active_segment_path,std::ios::binary|std::ios::trunc);
+    restore.write(reinterpret_cast<const char*>(log2_bytes->data()),
+                  static_cast<std::streamsize>(log2_bytes->size()));
+   }
    {
     std::ofstream corrupt(active_segment_path,std::ios::binary|std::ios::trunc);
     const char damage[]={'D','W','H','L'};

@@ -2538,3 +2538,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a regression case where the active manifest is truncated but the previous manifest is valid at generation 3; attempting repair at generation 3 must return `StaleGeneration`.
 - The test confirms the corrupt active file and valid previous fallback remain unchanged after rejection, before a later newer generation successfully repairs the active manifest.
 - Test/documentation-only change. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fail closed on ambiguous handoff generation-file reads (2026-12-22)
+- Added typed read outcomes for immutable checkpoint and log-segment generations: Loaded, Missing, InvalidData, and IoError. Existing boolean load APIs remain as compatibility wrappers.
+- Generation recovery now treats missing or verifiably invalid candidate data as eligible for previous-generation fallback, but returns Indeterminate on filesystem/read I/O errors instead of silently rolling back while the active generation may still be valid.
+- Added recovery integration tests using existing directory paths as unreadable checkpoint and segment fixtures. Both cases verify Indeterminate and preserve the caller's live journal unchanged; existing truncated/corrupt data fallback tests remain in place.
+- Manifest candidate reads still use their earlier boolean interface and are a separate hardening follow-up. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

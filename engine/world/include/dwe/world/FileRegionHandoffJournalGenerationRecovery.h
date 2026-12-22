@@ -9,7 +9,7 @@
 #include <vector>
 namespace dwe::world {
 enum class RegionHandoffJournalGenerationRecoveryResult : std::uint8_t {
- RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration, LockNotHeld
+ RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration, LockNotHeld, Indeterminate
 };
 namespace region_handoff_generation_recovery_detail {
 class SegmentSuffixStore final : public IRegionHandoffJournalStore {
@@ -53,14 +53,20 @@ public:
   for(std::size_t index=0;index<candidates.size();++index) {
    const auto& manifest=candidates[index];
    RegionHandoffJournalCheckpoint checkpoint;
-   if(!checkpoints.load(manifest.checkpoint_generation,checkpoint)||
+   const auto checkpoint_result=checkpoints.load_result(manifest.checkpoint_generation,checkpoint);
+   if(checkpoint_result==FileRegionHandoffJournalLoadResult::IoError)
+    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+   if(checkpoint_result!=FileRegionHandoffJournalLoadResult::Loaded||
       checkpoint.last_global_sequence!=manifest.base_sequence)continue;
    const auto checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
    if(!checkpoint_bytes||
       region_handoff_journal_detail::checksum(*checkpoint_bytes)!=manifest.checkpoint_digest)continue;
    RegionHandoffJournalLogSegment segment;
-   if(!segments.load(manifest.log_generation,manifest.base_sequence,
-                     manifest.log_segment_digest,segment))continue;
+   const auto segment_result=segments.load_result(manifest.log_generation,manifest.base_sequence,
+                     manifest.log_segment_digest,segment);
+   if(segment_result==FileRegionHandoffJournalLoadResult::IoError)
+    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+   if(segment_result!=FileRegionHandoffJournalLoadResult::Loaded)continue;
    region_handoff_generation_recovery_detail::SegmentSuffixStore suffix(segment);
    RegionHandoffJournal staged;
    if(!staged.recover_from_checkpoint(checkpoint,suffix))continue;
