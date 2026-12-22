@@ -1579,6 +1579,21 @@ int main(){
           recovered_digest_mismatch.latest(9002,{7},{10},{20},12).has_value(),
           "reject validly encoded active log segment when manifest digest mismatches");
    }
+   // A verifiably corrupt active manifest is skippable; unlike an I/O error,
+   // it must allow recovery to use the previous complete generation.
+   const auto active_manifest_path=corrupt_generation_root/"manifests"/"manifest.active.dwhm";
+   {
+    std::ofstream corrupt_manifest(active_manifest_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','M'};
+    corrupt_manifest.write(damage,sizeof(damage));
+   }
+   RegionHandoffJournal recovered_corrupt_manifest;
+   const auto manifest_fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered_corrupt_manifest,mfs,cps,logs,corrupt_generation_lock);
+   check(manifest_fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         recovered_corrupt_manifest.next_sequence()==cp1.last_global_sequence+2&&
+         recovered_corrupt_manifest.latest(9002,{7},{10},{20},12).has_value(),
+         "fall back when active manifest is present but corrupt");
    // If the active manifest itself is missing, the sole surviving candidate is still previous.
    std::error_code remove_active_manifest_error;
    std::filesystem::remove(corrupt_generation_root/"manifests"/"manifest.active.dwhm",

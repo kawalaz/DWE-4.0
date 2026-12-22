@@ -2747,3 +2747,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added the complementary UINT64_MAX-1 boundary case. A checkpoint and empty suffix at this base are valid and publishable; recovery advances next_sequence to UINT64_MAX without wrapping.
 - Both direct journal append and post-generation-recovery append must refuse further records while leaving the recovered state unchanged.
 - The UINT64_MAX checkpoint remains rejected as an invalid recovery base. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Verify corrupt active manifest fallback (2026-12-23)
+- Added a recovery regression for a present but structurally corrupt active manifest. Recovery must skip verifiably invalid bytes and load the previous complete generation; this is distinct from an ambiguous I/O failure, which remains fail-closed as Indeterminate.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
