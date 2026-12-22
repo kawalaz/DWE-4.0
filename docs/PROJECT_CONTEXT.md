@@ -2592,3 +2592,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI for commit `6ec87c1c05d36a8eea153208706f78bf8bd79b6a` exposed that the journal symlink append test attempted to encode a record with the default sequence value of zero.
 - The journal codec correctly rejects sequence-zero records before the file store is called, so the assertion did not actually exercise symlink rejection. The fixture now sets sequence 1 before encoding, allowing the test to reach the append adapter and verify its `NotWritten` result.
 - Production symlink/reparse-point handling is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject symlinked journal coordination lock files (2026-12-22)
+- Hardened `FileRegionHandoffJournalCoordinationLock` construction so the lock path itself cannot resolve through a symlink/reparse point or a non-regular filesystem object.
+- Windows opens with `FILE_FLAG_OPEN_REPARSE_POINT` and validates disk handle type, reparse attributes, and non-directory metadata before allowing lock operations.
+- POSIX opens with `O_NOFOLLOW | O_NONBLOCK`, then validates the descriptor with `fstat` and `S_ISREG`.
+- Added a cross-platform symlink fixture asserting that construction rejects a linked coordination-lock path.
+- The lock remains a persistent regular file; existing cross-process locking semantics are unchanged. CI must validate Linux, Windows, and sanitizer builds.

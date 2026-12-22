@@ -40,13 +40,30 @@ public:
 #ifdef _WIN32
         handle_ = CreateFileW(file_.c_str(), GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE)
             throw std::runtime_error("cannot open handoff coordination lock");
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        FILE_STANDARD_INFO standard{};
+        if (GetFileType(handle_) != FILE_TYPE_DISK ||
+            !GetFileInformationByHandleEx(handle_, FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+            (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            !GetFileInformationByHandleEx(handle_, FileStandardInfo, &standard, sizeof(standard)) ||
+            standard.Directory) {
+            CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+            throw std::runtime_error("handoff coordination lock must be a regular file");
+        }
 #else
-        fd_ = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        fd_ = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
         if (fd_ < 0)
             throw std::runtime_error("cannot open handoff coordination lock");
+        struct stat opened{};
+        if (::fstat(fd_, &opened) != 0 || !S_ISREG(opened.st_mode)) {
+            ::close(fd_);
+            fd_ = -1;
+            throw std::runtime_error("handoff coordination lock must be a regular file");
+        }
 #endif
     }
 

@@ -88,6 +88,25 @@ int main(){
   std::vector<std::vector<std::uint8_t>> linked_records;
   check(!linked_store.read_all(linked_records),"reject read through journal symlink");
  }
+ // The coordination lock itself must never follow a symlink/reparse point.
+ const auto lock_target=journal_link_root/"lock-target";
+ const auto lock_link=journal_link_root/"lock-linked";
+ { std::ofstream output(lock_target,std::ios::binary); output<<"lock target"; }
+#ifdef _WIN32
+ const bool lock_link_created=CreateSymbolicLinkW(lock_link.c_str(),lock_target.c_str(),
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)!=0;
+#else
+ std::error_code lock_link_error;
+ std::filesystem::create_symlink(lock_target,lock_link,lock_link_error);
+ const bool lock_link_created=!lock_link_error;
+#endif
+ check(lock_link_created,"create coordination lock symlink fixture");
+ if(lock_link_created) {
+  bool rejected=false;
+  try { FileRegionHandoffJournalCoordinationLock unsafe_lock(lock_link); }
+  catch(const std::exception&) { rejected=true; }
+  check(rejected,"reject coordination lock symlink/reparse point");
+ }
  std::error_code journal_link_cleanup_error;
  std::filesystem::remove_all(journal_link_root,journal_link_cleanup_error);
  check(!journal_link_cleanup_error,"remove journal symlink fixture");
