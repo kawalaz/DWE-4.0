@@ -461,6 +461,7 @@ int main(){
   FileRegionHandoffJournalCheckpointStore generation_checkpoints(generation_root/"checkpoints");
   FileRegionHandoffJournalLogSegmentStore generation_segments(generation_root/"segments");
   FileRegionHandoffJournalManifestStore generation_manifests(generation_root/"manifests");
+  FileRegionHandoffJournalCoordinationLock generation_lock(generation_root/"journal.lock");
   auto generation_checkpoint=checkpoint;generation_checkpoint.generation=31;
   auto generation_segment=segment;generation_segment.generation=41;
   generation_segment.base_sequence=generation_checkpoint.last_global_sequence;
@@ -482,8 +483,15 @@ int main(){
    check(generation_manifests.publish(broken)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
    RegionHandoffJournal recovered_generation;
+   check(FileRegionHandoffJournalGenerationRecovery::recover(
+          recovered_generation,generation_manifests,generation_checkpoints,generation_segments,
+          generation_lock)==RegionHandoffJournalGenerationRecoveryResult::LockNotHeld,
+         "refuse generation recovery without the journal-wide coordination lock");
+   check(generation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+         "acquire journal-wide lock before generation recovery");
    const auto result=FileRegionHandoffJournalGenerationRecovery::recover(
-    recovered_generation,generation_manifests,generation_checkpoints,generation_segments);
+    recovered_generation,generation_manifests,generation_checkpoints,generation_segments,
+    generation_lock);
    check(result==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
          !recovered_generation.recovery_required()&&
          recovered_generation.next_sequence()==generation_checkpoint.last_global_sequence+2&&
@@ -497,7 +505,7 @@ int main(){
    check(generation_manifests.publish(broken_again)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with invalid checkpoint digest");
    const auto failed=FileRegionHandoffJournalGenerationRecovery::recover(
-    sentinel,generation_manifests,generation_checkpoints,generation_segments);
+    sentinel,generation_manifests,generation_checkpoints,generation_segments,generation_lock);
    check(failed==RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
          sentinel.transfer_count()==1&&sentinel.latest(9900,{7},{10},{20},12).has_value()&&
          !sentinel.recovery_required(),
@@ -513,6 +521,7 @@ int main(){
   FileRegionHandoffJournalCheckpointStore cps(corrupt_generation_root/"checkpoints");
   FileRegionHandoffJournalLogSegmentStore logs(corrupt_generation_root/"segments");
   FileRegionHandoffJournalManifestStore mfs(corrupt_generation_root/"manifests");
+  FileRegionHandoffJournalCoordinationLock corrupt_generation_lock(corrupt_generation_root/"journal.lock");
   auto cp1=checkpoint;cp1.generation=51;
   auto log1=segment;log1.generation=61;log1.base_sequence=cp1.last_global_sequence;
   log1.records.front().sequence=log1.base_sequence+1;
@@ -548,8 +557,10 @@ int main(){
     corrupt.write(damage,sizeof(damage));
    }
    RegionHandoffJournal recovered;
+   check(corrupt_generation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+         "acquire lock before corrupt-generation fallback recovery");
    const auto fallback=FileRegionHandoffJournalGenerationRecovery::recover(
-    recovered,mfs,cps,logs);
+    recovered,mfs,cps,logs,corrupt_generation_lock);
    check(fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
          recovered.next_sequence()==cp1.last_global_sequence+2&&
          recovered.latest(9002,{7},{10},{20},12).has_value(),

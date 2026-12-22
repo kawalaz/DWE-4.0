@@ -2,13 +2,14 @@
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
+#include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
 namespace dwe::world {
 enum class RegionHandoffJournalGenerationRecoveryResult : std::uint8_t {
- RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration
+ RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration, LockNotHeld
 };
 namespace region_handoff_generation_recovery_detail {
 class SegmentSuffixStore final : public IRegionHandoffJournalStore {
@@ -40,7 +41,10 @@ public:
   RegionHandoffJournal& journal,
   const FileRegionHandoffJournalManifestStore& manifests,
   const FileRegionHandoffJournalCheckpointStore& checkpoints,
-  const FileRegionHandoffJournalLogSegmentStore& segments) {
+  const FileRegionHandoffJournalLogSegmentStore& segments,
+  const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+  if(!coordination_lock.owns_lock())
+   return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
   std::vector<RegionHandoffJournalManifest> candidates;
   if(!manifests.load_candidates(candidates))
    return RegionHandoffJournalGenerationRecoveryResult::NoManifest;

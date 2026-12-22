@@ -2429,3 +2429,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Added `lock()` alongside non-blocking `try_lock_result()`. The blocking operation waits for exclusive ownership on POSIX/Windows and reports `IoError` if the OS lock operation fails; repeated acquisition by the same object reports `AlreadyOwned`.
 - Retained non-blocking acquisition for callers that need explicit back-pressure through `Busy`. Both APIs share the same ownership state and RAII release behavior.
 - Added tests for blocking acquisition and repeated acquisition. The lock remains an opt-in primitive; transaction entry points still need to hold it across the full recovery/append/manifest sequence. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Enforce coordination lock for manifest-driven handoff recovery (2026-12-22)
+- Changed the manifest-driven generation recovery API to require a `FileRegionHandoffJournalCoordinationLock` reference and return `LockNotHeld` without inspecting or publishing a generation when the caller does not own the lock.
+- Updated recovery integration tests to verify the unlocked rejection, successful recovery while holding the lock, previous-generation fallback and unchanged live state when no generation is recoverable.
+- This enforces the journal-wide lock at the generation-recovery boundary only. It does not yet serialize every append, checkpoint capture, segment publication or manifest publication entry point; callers must keep the same lock held across the full transaction. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
