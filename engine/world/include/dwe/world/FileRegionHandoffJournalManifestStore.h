@@ -2,6 +2,7 @@
 
 #include "dwe/world/RegionHandoffJournalManifest.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
+#include "dwe/world/FileRegionHandoffJournalLoadResult.h"
 
 #include <algorithm>
 #include <atomic>
@@ -62,32 +63,23 @@ public:
         const auto active = active_path();
         const auto previous = previous_path();
         std::vector<std::uint8_t> current;
-        const bool active_exists = path_exists(active);
-        if (active_exists) {
-            bool active_corrupt = false;
-            if (!read_bytes(active, current)) {
-                // read_bytes deliberately accepts only the fixed manifest size.
-                // A different on-disk size is corruption, not an I/O failure.
-                std::error_code size_error;
-                const auto active_size = std::filesystem::file_size(active, size_error);
-                if (size_error || active_size == 64)
-                    return RegionHandoffJournalManifestStoreResult::Indeterminate;
-                active_corrupt = true;
-            }
+        const auto active_result = read_bytes(active, current);
+        if (active_result == FileRegionHandoffJournalLoadResult::IoError)
+            return RegionHandoffJournalManifestStoreResult::Indeterminate;
+        if (active_result == FileRegionHandoffJournalLoadResult::Loaded) {
             RegionHandoffJournalManifest decoded;
-            if (active_corrupt || !RegionHandoffJournalManifestCodec::decode(current, decoded)) {
-                // Do not copy corrupt active bytes over the last known-good
-                // previous manifest. Validate that fallback and advance beyond it.
-                if (path_exists(previous)) {
-                    std::vector<std::uint8_t> previous_bytes;
-                    if (!read_bytes(previous, previous_bytes))
-                        return RegionHandoffJournalManifestStoreResult::Indeterminate;
-                    RegionHandoffJournalManifest previous_decoded;
-                    if (!RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
-                        return RegionHandoffJournalManifestStoreResult::InvalidManifest;
-                    if (manifest.generation <= previous_decoded.generation)
-                        return RegionHandoffJournalManifestStoreResult::StaleGeneration;
-                }
+            if (!RegionHandoffJournalManifestCodec::decode(current, decoded)) {
+                std::vector<std::uint8_t> previous_bytes;
+                const auto previous_result = read_bytes(previous, previous_bytes);
+                if (previous_result == FileRegionHandoffJournalLoadResult::IoError ||
+                    previous_result == FileRegionHandoffJournalLoadResult::Missing)
+                    return RegionHandoffJournalManifestStoreResult::Indeterminate;
+                RegionHandoffJournalManifest previous_decoded;
+                if (previous_result != FileRegionHandoffJournalLoadResult::Loaded ||
+                    !RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                    return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+                if (manifest.generation <= previous_decoded.generation)
+                    return RegionHandoffJournalManifestStoreResult::StaleGeneration;
                 const auto repaired = atomic_replace(active, *encoded);
                 if (repaired == WriteResult::Durable)
                     return RegionHandoffJournalManifestStoreResult::Durable;
@@ -99,12 +91,29 @@ public:
                 return RegionHandoffJournalManifestStoreResult::AlreadyCurrent;
             if (manifest.generation <= decoded.generation)
                 return RegionHandoffJournalManifestStoreResult::StaleGeneration;
-
             const auto backup = atomic_replace(previous, current);
             if (backup != WriteResult::Durable)
                 return backup == WriteResult::IoError
                     ? RegionHandoffJournalManifestStoreResult::IoError
                     : RegionHandoffJournalManifestStoreResult::Indeterminate;
+        } else if (active_result == FileRegionHandoffJournalLoadResult::InvalidData) {
+            std::vector<std::uint8_t> previous_bytes;
+            const auto previous_result = read_bytes(previous, previous_bytes);
+            if (previous_result == FileRegionHandoffJournalLoadResult::IoError ||
+                previous_result == FileRegionHandoffJournalLoadResult::Missing)
+                return RegionHandoffJournalManifestStoreResult::Indeterminate;
+            RegionHandoffJournalManifest previous_decoded;
+            if (previous_result != FileRegionHandoffJournalLoadResult::Loaded ||
+                !RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+            if (manifest.generation <= previous_decoded.generation)
+                return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+            const auto repaired = atomic_replace(active, *encoded);
+            if (repaired == WriteResult::Durable)
+                return RegionHandoffJournalManifestStoreResult::Durable;
+            return repaired == WriteResult::IoError
+                ? RegionHandoffJournalManifestStoreResult::IoError
+                : RegionHandoffJournalManifestStoreResult::Indeterminate;
         }
 
         const auto result = atomic_replace(active, *encoded);
@@ -116,19 +125,38 @@ public:
     }
 
     // Returns valid candidates in recovery order: active first, previous second.
-    // A corrupt active file does not prevent the previous candidate being returned.
-    bool load_candidates(std::vector<RegionHandoffJournalManifest>& out) const {
+    // Verifiably invalid candidates are skipped; an I/O error is never treated as corruption.
+    FileRegionHandoffJournalLoadResult load_candidates_result(
+        std::vector<RegionHandoffJournalManifest>& out) const {
         std::lock_guard lock(mutex_);
-        out.clear();
+        std::vector<RegionHandoffJournalManifest> candidates;
+        bool saw_invalid = false;
         for (const auto& path : {active_path(), previous_path()}) {
-            if (!path_exists(path)) continue;
             std::vector<std::uint8_t> bytes;
-            if (!read_bytes(path, bytes)) continue;
+            const auto read_result = read_bytes(path, bytes);
+            if (read_result == FileRegionHandoffJournalLoadResult::Missing) continue;
+            if (read_result == FileRegionHandoffJournalLoadResult::IoError) {
+                out.clear();
+                return FileRegionHandoffJournalLoadResult::IoError;
+            }
+            if (read_result == FileRegionHandoffJournalLoadResult::InvalidData) {
+                saw_invalid = true;
+                continue;
+            }
             RegionHandoffJournalManifest decoded;
             if (RegionHandoffJournalManifestCodec::decode(bytes, decoded))
-                out.push_back(decoded);
+                candidates.push_back(decoded);
+            else
+                saw_invalid = true;
         }
-        return !out.empty();
+        out = std::move(candidates);
+        if (!out.empty()) return FileRegionHandoffJournalLoadResult::Loaded;
+        return saw_invalid ? FileRegionHandoffJournalLoadResult::InvalidData
+                           : FileRegionHandoffJournalLoadResult::Missing;
+    }
+
+    bool load_candidates(std::vector<RegionHandoffJournalManifest>& out) const {
+        return load_candidates_result(out) == FileRegionHandoffJournalLoadResult::Loaded;
     }
 
 private:
@@ -137,45 +165,57 @@ private:
     std::filesystem::path active_path() const { return directory_ / "manifest.active.dwhm"; }
     std::filesystem::path previous_path() const { return directory_ / "manifest.previous.dwhm"; }
 
-    bool path_exists(const std::filesystem::path& path) const {
-        std::error_code ec;
-        const bool exists = std::filesystem::exists(path, ec);
-        return exists || static_cast<bool>(ec);
-    }
-
-    bool read_bytes(const std::filesystem::path& path,
-                    std::vector<std::uint8_t>& out) const {
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(path, ec);
-        if (ec || size != 64) return false;
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    FileRegionHandoffJournalLoadResult read_bytes(
+        const std::filesystem::path& path, std::vector<std::uint8_t>& out) const {
+        std::error_code status_error;
+        const auto status = std::filesystem::status(path, status_error);
+        if (status_error) {
+            if (status_error == std::errc::no_such_file_or_directory)
+                return FileRegionHandoffJournalLoadResult::Missing;
+            return FileRegionHandoffJournalLoadResult::IoError;
+        }
+        if (!std::filesystem::exists(status))
+            return FileRegionHandoffJournalLoadResult::Missing;
+        if (!std::filesystem::is_regular_file(status))
+            return FileRegionHandoffJournalLoadResult::IoError;
+        std::error_code size_error;
+        const auto size = std::filesystem::file_size(path, size_error);
+        if (size_error) return FileRegionHandoffJournalLoadResult::IoError;
+        if (size != 64) return FileRegionHandoffJournalLoadResult::InvalidData;
+        std::vector<std::uint8_t> bytes(64);
 #ifdef _WIN32
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return false;
+        if (file == INVALID_HANDLE_VALUE) return FileRegionHandoffJournalLoadResult::IoError;
         LARGE_INTEGER actual{};
         bool ok = GetFileSizeEx(file, &actual) != 0 && actual.QuadPart == 64;
-        DWORD received = 0;
-        if (ok) ok = ReadFile(file, bytes.data(), 64, &received, nullptr) != 0 &&
-                     received == 64;
+        std::size_t offset = 0;
+        while (ok && offset < bytes.size()) {
+            DWORD received = 0;
+            if (!ReadFile(file, bytes.data() + offset,
+                          static_cast<DWORD>(bytes.size() - offset), &received, nullptr) ||
+                received == 0) { ok = false; break; }
+            offset += received;
+        }
         if (!CloseHandle(file)) ok = false;
-        if (!ok) return false;
+        if (!ok) return FileRegionHandoffJournalLoadResult::IoError;
 #else
         const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return false;
+        if (fd < 0) return FileRegionHandoffJournalLoadResult::IoError;
+        struct stat actual{};
+        bool ok = ::fstat(fd, &actual) == 0 && actual.st_size == 64;
         std::size_t offset = 0;
-        bool ok = true;
-        while (offset < bytes.size()) {
+        while (ok && offset < bytes.size()) {
             const auto count = ::read(fd, bytes.data() + offset, bytes.size() - offset);
             if (count < 0 && errno == EINTR) continue;
             if (count <= 0) { ok = false; break; }
             offset += static_cast<std::size_t>(count);
         }
         if (::close(fd) != 0) ok = false;
-        if (!ok) return false;
+        if (!ok) return FileRegionHandoffJournalLoadResult::IoError;
 #endif
         out = std::move(bytes);
-        return true;
+        return FileRegionHandoffJournalLoadResult::Loaded;
     }
 
     std::filesystem::path temporary_path() const {
@@ -217,7 +257,7 @@ private:
             return WriteResult::Indeterminate;
         }
         std::vector<std::uint8_t> verified;
-        if (!read_bytes(temporary, verified) || verified != bytes) {
+        if (read_bytes(temporary, verified) != FileRegionHandoffJournalLoadResult::Loaded || verified != bytes) {
             std::error_code ignored;
             std::filesystem::remove(temporary, ignored);
             return WriteResult::Indeterminate;
@@ -254,7 +294,7 @@ private:
             return WriteResult::Indeterminate;
         }
         std::vector<std::uint8_t> verified;
-        if (!read_bytes(temporary, verified) || verified != bytes) {
+        if (read_bytes(temporary, verified) != FileRegionHandoffJournalLoadResult::Loaded || verified != bytes) {
             ::unlink(temporary.c_str());
             return WriteResult::Indeterminate;
         }

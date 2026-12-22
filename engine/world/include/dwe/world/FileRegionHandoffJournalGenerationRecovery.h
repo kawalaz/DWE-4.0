@@ -48,7 +48,10 @@ public:
   if(!coordination_lock.owns_lock())
    return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
   std::vector<RegionHandoffJournalManifest> candidates;
-  if(!manifests.load_candidates(candidates))
+  const auto manifest_result=manifests.load_candidates_result(candidates);
+  if(manifest_result==FileRegionHandoffJournalLoadResult::IoError)
+   return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+  if(manifest_result!=FileRegionHandoffJournalLoadResult::Loaded)
    return RegionHandoffJournalGenerationRecoveryResult::NoManifest;
   for(std::size_t index=0;index<candidates.size();++index) {
    const auto& manifest=candidates[index];

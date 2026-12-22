@@ -724,6 +724,36 @@ int main(){
    auto broken=good;broken.generation=2;broken.log_generation=42;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
+   // A present but unreadable active manifest must stop recovery rather than
+   // being silently skipped in favor of the previous committed generation.
+   const auto active_manifest_path=generation_root/"manifests"/"manifest.active.dwhm";
+   const auto broken_manifest_bytes=RegionHandoffJournalManifestCodec::encode(broken);
+   std::error_code manifest_io_error;
+   std::filesystem::remove(active_manifest_path,manifest_io_error);
+   manifest_io_error.clear();
+   std::filesystem::create_directory(active_manifest_path,manifest_io_error);
+   check(!manifest_io_error,"replace active manifest with unreadable directory fixture");
+   if(!manifest_io_error){
+    RegionHandoffJournal io_manifest_sentinel;
+    MemoryStore io_manifest_store;
+    auto io_manifest_record=r;io_manifest_record.transfer_id=9901;
+    check(io_manifest_sentinel.append(io_manifest_store,io_manifest_record),
+          "seed journal before ambiguous manifest read");
+    const auto io_manifest_result=FileRegionHandoffJournalGenerationRecovery::recover(
+     io_manifest_sentinel,generation_manifests,generation_checkpoints,generation_segments,
+     generation_lock);
+    check(io_manifest_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+          io_manifest_sentinel.transfer_count()==1&&
+          io_manifest_sentinel.latest(9901,{7},{10},{20},12).has_value(),
+          "do not fall back when active manifest read fails with I/O error");
+    std::filesystem::remove_all(active_manifest_path,manifest_io_error);
+    manifest_io_error.clear();
+    if(broken_manifest_bytes){
+     std::ofstream restore(active_manifest_path,std::ios::binary|std::ios::trunc);
+     restore.write(reinterpret_cast<const char*>(broken_manifest_bytes->data()),
+                   static_cast<std::streamsize>(broken_manifest_bytes->size()));
+    }
+   }
    RegionHandoffJournal recovered_generation;
    generation_lock.unlock();
    check(FileRegionHandoffJournalGenerationRecovery::recover(

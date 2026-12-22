@@ -2545,3 +2545,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Generation recovery now treats missing or verifiably invalid candidate data as eligible for previous-generation fallback, but returns Indeterminate on filesystem/read I/O errors instead of silently rolling back while the active generation may still be valid.
 - Added recovery integration tests using existing directory paths as unreadable checkpoint and segment fixtures. Both cases verify Indeterminate and preserve the caller's live journal unchanged; existing truncated/corrupt data fallback tests remain in place.
 - Manifest candidate reads still use their earlier boolean interface and are a separate hardening follow-up. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Fail closed on ambiguous handoff manifest reads (2026-12-22)
+- Extended the shared typed file-read result to manifest candidate loading: missing manifests, invalid/truncated bytes, and filesystem/read I/O errors are now distinct.
+- Recovery skips only verifiably invalid candidates and falls back to the previous manifest when appropriate. If either candidate cannot be inspected due to an I/O error, recovery returns Indeterminate and leaves the live journal unchanged.
+- Manifest publication and temporary-file verification now use the same classification, preventing an unreadable active/previous manifest from being mistaken for corrupt data during repair.
+- Added a generation-recovery integration test with an active manifest path that is present but unreadable; it verifies Indeterminate and unchanged live state rather than falling back.
+- Existing bool load_candidates API remains as a compatibility wrapper. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
