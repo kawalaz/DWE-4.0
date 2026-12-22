@@ -152,6 +152,7 @@ int run_server(const char* ca, const char* cert, const char* key,
     }
 
     std::vector<std::pair<ServerID, dwe::core::SessionId>> original_sessions;
+    std::vector<std::pair<ServerID, dwe::core::SessionId>> observed_authenticated_sessions;
     std::vector<std::pair<ServerID, dwe::core::SessionId>> replacement_sessions;
     std::vector<dwe::core::SessionId> retirement_started_sessions;
     std::vector<dwe::core::SessionId> disconnected_original_sessions;
@@ -241,6 +242,7 @@ int run_server(const char* ca, const char* cert, const char* key,
             max_registry_size < expected_registry_size)) {
         for (const auto& event : service.drain_events(32)) {
             if (event.kind == ControlPlaneServiceEventKind::PeerAuthenticated) {
+                observed_authenticated_sessions.emplace_back(event.server, event.session);
                 if ((event.server != ServerID{11} && event.server != ServerID{12}) ||
                     event.session == 0) {
                     service.stop();
@@ -380,6 +382,9 @@ int run_server(const char* ca, const char* cert, const char* key,
         for (const auto session : received_ping_sessions) diagnostics << session << ',';
         diagnostics << " aborted_sessions=";
         for (const auto session : aborted_sessions) diagnostics << session << ',';
+        diagnostics << " authenticated_sessions=";
+        for (const auto& [server, session] : observed_authenticated_sessions)
+            diagnostics << server.value << ':' << session << ',';
         diagnostics << '\\n';
         std::cerr << diagnostics.str();
         // Windows child processes are launched without inherited stdio handles;

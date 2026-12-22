@@ -2453,3 +2453,9 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - Explicitly release the coordination lock after publishing both manifests and before asserting recovery rejects an unlocked caller; reacquire it before the successful recovery attempt.
 - The corrupt-generation fallback test checks existing ownership instead of making a duplicate acquisition.
 - Test-only correction; production behavior unchanged. Exact-SHA CI is required.
+
+
+### Diagnose repeated inbound mTLS reconnect on Windows (2026-12-22)
+- The Windows OpenSSL integration run showed the repeated-abort target recorded two inbound pings/aborts but only one replacement authentication, while the client-side repeated-reconnect test completed.
+- Added server-side authenticated-session sequence to the child-process diagnostic file so the next exact-SHA run distinguishes a missing third handshake from a missing third application frame.
+- Diagnostic-only test instrumentation; no production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
