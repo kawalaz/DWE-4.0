@@ -2504,3 +2504,9 @@ When a caller supplies and owns the journal-wide coordination lock, `RegionHando
 
 ### Durable generation publication transaction (2026-12-22)
 Added a generation publisher that requires the journal-wide lock, validates the checkpoint/segment base relationship, durably publishes immutable checkpoint and log-segment files first, and publishes the manifest last as the single recovery-visible commit point. Failed pre-commit publication leaves only unreferenced immutable files; recovery continues to use the previous manifest. Repeated publication of the same committed generation is idempotent. The host remains responsible for capturing a consistent checkpoint/segment while appends are quiesced under the same lock.
+
+
+### Repair a corrupt active handoff manifest without losing fallback (2026-12-22)
+- Manifest publication can now recover from a decodable-file corruption in `manifest.active.dwhm`: it validates the existing previous manifest, requires the replacement generation to be newer, and atomically replaces only the active file.
+- The corrupt active bytes are never copied over the last known-good previous manifest. An unreadable previous file returns Indeterminate; a present but invalid previous manifest fails closed. Normal valid-active rotation semantics are unchanged.
+- Added regression coverage proving a corrupt active manifest can be replaced while the previous valid generation remains the fallback candidate. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

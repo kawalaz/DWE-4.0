@@ -531,6 +531,12 @@ int main(){
   check(manifest_store.load_candidates(candidates)&&candidates.size()==1&&
         candidates.front().generation==3,
         "fall back to valid previous manifest when active is corrupt");
+  auto repaired_manifest=next_manifest;repaired_manifest.generation=5;
+  check(manifest_store.publish(repaired_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+        "repair corrupt active manifest without overwriting the valid previous generation");
+  check(manifest_store.load_candidates(candidates)&&candidates.size()==2&&
+        candidates[0].generation==5&&candidates[1].generation==3,
+        "retain previous valid manifest after active manifest repair");
   auto invalid_manifest=next_manifest;invalid_manifest.generation=0;
   check(manifest_store.publish(invalid_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
         "reject invalid manifest before filesystem publication");

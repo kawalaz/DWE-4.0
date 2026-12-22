@@ -67,8 +67,26 @@ public:
             if (!read_bytes(active, current))
                 return RegionHandoffJournalManifestStoreResult::Indeterminate;
             RegionHandoffJournalManifest decoded;
-            if (!RegionHandoffJournalManifestCodec::decode(current, decoded))
-                return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+            if (!RegionHandoffJournalManifestCodec::decode(current, decoded)) {
+                // Do not copy corrupt active bytes over the last known-good
+                // previous manifest. Validate that fallback and advance beyond it.
+                if (path_exists(previous)) {
+                    std::vector<std::uint8_t> previous_bytes;
+                    if (!read_bytes(previous, previous_bytes))
+                        return RegionHandoffJournalManifestStoreResult::Indeterminate;
+                    RegionHandoffJournalManifest previous_decoded;
+                    if (!RegionHandoffJournalManifestCodec::decode(previous_bytes, previous_decoded))
+                        return RegionHandoffJournalManifestStoreResult::InvalidManifest;
+                    if (manifest.generation <= previous_decoded.generation)
+                        return RegionHandoffJournalManifestStoreResult::StaleGeneration;
+                }
+                const auto repaired = atomic_replace(active, *encoded);
+                if (repaired == WriteResult::Durable)
+                    return RegionHandoffJournalManifestStoreResult::Durable;
+                return repaired == WriteResult::IoError
+                    ? RegionHandoffJournalManifestStoreResult::IoError
+                    : RegionHandoffJournalManifestStoreResult::Indeterminate;
+            }
             if (current == *encoded)
                 return RegionHandoffJournalManifestStoreResult::AlreadyCurrent;
             if (manifest.generation <= decoded.generation)
