@@ -1128,11 +1128,11 @@ int main(){
         checkpoint_calls==1&&segment_calls==1&&manifest_calls==1,
         "ambiguous manifest outcome is propagated after immutable files are prepared");
 
-  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_c,log_c,2,cps,logs,mfs,fault_lock)==
+  check(FileRegionHandoffJournalGenerationPublisher::publish(cp_d,log_d,3,cps,logs,mfs,fault_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,
-        "retry commits manifest after immutable files already exist");
-  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==2,
-        "successful retry advances active manifest");
+        "retry commits the exact transaction after an indeterminate pre-commit manifest result");
+  check(mfs.load_candidates(candidates)&&candidates.size()==2&&candidates.front().generation==3,
+        "successful exact retry advances active manifest");
   RegionHandoffJournal recovered_after_retry;
   check(FileRegionHandoffJournalGenerationRecovery::recover(
          recovered_after_retry,mfs,cps,logs,fault_lock)==

@@ -2704,3 +2704,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The checkpoint case verifies later stages are not attempted, then an exact retry accepts the identical immutable checkpoint and completes publication.
 - The segment case verifies the active manifest remains unchanged after the ambiguous segment result, then an exact retry accepts the existing immutable segment and commits the new manifest. Recovery is checked after both successful retries.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct exact-transaction retry after pre-commit manifest uncertainty (2026-12-22)
+- Corrected the generation-publisher test so the retry after an injected pre-commit manifest `Indeterminate` republishes the same checkpoint, log segment, and manifest generation that produced the ambiguous result.
+- The previous assertion accidentally retried an earlier, unrelated failed manifest transaction, leaving the ambiguous transaction untested. The corrected test proves its already-published immutable files can be reused and its exact manifest transaction committed.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
