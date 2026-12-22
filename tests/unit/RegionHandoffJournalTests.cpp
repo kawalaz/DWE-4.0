@@ -172,15 +172,15 @@ int main(){
 
  // Restore from a validated checkpoint and replay only its contiguous suffix.
  MemoryStore suffix_store;
- auto suffix_record=active;suffix_record.sequence=checkpoint.last_global_sequence+1;
- suffix_record.event=RegionHandoffJournalEvent::ReconciliationRequired;
+ auto suffix_record=r;suffix_record.sequence=checkpoint.last_global_sequence+1;
+ suffix_record.transfer_id=9002;suffix_record.event=RegionHandoffJournalEvent::Begun;
  auto suffix_bytes=RegionHandoffJournalCodec::encode(suffix_record);
  if(suffix_bytes)suffix_store.records.push_back(*suffix_bytes);
  RegionHandoffJournal checkpoint_recovery;
  auto suffix_latest_expected=checkpoint_recovery.recover_from_checkpoint(checkpoint,suffix_store);
- auto suffix_latest=suffix_latest_expected?checkpoint_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ auto suffix_latest=suffix_latest_expected?checkpoint_recovery.latest(9002,{7},{10},{20},12):std::nullopt;
  check(suffix_bytes&&suffix_latest_expected&&checkpoint_recovery.next_sequence()==checkpoint.last_global_sequence+2&&
-       suffix_latest&&suffix_latest->event==RegionHandoffJournalEvent::ReconciliationRequired,
+       suffix_latest&&suffix_latest->event==RegionHandoffJournalEvent::Begun,
        "recover checkpoint state and replay contiguous suffix");
  MemoryStore empty_suffix;
  RegionHandoffJournal checkpoint_only_recovery;
