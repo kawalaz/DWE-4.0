@@ -2360,3 +2360,10 @@ Tests cover accepted current-epoch callback, epoch mismatch, migration staging, 
 - The checkpoint must preserve one latest record and transfer-ID tombstone for every transfer, because current recovery rejects transfer-ID reuse even after terminal states. Compaction may discard historical transitions, not identity history.
 - Defined the manifest as the rotation commit point, a fail-closed recovery order, v1 migration/rollback constraints, and required crash/fault-injection coverage.
 - No checkpoint code, truncation, log rotation, migration, or cleanup was introduced. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.
+
+
+### Add owner-thread checkpoint capture for region handoff journal (2026-12-22)
+- Added RegionHandoffJournal::create_checkpoint(generation) to capture the current trusted journal state and its exact last global sequence without requiring callers to assemble latest_records() and sequence metadata independently.
+- Capture refuses generation zero and any journal whose recovery state is blocked. The result is validated through the checkpoint codec and retains every transfer identity, including terminal tombstones.
+- The API is explicitly owner-thread-only: callers must quiesce appends while capturing; it does not add synchronization or publish a durable checkpoint file. Durable generations, manifest publication, and rotation remain deferred under ADR-0008.
+- Added tests for empty capture, normal capture consistency, invalid generation, and refusal after failed recovery. No local build/test was run; exact-head CI is required. No PR/merge; master remains untouched.

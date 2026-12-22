@@ -105,6 +105,14 @@ int main(){
  const auto prefix_ok=prefix_recovery.recover(interrupted_prefix);
  const auto prefix_latest=prefix_recovery.latest(9001,{7},{10},{20},12);
  check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
+ // Checkpoint capture is available only from a trusted journal state.
+ RegionHandoffJournal empty_journal;
+ auto captured_empty=empty_journal.create_checkpoint(1);
+ check(captured_empty&&captured_empty->last_global_sequence==0&&
+       captured_empty->latest_records.empty(),"capture empty journal checkpoint");
+ check(!empty_journal.create_checkpoint(0),"reject zero checkpoint generation at capture");
+ check(!bad.create_checkpoint(2),"refuse checkpoint capture while recovery is required");
+
  // Checkpoint codec round-trips the latest state while retaining terminal ID tombstones.
  RegionHandoffJournalCheckpoint empty_checkpoint{1,0,{}};
  auto empty_checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(empty_checkpoint);
@@ -112,10 +120,12 @@ int main(){
  check(empty_checkpoint_bytes&&RegionHandoffJournalCheckpointCodec::decode(*empty_checkpoint_bytes,empty_checkpoint_decoded)&&
        empty_checkpoint_decoded.generation==1&&empty_checkpoint_decoded.last_global_sequence==0&&
        empty_checkpoint_decoded.latest_records.empty(),"round-trip empty checkpoint");
- RegionHandoffJournalCheckpoint checkpoint;
- checkpoint.generation=7;
- checkpoint.last_global_sequence=journal.next_sequence()-1;
- checkpoint.latest_records=journal.latest_records();
+ auto captured_checkpoint=journal.create_checkpoint(7);
+ check(captured_checkpoint&&captured_checkpoint->last_global_sequence==journal.next_sequence()-1&&
+       captured_checkpoint->latest_records.size()==journal.transfer_count(),
+       "capture consistent checkpoint from journal state");
+ RegionHandoffJournalCheckpoint checkpoint=captured_checkpoint
+     ? *captured_checkpoint : RegionHandoffJournalCheckpoint{};
  auto checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
  RegionHandoffJournalCheckpoint checkpoint_decoded;
  check(checkpoint_bytes&&RegionHandoffJournalCheckpointCodec::decode(*checkpoint_bytes,checkpoint_decoded)&&

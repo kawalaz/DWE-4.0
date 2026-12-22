@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Accepted; checkpoint codec and suffix recovery implemented, durable generations and rotation deferred
+- **Status:** Accepted; checkpoint capture API, codec and suffix recovery implemented, durable generations and rotation deferred
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 

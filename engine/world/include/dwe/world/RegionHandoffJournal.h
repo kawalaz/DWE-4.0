@@ -338,6 +338,18 @@ public:
     for (const auto& [key, record] : latest_) { (void)key; records.push_back(record); }
     return records;
  }
+ // Capture a checkpoint on the journal's owner thread, with appends quiesced.
+ // The returned state retains every transfer identity, including terminal tombstones.
+ std::optional<RegionHandoffJournalCheckpoint> create_checkpoint(
+     std::uint64_t generation) const {
+    if (recovery_required_ || generation == 0 || next_ == 0) return std::nullopt;
+    RegionHandoffJournalCheckpoint checkpoint;
+    checkpoint.generation = generation;
+    checkpoint.last_global_sequence = next_ - 1;
+    checkpoint.latest_records = latest_records();
+    if (!RegionHandoffJournalCheckpointCodec::validate(checkpoint)) return std::nullopt;
+    return checkpoint;
+ }
  std::uint64_t next_sequence()const noexcept{return next_;}
  bool recovery_required()const noexcept{return recovery_required_;}
  RegionHandoffJournalRecoveryIssue recovery_issue()const noexcept{return recovery_issue_;}
