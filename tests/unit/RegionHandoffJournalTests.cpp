@@ -298,8 +298,8 @@ int main(){
         "reject corrupt checkpoint without changing caller output");
  }
  {
-  FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,39);
-  check(bounded_store.publish(empty_checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
+  FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,40);
+  check(bounded_store.publish(checkpoint)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "enforce checkpoint store maximum byte size");
  }
  std::error_code checkpoint_cleanup_error;
