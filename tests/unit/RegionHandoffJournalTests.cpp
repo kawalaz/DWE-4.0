@@ -334,6 +334,7 @@ int main(){
  check(prefix_ok&&prefix_latest&&prefix_latest->event==RegionHandoffJournalEvent::SnapshotStaged&&prefix_recovery.next_sequence()==3,"accept valid interrupted prefix and preserve next append sequence");
  // Checkpoint capture requires the journal-wide lock and a trusted state.
  RegionHandoffJournal empty_journal;
+ MemoryStore empty_checkpoint_store;
  const auto checkpoint_capture_lock_path=std::filesystem::temp_directory_path()/
   ("dwe-handoff-checkpoint-capture-"+std::to_string(
    std::chrono::steady_clock::now().time_since_epoch().count())+".lock");
@@ -344,7 +345,7 @@ int main(){
         "refuse checkpoint capture without journal-wide lock ownership");
   check(checkpoint_capture_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
         "acquire journal-wide lock for checkpoint capture");
-  captured_empty=empty_journal.create_checkpoint(1,checkpoint_capture_lock);
+  captured_empty=empty_journal.create_checkpoint(1,empty_checkpoint_store,checkpoint_capture_lock);
   check(captured_empty&&captured_empty->last_global_sequence==0&&
         captured_empty->latest_records.empty(),"capture empty journal checkpoint while locked");
   check(!empty_journal.create_checkpoint(0,empty_checkpoint_store,checkpoint_capture_lock),
