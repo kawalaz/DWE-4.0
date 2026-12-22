@@ -2586,3 +2586,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Windows checkpoint, log-segment and manifest readers now open with `FILE_FLAG_OPEN_REPARSE_POINT`, then validate the opened handle with `GetFileType`, `FileAttributeTagInfo` and `FileStandardInfo` before reading.
 - Reparse points and directory handles are rejected on the opened object itself, closing the gap where a path could be swapped to a reparse point after `symlink_status` but before `CreateFileW`.
 - Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Correct sequence in journal symlink append fixture (2026-12-22)
+- CI for commit `6ec87c1c05d36a8eea153208706f78bf8bd79b6a` exposed that the journal symlink append test attempted to encode a record with the default sequence value of zero.
+- The journal codec correctly rejects sequence-zero records before the file store is called, so the assertion did not actually exercise symlink rejection. The fixture now sets sequence 1 before encoding, allowing the test to reach the append adapter and verify its `NotWritten` result.
+- Production symlink/reparse-point handling is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

@@ -80,7 +80,7 @@ int main(){
   FileRegionHandoffJournalCoordinationLock linked_lock(journal_link_root/"journal.lock");
   check(linked_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,"acquire linked journal coordination lock");
   RegionHandoffJournalRecord linked_record;
-  linked_record.transfer_id=9002;linked_record.region={7};linked_record.source={10};
+  linked_record.sequence=1;linked_record.transfer_id=9002;linked_record.region={7};linked_record.source={10};
   linked_record.target={20};linked_record.source_epoch=12;
   const auto linked_bytes=RegionHandoffJournalCodec::encode(linked_record);
   check(linked_bytes&&linked_store.append_and_flush(*linked_bytes,&linked_lock)==RegionHandoffJournalAppendResult::NotWritten,
