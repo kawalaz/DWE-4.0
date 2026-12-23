@@ -1477,6 +1477,27 @@ int main(){
     RegionHandoffJournalLogSegmentCodec::digest(*log2_bytes)};
    check(mfs.publish(active_manifest,corrupt_generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with initially valid checkpoint");
+   // A corrupt previous manifest must not prevent recovery from a valid active generation.
+   const auto previous_manifest_path=corrupt_generation_root/"manifests"/"manifest.previous.dwhm";
+   const auto previous_manifest_bytes=RegionHandoffJournalManifestCodec::encode(previous_manifest);
+   check(previous_manifest_bytes.has_value(),"encode previous manifest for corruption fallback regression");
+   {
+    std::ofstream corrupt_previous(previous_manifest_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','M'};
+    corrupt_previous.write(damage,sizeof(damage));
+   }
+   RegionHandoffJournal recovered_with_corrupt_previous;
+   const auto active_with_corrupt_previous=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered_with_corrupt_previous,mfs,cps,logs,corrupt_generation_lock);
+   check(active_with_corrupt_previous==FileRegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+         recovered_with_corrupt_previous.next_sequence()==cp2.last_global_sequence+2&&
+         recovered_with_corrupt_previous.latest(9002,{7},{10},{20},12).has_value(),
+         "recover valid active generation when previous manifest is corrupt");
+   if(previous_manifest_bytes){
+    std::ofstream restore_previous(previous_manifest_path,std::ios::binary|std::ios::trunc);
+    restore_previous.write(reinterpret_cast<const char*>(previous_manifest_bytes->data()),
+                           static_cast<std::streamsize>(previous_manifest_bytes->size()));
+   }
    const auto active_checkpoint_path=corrupt_generation_root/"checkpoints"/"checkpoint-52.dwhc";
    // An existing but unreadable active file is not proof of corruption. Do not
    // roll back to the previous generation when the read outcome is ambiguous.

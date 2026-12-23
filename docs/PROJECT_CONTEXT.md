@@ -2752,3 +2752,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify corrupt active manifest fallback (2026-12-23)
 - Added a recovery regression for a present but structurally corrupt active manifest. Recovery must skip verifiably invalid bytes and load the previous complete generation; this is distinct from an ambiguous I/O failure, which remains fail-closed as Indeterminate.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Verify corrupt previous manifest handling (2026-12-23)
+- Added a regression proving that a structurally corrupt previous manifest is skipped when the active manifest and its referenced generation are valid. Recovery must return RecoveredActive rather than treating the unusable fallback candidate as a reason to reject the active generation.
+- The test restores the previous manifest fixture before subsequent fallback tests. No local build/test was run; exact-SHA CI is required.
