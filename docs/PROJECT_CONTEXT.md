@@ -2914,3 +2914,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a checkpoint decoder failure-atomicity case where the outer checkpoint checksum is recomputed after corrupting an embedded journal record checksum.
 - This ensures the outer envelope passes integrity validation and the embedded record decoder is the failure source; the caller-owned checkpoint must remain unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve log-segment output on malformed header and embedded records (2026-12-23)
+- Extended DWHL segment decoder failure-atomicity coverage to invalid magic with a recomputed header checksum, zero generation with a recomputed header checksum, and an embedded record with an invalid event plus a recomputed record checksum.
+- Each malformed image reaches its intended structural or semantic validation path and must leave the complete caller-owned segment unchanged, verified by canonical re-encoding.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

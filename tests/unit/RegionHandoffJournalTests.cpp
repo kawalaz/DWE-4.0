@@ -729,6 +729,42 @@ int main(){
        RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
            RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
        "preserve caller log segment output when version validation fails");
+ auto malformed_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(malformed_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()){
+   malformed_segment[0]^=1;
+   const auto magic_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(malformed_segment.data(),24));
+   for(int i=0;i<8;++i)malformed_segment[24+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(magic_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalLogSegmentCodec::decode(malformed_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when magic validation fails");
+ malformed_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(malformed_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()){
+   for(std::size_t i=8;i<16;++i)malformed_segment[i]=0;
+   const auto generation_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(malformed_segment.data(),24));
+   for(int i=0;i<8;++i)malformed_segment[24+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(generation_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalLogSegmentCodec::decode(malformed_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when generation is zero");
+ malformed_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(malformed_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()+88){
+   malformed_segment[32+56]=0xff;
+   const auto record_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(malformed_segment.data()+32,80));
+   for(int i=0;i<8;++i)malformed_segment[32+80+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(record_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalLogSegmentCodec::decode(malformed_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when embedded record event is invalid");
  const auto segment_digest=segment_bytes
      ? RegionHandoffJournalLogSegmentCodec::digest(*segment_bytes) : 0;
  const auto segment_directory=std::filesystem::temp_directory_path()/
