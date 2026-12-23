@@ -3081,3 +3081,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a direct `recover_from_checkpoint` regression for two latest-record entries with the same transfer ID and identical immutable identity, but distinct record sequences.
 - Recovery must classify the duplicate checkpoint representation as InvalidCheckpoint before reading the suffix store and expose no partial state. This complements the conflicting-identity checkpoint case.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Recover durable abort-intent completion (2026-12-23)
+- Added an end-to-end journal regression for a transfer that stages a snapshot, persists AbortIntent, then persists terminal Aborted.
+- A fresh journal instance must recover the terminal tombstone, retain the staged snapshot sequence, restore the next global sequence, and clear the recovery-required flag.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

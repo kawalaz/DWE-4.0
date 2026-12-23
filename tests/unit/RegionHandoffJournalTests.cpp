@@ -322,6 +322,36 @@ int main(){
  auto aborted=r;aborted.event=RegionHandoffJournalEvent::Aborted;
  check(abort_journal.append(abort_store,aborted),"allow pre-fence abort without snapshot");
 
+ // Persist the abort decision before completing the terminal tombstone.
+ // Recovery must retain the snapshot identity and finish in the Aborted state.
+ MemoryStore abort_intent_store;
+ RegionHandoffJournal abort_intent_journal;
+ auto abort_begin=r;
+ check(abort_intent_journal.append(abort_intent_store,abort_begin),
+       "seed transfer before durable abort intent");
+ auto abort_snapshot=abort_begin;
+ abort_snapshot.event=RegionHandoffJournalEvent::SnapshotStaged;
+ abort_snapshot.snapshot_sequence=40;
+ check(abort_intent_journal.append(abort_intent_store,abort_snapshot),
+       "stage snapshot before abort intent");
+ auto durable_abort_intent=abort_snapshot;
+ durable_abort_intent.event=RegionHandoffJournalEvent::AbortIntent;
+ check(abort_intent_journal.append(abort_intent_store,durable_abort_intent),
+       "persist abort intent before terminal abort");
+ auto durable_aborted=durable_abort_intent;
+ durable_aborted.event=RegionHandoffJournalEvent::Aborted;
+ check(abort_intent_journal.append(abort_intent_store,durable_aborted),
+       "complete durable abort intent");
+ RegionHandoffJournal abort_intent_recovery;
+ const bool abort_intent_recovered=abort_intent_recovery.recover(abort_intent_store);
+ const auto recovered_aborted=abort_intent_recovered?
+     abort_intent_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ check(abort_intent_recovered&&!abort_intent_recovery.recovery_required()&&
+       abort_intent_recovery.next_sequence()==5&&abort_intent_recovery.transfer_count()==1&&
+       recovered_aborted&&recovered_aborted->event==RegionHandoffJournalEvent::Aborted&&
+       recovered_aborted->snapshot_sequence==40,
+       "recover completed abort intent as terminal tombstone while preserving staged snapshot");
+
  // The journal-wide lock excludes a second independent process handle.
  const auto coordination_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-coordination-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
