@@ -938,6 +938,40 @@ int main(){
        aborted_identity_recovery.recovery_required()&&aborted_identity_recovery.transfer_count()==0,
        "retain immutable transfer identity after aborted checkpoint tombstone");
 
+ // An in-flight AbortIntent also reserves the complete immutable identity.
+ // A later suffix record must not rebind the transfer while resolving the abort.
+ auto abort_identity_checkpoint=aborted_identity_checkpoint;
+ abort_identity_checkpoint.latest_records[0].event=RegionHandoffJournalEvent::AbortIntent;
+ abort_identity_checkpoint.latest_records[0].snapshot_sequence=40;
+ auto check_abort_intent_identity=[&](RegionHandoffJournalRecord changed,const char* message){
+  MemoryStore suffix;
+  changed.sequence=abort_identity_checkpoint.last_global_sequence+1;
+  changed.event=RegionHandoffJournalEvent::Aborted;
+  changed.snapshot_sequence=40;
+  const auto bytes=RegionHandoffJournalCodec::encode(changed);
+  if(bytes)suffix.records.push_back(*bytes);
+  RegionHandoffJournal recovery;
+  check(bytes&&!recovery.recover_from_checkpoint(abort_identity_checkpoint,suffix)&&
+        recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::TransferIdentityConflict&&
+        recovery.recovery_required()&&recovery.transfer_count()==0,message);
+ };
+ auto changed_abort_region=abort_identity_checkpoint.latest_records[0];
+ changed_abort_region.region={99};
+ check_abort_intent_identity(changed_abort_region,
+       "retain abort-intent region identity during suffix resolution");
+ auto changed_abort_source=abort_identity_checkpoint.latest_records[0];
+ changed_abort_source.source={11};
+ check_abort_intent_identity(changed_abort_source,
+       "retain abort-intent source identity during suffix resolution");
+ auto changed_abort_target=abort_identity_checkpoint.latest_records[0];
+ changed_abort_target.target={21};
+ check_abort_intent_identity(changed_abort_target,
+       "retain abort-intent target identity during suffix resolution");
+ auto changed_abort_epoch=abort_identity_checkpoint.latest_records[0];
+ changed_abort_epoch.source_epoch=13;
+ check_abort_intent_identity(changed_abort_epoch,
+       "retain abort-intent source epoch during suffix resolution");
+
  // The transfer identity tuple also includes source, target, and source epoch.
  // Each component remains reserved by an aborted checkpoint tombstone.
  auto check_aborted_identity_component=[&](RegionHandoffJournalRecord changed,const char* message){

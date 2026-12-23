@@ -3097,3 +3097,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a checkpoint-suffix recovery regression with two independent transfers at the durable `AbortIntent` milestone.
 - The contiguous suffix resolves one transfer to terminal `Aborted` and the other to `ReconciliationRequired`; recovery must preserve each snapshot sequence, both transfer identities, and the next global sequence without entering recovery-required state.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve immutable identity while resolving checkpointed abort intents (2026-12-23)
+- Added suffix-recovery regressions for a checkpointed `AbortIntent` followed by its terminal `Aborted` record.
+- Attempts to change region, source server, target server, or source epoch during that resolution must fail with `TransferIdentityConflict`, keep recovery required, and expose no partial state.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
