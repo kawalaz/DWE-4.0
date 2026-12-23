@@ -2855,3 +2855,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Tightened the publisher-level regression by corrupting the active manifest and replacing the previous manifest path with a directory. This forces publication through the fallback-read path and verifies that the previous-manifest I/O error is treated as ambiguous rather than as missing/corrupt data.
 - Publishing a newer generation must return `Indeterminate` while preserving the corrupt active bytes and unreadable previous path.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve manifest decode output on checksum failure (2026-12-23)
+- Added a codec-level regression that seeds caller-owned manifest output with distinct values, then attempts to decode checksum-corrupted bytes.
+- Decode must fail without modifying any output field. This makes the codec's failure atomicity explicit alongside the existing checkpoint/segment store output-preservation guarantees.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

@@ -697,6 +697,16 @@ int main(){
  if(!corrupt_manifest.empty()) corrupt_manifest[12]^=1;
  check(!RegionHandoffJournalManifestCodec::decode(corrupt_manifest,manifest_decoded),
        "reject manifest checksum corruption");
+ const RegionHandoffJournalManifest unchanged_manifest{900,901,902,903,904,905};
+ auto preserved_manifest=unchanged_manifest;
+ check(!RegionHandoffJournalManifestCodec::decode(corrupt_manifest,preserved_manifest)&&
+       preserved_manifest.generation==unchanged_manifest.generation&&
+       preserved_manifest.checkpoint_generation==unchanged_manifest.checkpoint_generation&&
+       preserved_manifest.log_generation==unchanged_manifest.log_generation&&
+       preserved_manifest.base_sequence==unchanged_manifest.base_sequence&&
+       preserved_manifest.checkpoint_digest==unchanged_manifest.checkpoint_digest&&
+       preserved_manifest.log_segment_digest==unchanged_manifest.log_segment_digest,
+       "preserve caller manifest output when checksum validation fails");
  auto invalid_manifest=manifest;invalid_manifest.log_generation=0;
  check(!RegionHandoffJournalManifestCodec::encode(invalid_manifest),
        "reject manifest without a log generation");
