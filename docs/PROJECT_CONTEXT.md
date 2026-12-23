@@ -3063,3 +3063,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended checkpoint-suffix recovery coverage beyond region identity to source server, target server, and source epoch.
 - Reusing an aborted transfer ID while changing any one of these immutable identity fields must report TransferIdentityConflict and expose no partial recovered state.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject conflicting transfer identities inside a checkpoint (2026-12-23)
+- Added direct recovery coverage for a structurally conflicting checkpoint whose two latest records reuse one transfer ID with different region identity.
+- Recovery must classify the checkpoint as InvalidCheckpoint before reading the suffix store, remain recovery-required, and expose no partial transfer state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

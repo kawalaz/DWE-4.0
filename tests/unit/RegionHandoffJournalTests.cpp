@@ -898,6 +898,19 @@ int main(){
        invalid_checkpoint_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint,
        "reject invalid checkpoint before reading suffix");
 
+ // Duplicate transfer IDs with conflicting identities inside the checkpoint
+ // are invalid before any suffix-store read is attempted.
+ auto conflicting_checkpoint_identity=two_transfer_checkpoint;
+ conflicting_checkpoint_identity.latest_records[1].region={99};
+ MemoryStore unread_suffix;
+ RegionHandoffJournal conflicting_checkpoint_recovery;
+ check(!conflicting_checkpoint_recovery.recover_from_checkpoint(
+         conflicting_checkpoint_identity,unread_suffix)&&
+       conflicting_checkpoint_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint&&
+       unread_suffix.read_calls==0&&conflicting_checkpoint_recovery.recovery_required()&&
+       conflicting_checkpoint_recovery.transfer_count()==0,
+       "reject conflicting transfer identity within checkpoint before suffix read");
+
  // Exercise the file-backed adapter across reopen and preserve a torn tail for
  // the journal codec to reject instead of silently accepting a truncated history.
  const auto journal_path = std::filesystem::temp_directory_path() /
