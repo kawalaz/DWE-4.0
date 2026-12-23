@@ -2977,3 +2977,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject trailing non-record bytes in log segments (2026-12-23)
 - Added a DWHL decoder failure-atomicity case by appending a single trailing byte to an otherwise valid empty segment image.
 - Decode must reject the non-record-aligned payload and preserve the caller-owned segment, verified by canonical re-encoding. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Preserve multiple transfer states through empty-suffix recovery (2026-12-23)
+- Extended the durable generation publisher/recovery integration test so its checkpoint contains two independent transfers: one in `Begun` state and one terminal `Aborted` state.
+- The published log segment remains empty; recovery must preserve both latest transfer records, report two transfers, advance the next sequence from the checkpoint boundary, and remain out of recovery-required state.
+- This exercises checkpoint state retention beyond a single in-progress transfer. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

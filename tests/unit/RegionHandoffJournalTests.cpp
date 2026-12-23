@@ -1391,21 +1391,32 @@ int main(){
   checkpointed_transfer.region={7};checkpointed_transfer.source={10};
   checkpointed_transfer.target={20};checkpointed_transfer.source_epoch=12;
   checkpointed_transfer.event=RegionHandoffJournalEvent::Begun;
-  RegionHandoffJournalCheckpoint checkpoint_with_empty_suffix{173,1,{checkpointed_transfer}};
-  RegionHandoffJournalLogSegment empty_recovery_suffix{183,1,{}};
+  RegionHandoffJournalRecord checkpointed_aborted_transfer;
+  checkpointed_aborted_transfer.sequence=2;checkpointed_aborted_transfer.transfer_id=9900;
+  checkpointed_aborted_transfer.region={7};checkpointed_aborted_transfer.source={10};
+  checkpointed_aborted_transfer.target={20};checkpointed_aborted_transfer.source_epoch=12;
+  checkpointed_aborted_transfer.event=RegionHandoffJournalEvent::Aborted;
+  RegionHandoffJournalCheckpoint checkpoint_with_empty_suffix{
+      173,2,{checkpointed_transfer,checkpointed_aborted_transfer}};
+  RegionHandoffJournalLogSegment empty_recovery_suffix{183,2,{}};
   check(FileRegionHandoffJournalGenerationPublisher::publish(
          checkpoint_with_empty_suffix,empty_recovery_suffix,2,publish_checkpoints,
          publish_segments,publish_manifests,publish_lock)==
          RegionHandoffJournalGenerationPublishResult::Durable,
-        "publish checkpoint containing transfer state with an empty suffix");
+        "publish checkpoint with multiple transfer states and an empty suffix");
   RegionHandoffJournal recovered_empty_suffix;
   check(FileRegionHandoffJournalGenerationRecovery::recover(
          recovered_empty_suffix,publish_manifests,publish_checkpoints,publish_segments,
          publish_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
-        recovered_empty_suffix.next_sequence()==2&&
-        recovered_empty_suffix.transfer_count()==1&&
+        recovered_empty_suffix.next_sequence()==3&&
+        recovered_empty_suffix.transfer_count()==2&&
         !recovered_empty_suffix.recovery_required(),
-        "recover checkpoint transfer state unchanged through an empty suffix");
+        "recover all checkpoint transfer states unchanged through an empty suffix");
+  const auto recovered_begun_after=recovered_empty_suffix.latest(9899,{7},{10},{20},12);
+  const auto recovered_aborted_after=recovered_empty_suffix.latest(9900,{7},{10},{20},12);
+  check(recovered_begun_after&&recovered_begun_after->event==RegionHandoffJournalEvent::Begun&&
+        recovered_aborted_after&&recovered_aborted_after->event==RegionHandoffJournalEvent::Aborted,
+        "preserve independent active and terminal transfer states in empty-suffix recovery");
 
   auto mismatched_segment=publish_segment;
   mismatched_segment.base_sequence=1;
