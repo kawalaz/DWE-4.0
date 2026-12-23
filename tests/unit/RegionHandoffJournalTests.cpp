@@ -1444,13 +1444,13 @@ int main(){
     }
     {
      std::ofstream restore_previous_manifest(previous_manifest_path,std::ios::binary|std::ios::trunc);
-     restore_previous_manifest.write(good_manifest_bytes->data(),
+     restore_previous_manifest.write(reinterpret_cast<const char*>(good_manifest_bytes->data()),
                                      static_cast<std::streamsize>(good_manifest_bytes->size()));
      check(static_cast<bool>(restore_previous_manifest),"restore previous manifest after ambiguous-read fixture");
     }
     {
      std::ofstream restore_active_manifest(active_manifest_path,std::ios::binary|std::ios::trunc);
-     restore_active_manifest.write(broken_manifest_bytes->data(),
+     restore_active_manifest.write(reinterpret_cast<const char*>(broken_manifest_bytes->data()),
                                    static_cast<std::streamsize>(broken_manifest_bytes->size()));
      check(static_cast<bool>(restore_active_manifest),"restore active manifest after ambiguous previous-read fixture");
     }
