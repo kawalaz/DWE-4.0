@@ -547,6 +547,42 @@ int main(){
  auto checkpoint_begin=r;checkpoint_begin.sequence=1;
  auto checkpoint_other=r;checkpoint_other.sequence=2;checkpoint_other.transfer_id=9002;
  RegionHandoffJournalCheckpoint two_transfer_checkpoint{2,2,{checkpoint_begin,checkpoint_other}};
+ // AbortIntent is recoverable, but its eventual outcome must be explicit in the suffix.
+ // Exercise both legal resolutions from the same checkpoint boundary.
+ auto abort_checkpoint_first=checkpoint_begin;
+ abort_checkpoint_first.event=RegionHandoffJournalEvent::AbortIntent;
+ abort_checkpoint_first.snapshot_sequence=40;
+ auto abort_checkpoint_second=checkpoint_other;
+ abort_checkpoint_second.event=RegionHandoffJournalEvent::AbortIntent;
+ abort_checkpoint_second.snapshot_sequence=41;
+ RegionHandoffJournalCheckpoint abort_resolution_checkpoint{
+     3,2,{abort_checkpoint_first,abort_checkpoint_second}};
+ auto complete_abort_suffix=abort_checkpoint_first;
+ complete_abort_suffix.sequence=3;
+ complete_abort_suffix.event=RegionHandoffJournalEvent::Aborted;
+ auto reconcile_abort_suffix=abort_checkpoint_second;
+ reconcile_abort_suffix.sequence=4;
+ reconcile_abort_suffix.event=RegionHandoffJournalEvent::ReconciliationRequired;
+ MemoryStore abort_resolution_suffix;
+ const auto complete_abort_bytes=RegionHandoffJournalCodec::encode(complete_abort_suffix);
+ const auto reconcile_abort_bytes=RegionHandoffJournalCodec::encode(reconcile_abort_suffix);
+ if(complete_abort_bytes)abort_resolution_suffix.records.push_back(*complete_abort_bytes);
+ if(reconcile_abort_bytes)abort_resolution_suffix.records.push_back(*reconcile_abort_bytes);
+ RegionHandoffJournal abort_resolution_recovery;
+ const bool abort_resolutions_recovered=abort_resolution_recovery.recover_from_checkpoint(
+     abort_resolution_checkpoint,abort_resolution_suffix);
+ const auto completed_abort=abort_resolutions_recovered?
+     abort_resolution_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ const auto reconciled_abort=abort_resolutions_recovered?
+     abort_resolution_recovery.latest(9002,{7},{10},{20},12):std::nullopt;
+ check(complete_abort_bytes&&reconcile_abort_bytes&&abort_resolutions_recovered&&
+       !abort_resolution_recovery.recovery_required()&&
+       abort_resolution_recovery.next_sequence()==5&&abort_resolution_recovery.transfer_count()==2&&
+       completed_abort&&completed_abort->event==RegionHandoffJournalEvent::Aborted&&
+       completed_abort->snapshot_sequence==40&&
+       reconciled_abort&&reconciled_abort->event==RegionHandoffJournalEvent::ReconciliationRequired&&
+       reconciled_abort->snapshot_sequence==41,
+       "replay both legal resolutions of checkpointed abort intents");
  auto canonical_checkpoint=RegionHandoffJournalCheckpointCodec::encode(two_transfer_checkpoint);
  RegionHandoffJournalCheckpoint canonical_decoded;
  check(canonical_checkpoint&&RegionHandoffJournalCheckpointCodec::decode(*canonical_checkpoint,canonical_decoded)&&

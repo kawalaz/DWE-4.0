@@ -3091,3 +3091,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a crash-boundary regression where the durable journal ends at AbortIntent, before source release and terminal Aborted.
 - Recovery must expose AbortIntent as the latest milestone, preserve the staged snapshot sequence, restore the next sequence, and avoid falsely reporting a completed abort. Host reconciliation remains responsible for resolving the pending operation.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Replay terminal resolutions of checkpointed abort intents (2026-12-23)
+- Added a checkpoint-suffix recovery regression with two independent transfers at the durable `AbortIntent` milestone.
+- The contiguous suffix resolves one transfer to terminal `Aborted` and the other to `ReconciliationRequired`; recovery must preserve each snapshot sequence, both transfer identities, and the next global sequence without entering recovery-required state.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
