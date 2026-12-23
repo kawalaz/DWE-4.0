@@ -217,6 +217,34 @@ int main(){
 #endif
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
  r.transfer_id=9001;r.region={7};r.source={10};r.target={20};r.source_epoch=12;
+
+ // Record codec failures must not leak partially decoded fields to callers.
+ auto codec_record=r;codec_record.sequence=1;
+ auto codec_record_bytes=RegionHandoffJournalCodec::encode(codec_record);
+ RegionHandoffJournalRecord preserved_record=r;
+ preserved_record.sequence=77;preserved_record.transfer_id=9077;
+ preserved_record.snapshot_sequence=88;preserved_record.event=RegionHandoffJournalEvent::SnapshotStaged;
+ auto refresh_record_checksum=[](std::vector<std::uint8_t>& bytes) {
+    const auto sum=region_handoff_journal_detail::checksum(
+        std::span<const std::uint8_t>(bytes.data(),bytes.size()-8));
+    for(int i=0;i<8;++i)bytes[bytes.size()-8+static_cast<std::size_t>(i)]=
+        static_cast<std::uint8_t>(sum>>(56-8*i));
+ };
+ if(codec_record_bytes){
+  auto checksum_damaged=*codec_record_bytes;checksum_damaged.back()^=1;
+  auto checksum_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(checksum_damaged,checksum_output)&&
+        RegionHandoffJournalCodec::encode(checksum_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when checksum validation fails");
+  auto unsupported_version=*codec_record_bytes;
+  unsupported_version[4]=2;refresh_record_checksum(unsupported_version);
+  auto version_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(unsupported_version,version_output)&&
+        RegionHandoffJournalCodec::encode(version_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when version validation fails");
+ }
  check(journal.append(store,r),"append begin");
  auto reused_id=r;reused_id.region={8};
  check(!journal.append(store,reused_id),"reject transfer ID reuse for another region");

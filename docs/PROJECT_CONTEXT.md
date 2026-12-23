@@ -2874,3 +2874,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Each fixture changes the encoded version to an unsupported value and recomputes the relevant checksum, ensuring the decoder reaches version validation rather than failing early on integrity validation.
 - Each decode must fail while leaving the caller-owned output unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Preserve journal record codec output on decode failure (2026-12-23)
+- Added record-level codec regressions complementing checkpoint, segment and manifest failure-atomicity coverage.
+- A checksum-corrupted record and an unsupported record version with a recomputed checksum must both fail decoding without changing the caller-owned output record.
+- The preservation assertion compares canonical encodings, covering every serialized field. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
