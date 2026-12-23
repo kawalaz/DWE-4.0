@@ -595,9 +595,9 @@ int main(){
  check(!RegionHandoffJournalCheckpointCodec::encode(invalid_generation),"reject zero checkpoint generation");
  auto invalid_sequence=two_transfer_checkpoint;invalid_sequence.last_global_sequence=3;
  check(!RegionHandoffJournalCheckpointCodec::encode(invalid_sequence),"reject checkpoint whose latest records do not reach base sequence");
- auto duplicate_identity=two_transfer_checkpoint;duplicate_identity.latest_records[0].transfer_id=9001;
+ auto duplicate_identity=two_transfer_checkpoint;duplicate_identity.latest_records[1].transfer_id=9001;
  check(!RegionHandoffJournalCheckpointCodec::encode(duplicate_identity),"reject duplicate checkpoint transfer identity");
- auto duplicate_sequence=two_transfer_checkpoint;duplicate_sequence.latest_records[0].sequence=1;
+ auto duplicate_sequence=two_transfer_checkpoint;duplicate_sequence.latest_records[1].sequence=1;
  check(!RegionHandoffJournalCheckpointCodec::encode(duplicate_sequence),"reject duplicate checkpoint record sequence");
  auto empty_bad_sequence=empty_checkpoint;empty_bad_sequence.last_global_sequence=1;
  check(!RegionHandoffJournalCheckpointCodec::encode(empty_bad_sequence),"reject non-empty sequence with no checkpoint identities");

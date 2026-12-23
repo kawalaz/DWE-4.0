@@ -2993,3 +2993,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Corrected the new `recover_from_checkpoint` regression fixture to provide its `latest_records` in canonical ascending `transfer_id` order, as required by checkpoint validation.
 - The checkpoint codec sorts a copy when encoding, but direct recovery validates the supplied checkpoint in place; the test had supplied the same records in reverse order and therefore exercised invalid-checkpoint rejection rather than suffix replay.
 - No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
+
+### Fix duplicate-checkpoint negative test mutations after canonical ordering (2026-12-23)
+- Corrected the duplicate-identity and duplicate-sequence codec fixtures to mutate the second canonical checkpoint record, rather than the first record with its already-existing transfer ID/sequence.
+- The prior ordering fix made the old negative-test mutations no-ops; the codec was not at fault. Both invalid fixtures now create genuine duplicates again.
+- No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
