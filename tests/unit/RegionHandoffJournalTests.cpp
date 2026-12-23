@@ -794,6 +794,38 @@ int main(){
        resurrection_recovery.transfer_count()==0,
        "reject suffix events after terminal activated checkpoint state");
 
+ // Aborted and reconciliation-required records are terminal tombstones too.
+ // A suffix must not revive either transfer after checkpoint recovery.
+ auto aborted_checkpoint=two_transfer_checkpoint;
+ aborted_checkpoint.latest_records[0].event=RegionHandoffJournalEvent::Aborted;
+ auto aborted_followup=aborted_checkpoint.latest_records[0];
+ aborted_followup.sequence=aborted_checkpoint.last_global_sequence+1;
+ aborted_followup.event=RegionHandoffJournalEvent::SnapshotStaged;
+ aborted_followup.snapshot_sequence=40;
+ MemoryStore aborted_suffix;
+ const auto aborted_followup_bytes=RegionHandoffJournalCodec::encode(aborted_followup);
+ if(aborted_followup_bytes)aborted_suffix.records.push_back(*aborted_followup_bytes);
+ RegionHandoffJournal aborted_recovery;
+ check(aborted_followup_bytes&&
+       !aborted_recovery.recover_from_checkpoint(aborted_checkpoint,aborted_suffix)&&
+       aborted_recovery.recovery_required()&&aborted_recovery.transfer_count()==0,
+       "reject suffix events after terminal aborted checkpoint state");
+
+ auto reconciliation_checkpoint=two_transfer_checkpoint;
+ reconciliation_checkpoint.latest_records[0].event=RegionHandoffJournalEvent::ReconciliationRequired;
+ auto reconciliation_followup=reconciliation_checkpoint.latest_records[0];
+ reconciliation_followup.sequence=reconciliation_checkpoint.last_global_sequence+1;
+ reconciliation_followup.event=RegionHandoffJournalEvent::SnapshotStaged;
+ reconciliation_followup.snapshot_sequence=40;
+ MemoryStore reconciliation_suffix;
+ const auto reconciliation_followup_bytes=RegionHandoffJournalCodec::encode(reconciliation_followup);
+ if(reconciliation_followup_bytes)reconciliation_suffix.records.push_back(*reconciliation_followup_bytes);
+ RegionHandoffJournal reconciliation_recovery;
+ check(reconciliation_followup_bytes&&
+       !reconciliation_recovery.recover_from_checkpoint(reconciliation_checkpoint,reconciliation_suffix)&&
+       reconciliation_recovery.recovery_required()&&reconciliation_recovery.transfer_count()==0,
+       "reject suffix events after terminal reconciliation-required checkpoint state");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);

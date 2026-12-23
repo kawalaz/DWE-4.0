@@ -3045,3 +3045,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a recovery regression with a checkpointed AuthorityCommitted transfer carrying snapshot sequence 40 and final-delta sequence 44.
 - The suffix uses the legal next event ActivationIntent but changes final-delta sequence to 45; recovery must reject the semantic mutation and expose no partial transfer state.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject recovery suffixes after every terminal transfer state (2026-12-23)
+- Extended checkpoint-suffix recovery regression coverage to the remaining terminal states, Aborted and ReconciliationRequired, complementing the existing Activated case.
+- Each fixture attempts a later SnapshotStaged event for the same transfer; recovery must fail closed, retain recovery_required, and expose no partial transfer state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
