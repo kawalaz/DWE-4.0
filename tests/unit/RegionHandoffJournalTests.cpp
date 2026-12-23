@@ -231,6 +231,20 @@ int main(){
         static_cast<std::uint8_t>(sum>>(56-8*i));
  };
  if(codec_record_bytes){
+  auto truncated_record=*codec_record_bytes;
+  truncated_record.pop_back();
+  auto truncated_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(truncated_record,truncated_output)&&
+        RegionHandoffJournalCodec::encode(truncated_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when encoded input is truncated");
+  auto wrong_magic=*codec_record_bytes;
+  wrong_magic[0]^=1;refresh_record_checksum(wrong_magic);
+  auto magic_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(wrong_magic,magic_output)&&
+        RegionHandoffJournalCodec::encode(magic_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when magic validation fails");
   auto checksum_damaged=*codec_record_bytes;checksum_damaged.back()^=1;
   auto checksum_output=preserved_record;
   check(!RegionHandoffJournalCodec::decode(checksum_damaged,checksum_output)&&
