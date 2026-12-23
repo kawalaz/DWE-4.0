@@ -2794,4 +2794,4 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject valid checkpoints whose manifest digest no longer matches (2026-12-23)
 - Added recovery coverage that modifies a checkpoint record while preserving a structurally valid checkpoint encoding and generation identity.
 - Since the active manifest still commits the original checkpoint digest, recovery must reject the active candidate and recover the previous complete generation.
-- The fixture restores the original active checkpoint bytes before subsequent sequence-mismatch cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+- The fixture restores the previous log segment before asserting fallback, because an earlier independent case intentionally corrupts both segments; it also restores the original active checkpoint bytes before subsequent sequence-mismatch cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

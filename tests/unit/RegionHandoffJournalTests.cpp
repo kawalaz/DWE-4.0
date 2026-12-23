@@ -1754,6 +1754,19 @@ int main(){
                                   static_cast<std::streamsize>(log2_bytes->size()));
     }
 
+    // Restore the previous segment after the earlier all-segments-corrupt
+    // fixture so this digest test can actually recover the previous generation.
+    const auto checkpoint_fallback_previous_segment_path=
+     corrupt_generation_root/"segments"/"log-segment-61.dwhl";
+    {
+     std::ofstream restore_previous_segment(checkpoint_fallback_previous_segment_path,
+                                            std::ios::binary|std::ios::trunc);
+     restore_previous_segment.write(reinterpret_cast<const char*>(log1_bytes->data()),
+                                     static_cast<std::streamsize>(log1_bytes->size()));
+     check(static_cast<bool>(restore_previous_segment),
+           "restore previous log segment before checkpoint digest fallback");
+    }
+
     // A checkpoint can be structurally valid yet fail the digest committed
     // by its manifest. Recovery must reject it and use the previous generation.
     auto tampered_checkpoint=cp2;
