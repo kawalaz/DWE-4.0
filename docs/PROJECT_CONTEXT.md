@@ -2890,3 +2890,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended record-codec failure-atomicity coverage to exact-size rejection and magic validation.
 - A one-byte-truncated record and a wrong-magic record with a recomputed checksum must fail decoding without changing the caller-owned output record.
 - The magic fixture recomputes its checksum so the decoder reaches the format-header validation path. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve checkpoint output on malformed header and payload metadata (2026-12-23)
+- Extended checkpoint codec failure-atomicity tests to wrong magic, record-count/payload-length mismatch, and non-canonical transfer ordering.
+- The malformed magic fixture recomputes its checksum to reach header validation. Each decode must fail while preserving the complete caller-owned checkpoint, verified by canonical re-encoding.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

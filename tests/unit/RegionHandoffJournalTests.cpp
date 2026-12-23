@@ -526,14 +526,28 @@ int main(){
    damaged_checkpoint.insert(damaged_checkpoint.end()-8,0);refresh_checkpoint_checksum(damaged_checkpoint);
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject checkpoint trailing payload byte");
+   damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[0]^=1;refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when magic validation fails");
    damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[31]=3;refresh_checkpoint_checksum(damaged_checkpoint);
+
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject checkpoint count and payload length mismatch");
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when record count mismatches payload");
    damaged_checkpoint=*canonical_checkpoint;
    for(std::size_t i=0;i<88;++i)std::swap(damaged_checkpoint[32+i],damaged_checkpoint[120+i]);
    refresh_checkpoint_checksum(damaged_checkpoint);
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject non-canonical checkpoint transfer ordering");
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when transfer ordering is non-canonical");
  }
  auto invalid_generation=checkpoint;invalid_generation.generation=0;
  check(!RegionHandoffJournalCheckpointCodec::encode(invalid_generation),"reject zero checkpoint generation");
