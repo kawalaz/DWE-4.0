@@ -3069,3 +3069,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added direct recovery coverage for a structurally conflicting checkpoint whose two latest records reuse one transfer ID with different region identity.
 - Recovery must classify the checkpoint as InvalidCheckpoint before reading the suffix store, remain recovery-required, and expose no partial transfer state.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct conflicting checkpoint identity fixture (2026-12-23)
+- Fixed the negative recovery fixture so both checkpoint records actually reuse the same transfer ID while differing in region identity. The previous fixture changed only the region of a distinct transfer ID, which is a valid independent transfer and therefore correctly passed validation.
+- The corrected checkpoint must be rejected as InvalidCheckpoint before suffix storage is read; no production code changed.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

@@ -901,6 +901,8 @@ int main(){
  // Duplicate transfer IDs with conflicting identities inside the checkpoint
  // are invalid before any suffix-store read is attempted.
  auto conflicting_checkpoint_identity=two_transfer_checkpoint;
+ conflicting_checkpoint_identity.latest_records[1].transfer_id=
+     conflicting_checkpoint_identity.latest_records[0].transfer_id;
  conflicting_checkpoint_identity.latest_records[1].region={99};
  MemoryStore unread_suffix;
  RegionHandoffJournal conflicting_checkpoint_recovery;
