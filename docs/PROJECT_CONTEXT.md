@@ -3017,3 +3017,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added checkpoint-suffix recovery coverage advancing a second transfer from its checkpointed `Begun` state through `SnapshotStaged`, `SourceFreezeIntent`, `SourceFrozen`, `FinalDeltaSealed`, `AuthorityCommitIntent`, and `AuthorityCommitted`.
 - The test verifies the final delta sequence remains present at recovery, the snapshot sequence is retained, the unrelated transfer remains `Begun`, and the global next sequence advances contiguously to 9.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fix committed suffix recovery fixture sequence continuity (2026-12-23)
+- Corrected the final-delta/authority-commit recovery test fixture to include the preceding SnapshotStaged, SourceFreezeIntent, and SourceFrozen suffix records (sequences 3–5) before FinalDeltaSealed and the authority-commit milestones (sequences 6–8).
+- The prior fixture began at sequence 6 even though its checkpoint base was 2, so recovery correctly rejected the non-contiguous suffix before reaching the intended assertions.
+- No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.

@@ -695,6 +695,9 @@ int main(){
        "replay multiple successive milestones for one checkpointed transfer");
 
  MemoryStore committed_suffix;
+ if(staged_second_bytes)committed_suffix.records.push_back(*staged_second_bytes);
+ if(freeze_intent_second_bytes)committed_suffix.records.push_back(*freeze_intent_second_bytes);
+ if(frozen_second_bytes)committed_suffix.records.push_back(*frozen_second_bytes);
  auto sealed_second=frozen_second;
  sealed_second.sequence=6;
  sealed_second.event=RegionHandoffJournalEvent::FinalDeltaSealed;
