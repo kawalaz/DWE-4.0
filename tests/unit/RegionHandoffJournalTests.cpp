@@ -1724,6 +1724,36 @@ int main(){
           no_segment_generation_sentinel.latest(9915,{7},{10},{20},12).has_value(),
           "preserve live journal when valid manifests reference only corrupt log segments");
 
+    // A non-regular active segment is an ambiguous read, not verifiable
+    // corruption. Recovery must fail closed instead of falling back.
+    std::error_code remove_active_segment_error;
+    std::filesystem::remove(active_segment_path,remove_active_segment_error);
+    check(!remove_active_segment_error,"remove corrupt active segment before ambiguous-read fixture");
+    std::error_code create_active_segment_directory_error;
+    std::filesystem::create_directory(active_segment_path,create_active_segment_directory_error);
+    check(!create_active_segment_directory_error,"create active segment directory for ambiguous-read fixture");
+    if(!create_active_segment_directory_error){
+     RegionHandoffJournal ambiguous_segment_sentinel;
+     MemoryStore ambiguous_segment_store;
+     auto ambiguous_segment_record=r;ambiguous_segment_record.transfer_id=9917;
+     check(ambiguous_segment_sentinel.append(ambiguous_segment_store,ambiguous_segment_record),
+           "seed live journal before ambiguous segment read recovery");
+     const auto ambiguous_segment_result=FileRegionHandoffJournalGenerationRecovery::recover(
+      ambiguous_segment_sentinel,mfs,cps,logs,corrupt_generation_lock);
+     check(ambiguous_segment_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+           ambiguous_segment_sentinel.transfer_count()==1&&
+           ambiguous_segment_sentinel.latest(9917,{7},{10},{20},12).has_value(),
+           "do not fall back when active segment read is ambiguous");
+     std::error_code remove_active_segment_directory_error;
+     std::filesystem::remove_all(active_segment_path,remove_active_segment_directory_error);
+     check(!remove_active_segment_directory_error,"remove ambiguous active segment directory fixture");
+    }
+    {
+     std::ofstream restore_active_segment(active_segment_path,std::ios::binary|std::ios::trunc);
+     restore_active_segment.write(reinterpret_cast<const char*>(log2_bytes->data()),
+                                  static_cast<std::streamsize>(log2_bytes->size()));
+    }
+
     // Both manifests can be structurally valid while disagreeing with the
     // checkpoint's committed sequence. Such candidates must not be replayed.
     {

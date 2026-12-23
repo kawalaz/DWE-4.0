@@ -2783,3 +2783,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added complementary coverage with both active and previous manifests structurally valid and both referenced checkpoints restored to valid bytes, while both referenced log-segment files are corrupt.
 - Recovery must return `NoRecoverableGeneration` and preserve the caller's pre-existing live journal. This isolates segment-generation failure from the existing corrupt-checkpoint case.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fail closed on ambiguous active log-segment reads during recovery (2026-12-23)
+- Added a recovery regression where the active manifest and checkpoint are valid, but the active log-segment path is a directory, producing an I/O/ambiguous-read result rather than verifiable corrupt bytes.
+- Recovery must return `Indeterminate` instead of silently falling back to the previous generation, and must preserve the caller's existing live journal.
+- The fixture restores the active segment after the assertion so subsequent sequence-mismatch coverage remains isolated. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
