@@ -1489,7 +1489,7 @@ int main(){
    RegionHandoffJournal recovered_with_corrupt_previous;
    const auto active_with_corrupt_previous=FileRegionHandoffJournalGenerationRecovery::recover(
     recovered_with_corrupt_previous,mfs,cps,logs,corrupt_generation_lock);
-   check(active_with_corrupt_previous==FileRegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+   check(active_with_corrupt_previous==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
          recovered_with_corrupt_previous.next_sequence()==cp2.last_global_sequence+2&&
          recovered_with_corrupt_previous.latest(9002,{7},{10},{20},12).has_value(),
          "recover valid active generation when previous manifest is corrupt");

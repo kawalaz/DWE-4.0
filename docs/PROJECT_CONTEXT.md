@@ -2757,3 +2757,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify corrupt previous manifest handling (2026-12-23)
 - Added a regression proving that a structurally corrupt previous manifest is skipped when the active manifest and its referenced generation are valid. Recovery must return RecoveredActive rather than treating the unusable fallback candidate as a reason to reject the active generation.
 - The test restores the previous manifest fixture before subsequent fallback tests. No local build/test was run; exact-SHA CI is required.
+
+
+### Fix corrupt-previous-manifest regression enum name (2026-12-23)
+- Corrected the recovery result enum in the new test to the declared `RegionHandoffJournalGenerationRecoveryResult` type. CI for the parent commit exposed the typo during compilation on GCC, Clang, MSVC and both OpenSSL mTLS builds.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
