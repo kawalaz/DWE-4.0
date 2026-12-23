@@ -566,6 +566,13 @@ int main(){
              RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
          "preserve caller checkpoint output when embedded record event is invalid");
    damaged_checkpoint=*canonical_checkpoint;
+   damaged_checkpoint[32+80]^=1;
+   refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when embedded record checksum is invalid");
+   damaged_checkpoint=*canonical_checkpoint;
    damaged_checkpoint[23]=3;
    refresh_checkpoint_checksum(damaged_checkpoint);
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
