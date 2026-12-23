@@ -1391,8 +1391,8 @@ int main(){
   checkpointed_transfer.region={7};checkpointed_transfer.source={10};
   checkpointed_transfer.target={20};checkpointed_transfer.source_epoch=12;
   checkpointed_transfer.event=RegionHandoffJournalEvent::Begun;
-  RegionHandoffJournalCheckpoint checkpoint_with_empty_suffix{73,1,{checkpointed_transfer}};
-  RegionHandoffJournalLogSegment empty_recovery_suffix{83,1,{}};
+  RegionHandoffJournalCheckpoint checkpoint_with_empty_suffix{173,1,{checkpointed_transfer}};
+  RegionHandoffJournalLogSegment empty_recovery_suffix{183,1,{}};
   check(FileRegionHandoffJournalGenerationPublisher::publish(
          checkpoint_with_empty_suffix,empty_recovery_suffix,2,publish_checkpoints,
          publish_segments,publish_manifests,publish_lock)==
