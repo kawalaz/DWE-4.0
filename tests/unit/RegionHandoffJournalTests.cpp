@@ -352,6 +352,33 @@ int main(){
        recovered_aborted->snapshot_sequence==40,
        "recover completed abort intent as terminal tombstone while preserving staged snapshot");
 
+ // A crash after AbortIntent but before source release completion must not be
+ // mistaken for a completed abort. Preserve the pending intent for host reconciliation.
+ MemoryStore pending_abort_store;
+ RegionHandoffJournal pending_abort_journal;
+ auto pending_begin=r;
+ check(pending_abort_journal.append(pending_abort_store,pending_begin),
+       "seed transfer before interrupted abort");
+ auto pending_snapshot=pending_begin;
+ pending_snapshot.event=RegionHandoffJournalEvent::SnapshotStaged;
+ pending_snapshot.snapshot_sequence=41;
+ check(pending_abort_journal.append(pending_abort_store,pending_snapshot),
+       "stage snapshot before interrupted abort");
+ auto pending_intent=pending_snapshot;
+ pending_intent.event=RegionHandoffJournalEvent::AbortIntent;
+ check(pending_abort_journal.append(pending_abort_store,pending_intent),
+       "persist abort intent before simulated process interruption");
+ RegionHandoffJournal pending_abort_recovery;
+ const bool pending_abort_recovered=pending_abort_recovery.recover(pending_abort_store);
+ const auto recovered_pending_abort=pending_abort_recovered?
+     pending_abort_recovery.latest(9001,{7},{10},{20},12):std::nullopt;
+ check(pending_abort_recovered&&!pending_abort_recovery.recovery_required()&&
+       pending_abort_recovery.next_sequence()==4&&pending_abort_recovery.transfer_count()==1&&
+       recovered_pending_abort&&
+       recovered_pending_abort->event==RegionHandoffJournalEvent::AbortIntent&&
+       recovered_pending_abort->snapshot_sequence==41,
+       "recover interrupted abort as pending intent without falsely completing source release");
+
  // The journal-wide lock excludes a second independent process handle.
  const auto coordination_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-coordination-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

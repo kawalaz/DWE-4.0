@@ -3086,3 +3086,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added an end-to-end journal regression for a transfer that stages a snapshot, persists AbortIntent, then persists terminal Aborted.
 - A fresh journal instance must recover the terminal tombstone, retain the staged snapshot sequence, restore the next global sequence, and clear the recovery-required flag.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Preserve interrupted abort intent for reconciliation (2026-12-23)
+- Added a crash-boundary regression where the durable journal ends at AbortIntent, before source release and terminal Aborted.
+- Recovery must expose AbortIntent as the latest milestone, preserve the staged snapshot sequence, restore the next sequence, and avoid falsely reporting a completed abort. Host reconciliation remains responsible for resolving the pending operation.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
