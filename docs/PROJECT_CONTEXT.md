@@ -2926,3 +2926,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added DWHL decoder failure-atomicity checks for a segment truncated inside its final embedded record and for an incomplete segment header.
 - Both malformed inputs must be rejected without modifying the caller-owned segment; canonical re-encoding verifies the original output remains intact.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve log-segment output on invalid sequence metadata (2026-12-23)
+- Added DWHL decoder failure-atomicity coverage for an exhausted `UINT64_MAX` base sequence with a recomputed header checksum, and for an embedded record whose sequence is non-contiguous with the segment base while its record checksum remains valid.
+- Both cases must fail semantic validation without modifying the caller-owned segment; canonical re-encoding verifies the full output remains unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
