@@ -1798,6 +1798,57 @@ int main(){
      }
     }
 
+    // A previous checkpoint with valid encoding but a mismatched manifest
+    // digest is not a recoverable fallback when the active checkpoint is corrupt.
+    auto tampered_previous_checkpoint=cp1;
+    check(!tampered_previous_checkpoint.latest_records.empty(),
+          "previous checkpoint has records for valid-content digest mismatch test");
+    if(!tampered_previous_checkpoint.latest_records.empty()){
+     tampered_previous_checkpoint.latest_records.front().transfer_id+=100000;
+     const auto tampered_previous_checkpoint_bytes=
+      RegionHandoffJournalCheckpointCodec::encode(tampered_previous_checkpoint);
+     check(tampered_previous_checkpoint_bytes.has_value(),
+           "encode structurally valid previous checkpoint with changed record content");
+     if(tampered_previous_checkpoint_bytes){
+      {
+       std::ofstream corrupt_active_checkpoint(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+       const char damage[]={'D','W','H','C'};
+       corrupt_active_checkpoint.write(damage,sizeof(damage));
+      }
+      {
+       std::ofstream replace_previous_checkpoint(previous_checkpoint_path,
+                                                  std::ios::binary|std::ios::trunc);
+       replace_previous_checkpoint.write(
+        reinterpret_cast<const char*>(tampered_previous_checkpoint_bytes->data()),
+        static_cast<std::streamsize>(tampered_previous_checkpoint_bytes->size()));
+      }
+      RegionHandoffJournal previous_checkpoint_digest_sentinel;
+      MemoryStore previous_checkpoint_digest_store;
+      auto previous_checkpoint_digest_record=r;
+      previous_checkpoint_digest_record.transfer_id=9918;
+      check(previous_checkpoint_digest_sentinel.append(previous_checkpoint_digest_store,
+                                                       previous_checkpoint_digest_record),
+            "seed live journal before previous checkpoint digest mismatch recovery");
+      const auto previous_checkpoint_digest_result=FileRegionHandoffJournalGenerationRecovery::recover(
+       previous_checkpoint_digest_sentinel,mfs,cps,logs,corrupt_generation_lock);
+      check(previous_checkpoint_digest_result==
+              RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
+            previous_checkpoint_digest_sentinel.transfer_count()==1&&
+            previous_checkpoint_digest_sentinel.latest(9918,{7},{10},{20},12).has_value(),
+            "reject previous checkpoint when its manifest digest mismatches without mutating live journal");
+     }
+     {
+      std::ofstream restore_active_checkpoint(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+      restore_active_checkpoint.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                                      static_cast<std::streamsize>(cp2_bytes->size()));
+     }
+     {
+      std::ofstream restore_previous_checkpoint(previous_checkpoint_path,std::ios::binary|std::ios::trunc);
+      restore_previous_checkpoint.write(reinterpret_cast<const char*>(cp1_bytes->data()),
+                                        static_cast<std::streamsize>(cp1_bytes->size()));
+     }
+    }
+
     // Both manifests can be structurally valid while disagreeing with the
     // checkpoint's committed sequence. Such candidates must not be replayed.
     {
