@@ -3023,3 +3023,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Corrected the final-delta/authority-commit recovery test fixture to include the preceding SnapshotStaged, SourceFreezeIntent, and SourceFrozen suffix records (sequences 3–5) before FinalDeltaSealed and the authority-commit milestones (sequences 6–8).
 - The prior fixture began at sequence 6 even though its checkpoint base was 2, so recovery correctly rejected the non-contiguous suffix before reaching the intended assertions.
 - No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
+
+### Replay authority activation milestones from checkpoint suffix (2026-12-23)
+- Extended the contiguous checkpoint-suffix recovery regression beyond AuthorityCommitted through ActivationIntent and Activated.
+- The test verifies both activation records decode and replay, the transfer reaches terminal Activated, snapshot sequence 40 and final-delta sequence 44 remain intact, the unrelated checkpointed transfer remains Begun, and next global sequence advances to 11.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

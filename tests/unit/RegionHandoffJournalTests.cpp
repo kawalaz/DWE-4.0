@@ -708,25 +708,36 @@ int main(){
  auto authority_committed_second=commit_intent_second;
  authority_committed_second.sequence=8;
  authority_committed_second.event=RegionHandoffJournalEvent::AuthorityCommitted;
+ auto activation_intent_second=authority_committed_second;
+ activation_intent_second.sequence=9;
+ activation_intent_second.event=RegionHandoffJournalEvent::ActivationIntent;
+ auto activated_second=activation_intent_second;
+ activated_second.sequence=10;
+ activated_second.event=RegionHandoffJournalEvent::Activated;
  const auto sealed_second_bytes=RegionHandoffJournalCodec::encode(sealed_second);
  const auto commit_intent_second_bytes=RegionHandoffJournalCodec::encode(commit_intent_second);
  const auto authority_committed_second_bytes=RegionHandoffJournalCodec::encode(authority_committed_second);
+ const auto activation_intent_second_bytes=RegionHandoffJournalCodec::encode(activation_intent_second);
+ const auto activated_second_bytes=RegionHandoffJournalCodec::encode(activated_second);
  if(sealed_second_bytes)committed_suffix.records.push_back(*sealed_second_bytes);
  if(commit_intent_second_bytes)committed_suffix.records.push_back(*commit_intent_second_bytes);
  if(authority_committed_second_bytes)committed_suffix.records.push_back(*authority_committed_second_bytes);
+ if(activation_intent_second_bytes)committed_suffix.records.push_back(*activation_intent_second_bytes);
+ if(activated_second_bytes)committed_suffix.records.push_back(*activated_second_bytes);
  RegionHandoffJournal committed_suffix_recovery;
  const bool committed_suffix_recovered=committed_suffix_recovery.recover_from_checkpoint(
      two_transfer_checkpoint,committed_suffix);
  const auto committed_suffix_first=committed_suffix_recovery.latest(9001,{7},{10},{20},12);
  const auto committed_suffix_second=committed_suffix_recovery.latest(9002,{7},{10},{20},12);
  check(sealed_second_bytes&&commit_intent_second_bytes&&authority_committed_second_bytes&&
-       committed_suffix_recovered&&committed_suffix_recovery.next_sequence()==9&&
+       activation_intent_second_bytes&&activated_second_bytes&&
+       committed_suffix_recovered&&committed_suffix_recovery.next_sequence()==11&&
        committed_suffix_recovery.transfer_count()==2&&
        committed_suffix_first&&committed_suffix_first->event==RegionHandoffJournalEvent::Begun&&
-       committed_suffix_second&&committed_suffix_second->event==RegionHandoffJournalEvent::AuthorityCommitted&&
+       committed_suffix_second&&committed_suffix_second->event==RegionHandoffJournalEvent::Activated&&
        committed_suffix_second->snapshot_sequence==40&&
        committed_suffix_second->final_delta_sequence==44,
-       "replay final-delta seal and authority commit milestones from checkpoint suffix");
+       "replay authority commit and activation milestones from checkpoint suffix");
 
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
