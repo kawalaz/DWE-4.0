@@ -548,6 +548,23 @@ int main(){
          RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
              RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
          "preserve caller checkpoint output when transfer ordering is non-canonical");
+   damaged_checkpoint=*canonical_checkpoint;
+   for(std::size_t i=8;i<16;++i)damaged_checkpoint[i]=0;
+   refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when generation is zero");
+   damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[32+56]=0xff;
+   const auto embedded_record_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(damaged_checkpoint.data()+32,80));
+   for(int i=0;i<8;++i)damaged_checkpoint[32+80+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(embedded_record_checksum>>(56-8*i));
+   refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when embedded record event is invalid");
  }
  auto invalid_generation=checkpoint;invalid_generation.generation=0;
  check(!RegionHandoffJournalCheckpointCodec::encode(invalid_generation),"reject zero checkpoint generation");
