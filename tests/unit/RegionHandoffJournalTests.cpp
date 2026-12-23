@@ -1754,6 +1754,37 @@ int main(){
                                   static_cast<std::streamsize>(log2_bytes->size()));
     }
 
+    // A checkpoint can be structurally valid yet fail the digest committed
+    // by its manifest. Recovery must reject it and use the previous generation.
+    auto tampered_checkpoint=cp2;
+    check(!tampered_checkpoint.latest_records.empty(),
+          "active checkpoint has records for valid-content digest mismatch test");
+    if(!tampered_checkpoint.latest_records.empty()){
+     tampered_checkpoint.latest_records.front().transfer_id+=100000;
+     const auto tampered_checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(tampered_checkpoint);
+     check(tampered_checkpoint_bytes.has_value(),
+           "encode structurally valid active checkpoint with changed record content");
+     if(tampered_checkpoint_bytes){
+      {
+       std::ofstream replace(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+       replace.write(reinterpret_cast<const char*>(tampered_checkpoint_bytes->data()),
+                     static_cast<std::streamsize>(tampered_checkpoint_bytes->size()));
+      }
+      RegionHandoffJournal recovered_checkpoint_digest_mismatch;
+      const auto checkpoint_digest_fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+       recovered_checkpoint_digest_mismatch,mfs,cps,logs,corrupt_generation_lock);
+      check(checkpoint_digest_fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+            recovered_checkpoint_digest_mismatch.next_sequence()==cp1.last_global_sequence+2&&
+            recovered_checkpoint_digest_mismatch.latest(9002,{7},{10},{20},12).has_value(),
+            "reject validly encoded active checkpoint when manifest digest mismatches");
+     }
+     {
+      std::ofstream restore(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+      restore.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                    static_cast<std::streamsize>(cp2_bytes->size()));
+     }
+    }
+
     // Both manifests can be structurally valid while disagreeing with the
     // checkpoint's committed sequence. Such candidates must not be replayed.
     {

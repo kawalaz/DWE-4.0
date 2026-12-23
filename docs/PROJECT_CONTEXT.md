@@ -2789,3 +2789,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a recovery regression where the active manifest and checkpoint are valid, but the active log-segment path is a directory, producing an I/O/ambiguous-read result rather than verifiable corrupt bytes.
 - Recovery must return `Indeterminate` instead of silently falling back to the previous generation, and must preserve the caller's existing live journal.
 - The fixture restores the active segment after the assertion so subsequent sequence-mismatch coverage remains isolated. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject valid checkpoints whose manifest digest no longer matches (2026-12-23)
+- Added recovery coverage that modifies a checkpoint record while preserving a structurally valid checkpoint encoding and generation identity.
+- Since the active manifest still commits the original checkpoint digest, recovery must reject the active candidate and recover the previous complete generation.
+- The fixture restores the original active checkpoint bytes before subsequent sequence-mismatch cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
