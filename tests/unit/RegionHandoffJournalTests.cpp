@@ -720,6 +720,22 @@ int main(){
        empty_segment_decoded.base_sequence==empty_segment.base_sequence&&
        empty_segment_decoded.records.empty(),
        "round-trip valid empty handoff journal log segment");
+ // The final representable non-exhausted journal sequence is UINT64_MAX - 1.
+ // A one-record suffix ending there must remain valid; only a record at
+ // UINT64_MAX would exhaust the sequence space and be rejected.
+ auto boundary_segment=segment;
+ boundary_segment.generation=segment.generation+2;
+ boundary_segment.base_sequence=std::numeric_limits<std::uint64_t>::max()-2;
+ boundary_segment.records.front().sequence=std::numeric_limits<std::uint64_t>::max()-1;
+ const auto boundary_segment_bytes=RegionHandoffJournalLogSegmentCodec::encode(boundary_segment);
+ RegionHandoffJournalLogSegment boundary_segment_decoded;
+ check(boundary_segment_bytes&&
+       RegionHandoffJournalLogSegmentCodec::decode(*boundary_segment_bytes,boundary_segment_decoded)&&
+       boundary_segment_decoded.generation==boundary_segment.generation&&
+       boundary_segment_decoded.base_sequence==boundary_segment.base_sequence&&
+       boundary_segment_decoded.records.size()==1&&
+       boundary_segment_decoded.records.front().sequence==std::numeric_limits<std::uint64_t>::max()-1,
+       "round-trip log segment ending at UINT64_MAX - 1");
  auto trailing_garbage_segment=empty_segment_bytes.value_or(std::vector<std::uint8_t>{});
  trailing_garbage_segment.push_back(0xA5);
  const RegionHandoffJournalLogSegment preserved_empty_segment{777,778,{r}};

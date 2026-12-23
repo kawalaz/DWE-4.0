@@ -1,3 +1,9 @@
+### Accept final non-exhausted log-segment sequence (2026-12-23)
+- Added a positive DWHL codec boundary test for a one-record suffix whose final sequence is `UINT64_MAX - 1`.
+- The segment must encode and decode successfully with its generation, base sequence, and final record sequence preserved. This complements the rejection case for a record at `UINT64_MAX` and verifies the precise exhaustion boundary.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
 ### Verify indeterminate publication short-circuits later stages (2026-12-22)
 - Extended generation-publisher fault injection to count calls at each storage boundary. An indeterminate checkpoint must prevent segment and manifest publication; an indeterminate segment must prevent manifest publication; an indeterminate manifest is propagated after both immutable inputs have been prepared.
 - This verifies that ambiguous outcomes stop the transaction immediately instead of allowing later writes to obscure which generation may have become durable. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
