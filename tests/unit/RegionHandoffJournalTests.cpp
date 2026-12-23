@@ -985,6 +985,16 @@ int main(){
   check(unreadable_previous_store.publish(unreadable_previous_generation_three,unreadable_previous_lock)==RegionHandoffJournalManifestStoreResult::Durable&&
         unreadable_previous_store.publish(unreadable_previous_generation_four,unreadable_previous_lock)==RegionHandoffJournalManifestStoreResult::Durable,
         "seed active and previous manifests before ambiguous previous read");
+  // Force the publisher down the corrupt-active recovery path, where it
+  // must read the previous manifest before replacing the active file.
+  {
+   std::ofstream corrupt_active(unreadable_previous_directory/"manifest.active.dwhm",
+                                std::ios::binary|std::ios::trunc);
+   const char truncated[]={'D','W','H','M'};
+   corrupt_active.write(truncated,sizeof(truncated));
+  }
+  check(std::filesystem::file_size(unreadable_previous_directory/"manifest.active.dwhm")==4,
+        "corrupt active manifest before ambiguous previous read");
   const auto unreadable_previous_path=unreadable_previous_directory/"manifest.previous.dwhm";
   std::error_code unreadable_previous_error;
   std::filesystem::remove(unreadable_previous_path,unreadable_previous_error);
@@ -995,7 +1005,7 @@ int main(){
    check(unreadable_previous_store.publish(unreadable_previous_generation_five,unreadable_previous_lock)==
          RegionHandoffJournalManifestStoreResult::Indeterminate,
          "refuse publication when previous manifest read is ambiguous");
-   check(std::filesystem::file_size(unreadable_previous_directory/"manifest.active.dwhm")==64&&
+   check(std::filesystem::file_size(unreadable_previous_directory/"manifest.active.dwhm")==4&&
          std::filesystem::is_directory(unreadable_previous_path),
          "preserve valid active manifest and unreadable previous path after indeterminate publication");
   }
