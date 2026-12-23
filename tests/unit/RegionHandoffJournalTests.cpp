@@ -1688,6 +1688,41 @@ int main(){
           no_generation_sentinel.transfer_count()==1&&
           no_generation_sentinel.latest(9914,{7},{10},{20},12).has_value(),
           "preserve live journal when valid manifests reference only corrupt generations");
+    // Keep both checkpoints valid and make both referenced log segments
+    // structurally corrupt. Recovery must reject every manifest candidate
+    // without replacing the caller's existing journal.
+    {
+     std::ofstream restore_active_checkpoint(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+     restore_active_checkpoint.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                                     static_cast<std::streamsize>(cp2_bytes->size()));
+    }
+    {
+     std::ofstream restore_previous_checkpoint(previous_checkpoint_path,std::ios::binary|std::ios::trunc);
+     restore_previous_checkpoint.write(reinterpret_cast<const char*>(cp1_bytes->data()),
+                                       static_cast<std::streamsize>(cp1_bytes->size()));
+    }
+    const auto previous_segment_path=corrupt_generation_root/"segments"/"log-segment-61.dwhl";
+    {
+     std::ofstream corrupt_active_segment(active_segment_path,std::ios::binary|std::ios::trunc);
+     const char damage[]={'D','W','H','L'};
+     corrupt_active_segment.write(damage,sizeof(damage));
+    }
+    {
+     std::ofstream corrupt_previous_segment(previous_segment_path,std::ios::binary|std::ios::trunc);
+     const char damage[]={'D','W','H','L'};
+     corrupt_previous_segment.write(damage,sizeof(damage));
+    }
+    RegionHandoffJournal no_segment_generation_sentinel;
+    MemoryStore no_segment_generation_store;
+    auto no_segment_generation_record=r;no_segment_generation_record.transfer_id=9915;
+    check(no_segment_generation_sentinel.append(no_segment_generation_store,no_segment_generation_record),
+          "seed live journal before no-recoverable-segment-generation recovery");
+    const auto no_segment_generation_result=FileRegionHandoffJournalGenerationRecovery::recover(
+     no_segment_generation_sentinel,mfs,cps,logs,corrupt_generation_lock);
+    check(no_segment_generation_result==RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
+          no_segment_generation_sentinel.transfer_count()==1&&
+          no_segment_generation_sentinel.latest(9915,{7},{10},{20},12).has_value(),
+          "preserve live journal when valid manifests reference only corrupt log segments");
    }
   }
  }
