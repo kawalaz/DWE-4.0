@@ -790,6 +790,23 @@ int main(){
        RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
            RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
        "preserve caller log segment output when record sequence is non-contiguous");
+ auto exhausted_record_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(exhausted_record_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()+88){
+   for(std::size_t i=16;i<24;++i)exhausted_record_segment[i]=0xff;
+   const auto base_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(exhausted_record_segment.data(),24));
+   for(int i=0;i<8;++i)exhausted_record_segment[24+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(base_checksum>>(56-8*i));
+   for(std::size_t i=8;i<16;++i)exhausted_record_segment[32+i]=0xff;
+   const auto record_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(exhausted_record_segment.data()+32,80));
+   for(int i=0;i<8;++i)exhausted_record_segment[32+80+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(record_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalLogSegmentCodec::decode(exhausted_record_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when record sequence reaches UINT64_MAX");
  malformed_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
  if(malformed_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()+88){
    malformed_segment[32+56]=0xff;

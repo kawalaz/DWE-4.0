@@ -2932,3 +2932,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added DWHL decoder failure-atomicity coverage for an exhausted `UINT64_MAX` base sequence with a recomputed header checksum, and for an embedded record whose sequence is non-contiguous with the segment base while its record checksum remains valid.
 - Both cases must fail semantic validation without modifying the caller-owned segment; canonical re-encoding verifies the full output remains unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject exhausted log-segment record sequence (2026-12-23)
+- Added a DWHL decoder test whose base sequence is `UINT64_MAX - 1` and whose embedded record sequence is `UINT64_MAX`, with both header and record checksums recomputed so validation reaches the sequence boundary.
+- The decoder must reject the exhausted sequence and leave the caller-owned output unchanged, verified by canonical re-encoding.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
