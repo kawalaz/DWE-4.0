@@ -887,6 +887,26 @@ int main(){
   check(segment_store.load(segment.generation,segment.base_sequence,segment_digest,loaded_segment)&&
         loaded_segment.records.size()==1&&loaded_segment.records.front().transfer_id==9002,
         "load log segment with manifest generation, base and digest binding");
+  const auto empty_store_segment=empty_segment;
+  const auto empty_store_bytes=RegionHandoffJournalLogSegmentCodec::encode(empty_store_segment);
+  const auto empty_store_digest=empty_store_bytes
+      ? RegionHandoffJournalLogSegmentCodec::digest(*empty_store_bytes) : 0;
+  check(empty_store_bytes&&
+        segment_store.publish(empty_store_segment,segment_lock)==
+            RegionHandoffJournalLogSegmentStoreResult::Durable,
+        "publish valid empty immutable log segment generation");
+  check(empty_store_bytes&&
+        segment_store.publish(empty_store_segment,segment_lock)==
+            RegionHandoffJournalLogSegmentStoreResult::AlreadyExists,
+        "identical empty log segment publication is idempotent");
+  RegionHandoffJournalLogSegment loaded_empty_segment{999,999,{r}};
+  check(empty_store_bytes&&
+        segment_store.load(empty_store_segment.generation,empty_store_segment.base_sequence,
+                           empty_store_digest,loaded_empty_segment)&&
+        loaded_empty_segment.generation==empty_store_segment.generation&&
+        loaded_empty_segment.base_sequence==empty_store_segment.base_sequence&&
+        loaded_empty_segment.records.empty(),
+        "load empty immutable log segment with manifest generation, base and digest binding");
   auto conflicting_segment=segment;
   conflicting_segment.records.front().region={99};
   check(segment_store.publish(conflicting_segment,segment_lock)==RegionHandoffJournalLogSegmentStoreResult::Conflict,

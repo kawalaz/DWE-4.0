@@ -1,3 +1,9 @@
+### Persist and recover empty log-segment generations (2026-12-23)
+- Extended the immutable DWHL generation-store test beyond codec round-trip: publish an empty segment, verify identical republish returns `AlreadyExists`, and load it using its generation, base sequence, and digest.
+- The loaded output must preserve generation/base metadata and contain no records. This covers the durable store path when a checkpoint already includes the full journal.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
 ### Accept final non-exhausted log-segment sequence (2026-12-23)
 - Added a positive DWHL codec boundary test for a one-record suffix whose final sequence is `UINT64_MAX - 1`.
 - The segment must encode and decode successfully with its generation, base sequence, and final record sequence preserved. This complements the rejection case for a record at `UINT64_MAX` and verifies the precise exhaustion boundary.
