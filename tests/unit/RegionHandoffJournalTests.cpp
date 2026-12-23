@@ -1384,6 +1384,29 @@ int main(){
          publish_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
         published_recovery.next_sequence()==1,
         "recover generation committed by publisher");
+  // An empty suffix must preserve the checkpoint's transfer state, not just
+  // recover an empty journal. The checkpoint already contains sequence 1.
+  RegionHandoffJournalRecord checkpointed_transfer;
+  checkpointed_transfer.sequence=1;checkpointed_transfer.transfer_id=9899;
+  checkpointed_transfer.region={7};checkpointed_transfer.source={10};
+  checkpointed_transfer.target={20};checkpointed_transfer.source_epoch=12;
+  checkpointed_transfer.event=RegionHandoffJournalEvent::Begun;
+  RegionHandoffJournalCheckpoint checkpoint_with_empty_suffix{73,1,{checkpointed_transfer}};
+  RegionHandoffJournalLogSegment empty_recovery_suffix{83,1,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         checkpoint_with_empty_suffix,empty_recovery_suffix,2,publish_checkpoints,
+         publish_segments,publish_manifests,publish_lock)==
+         RegionHandoffJournalGenerationPublishResult::Durable,
+        "publish checkpoint containing transfer state with an empty suffix");
+  RegionHandoffJournal recovered_empty_suffix;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+         recovered_empty_suffix,publish_manifests,publish_checkpoints,publish_segments,
+         publish_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_empty_suffix.next_sequence()==2&&
+        recovered_empty_suffix.transfer_count()==1&&
+        !recovered_empty_suffix.recovery_required(),
+        "recover checkpoint transfer state unchanged through an empty suffix");
+
   auto mismatched_segment=publish_segment;
   mismatched_segment.base_sequence=1;
   check(FileRegionHandoffJournalGenerationPublisher::publish(

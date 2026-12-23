@@ -1,3 +1,8 @@
+### Recover checkpoint state through an empty log suffix (2026-12-23)
+- Extended the full generation-publisher/recovery integration test with a checkpoint that already contains one valid transfer record and an empty DWHL suffix.
+- The generation must publish and recover as active, preserving the checkpointed transfer count and advancing next_sequence from the checkpoint base without requiring suffix records.
+- This distinguishes a valid empty suffix from an empty journal and verifies checkpoint state survives the complete durable generation path. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Persist and recover empty log-segment generations (2026-12-23)
 - Extended the immutable DWHL generation-store test beyond codec round-trip: publish an empty segment, verify identical republish returns `AlreadyExists`, and load it using its generation, base sequence, and digest.
 - The loaded output must preserve generation/base metadata and contain no records. This covers the durable store path when a checkpoint already includes the full journal.
