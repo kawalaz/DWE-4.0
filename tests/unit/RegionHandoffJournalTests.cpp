@@ -724,6 +724,13 @@ int main(){
        RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
            RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
        "preserve caller log segment output when header checksum validation fails");
+ auto damaged_embedded_record_checksum=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(damaged_embedded_record_checksum.size()>=RegionHandoffJournalLogSegmentCodec::header_size()+8)
+   damaged_embedded_record_checksum.back()^=1;
+ check(!RegionHandoffJournalLogSegmentCodec::decode(damaged_embedded_record_checksum,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when embedded record checksum validation fails");
  auto truncated_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
  if(!truncated_segment.empty()) truncated_segment.pop_back();
  check(!RegionHandoffJournalLogSegmentCodec::decode(truncated_segment,preserved_segment)&&
