@@ -1025,6 +1025,30 @@ int main(){
        invalid_checkpoint_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint,
        "reject invalid checkpoint before reading suffix");
 
+ // A valid first suffix record must not leak checkpoint or replayed state
+ // when a later record breaks the transfer progression.
+ auto staged_before_failure=checkpoint_begin;
+ staged_before_failure.sequence=3;
+ staged_before_failure.event=RegionHandoffJournalEvent::SnapshotStaged;
+ staged_before_failure.snapshot_sequence=40;
+ auto invalid_after_staged=staged_before_failure;
+ invalid_after_staged.sequence=4;
+ invalid_after_staged.event=RegionHandoffJournalEvent::Activated;
+ invalid_after_staged.final_delta_sequence=44;
+ MemoryStore late_invalid_suffix;
+ const auto staged_before_failure_bytes=RegionHandoffJournalCodec::encode(staged_before_failure);
+ const auto invalid_after_staged_bytes=RegionHandoffJournalCodec::encode(invalid_after_staged);
+ if(staged_before_failure_bytes)late_invalid_suffix.records.push_back(*staged_before_failure_bytes);
+ if(invalid_after_staged_bytes)late_invalid_suffix.records.push_back(*invalid_after_staged_bytes);
+ RegionHandoffJournal late_invalid_recovery;
+ check(staged_before_failure_bytes&&invalid_after_staged_bytes&&
+       !late_invalid_recovery.recover_from_checkpoint(two_transfer_checkpoint,late_invalid_suffix)&&
+       late_invalid_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidProgression&&
+       late_invalid_recovery.failed_record_index()==2&&late_invalid_recovery.failed_sequence()==4&&
+       late_invalid_recovery.recovery_required()&&late_invalid_recovery.transfer_count()==0&&
+       late_invalid_recovery.next_sequence()==1,
+       "discard checkpoint and valid suffix prefix when later suffix progression is invalid");
+
  // A suffix-store read failure after a previously successful recovery must
  // discard the old live state rather than leave it visible as trusted state.
  MemoryStore seeded_state_store;
