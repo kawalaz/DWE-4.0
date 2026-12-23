@@ -1723,10 +1723,11 @@ int main(){
           no_segment_generation_sentinel.transfer_count()==1&&
           no_segment_generation_sentinel.latest(9915,{7},{10},{20},12).has_value(),
           "preserve live journal when valid manifests reference only corrupt log segments");
-   }
+
     // Both manifests can be structurally valid while disagreeing with the
     // checkpoint's committed sequence. Such candidates must not be replayed.
     {
+     const auto mismatch_previous_segment_path=corrupt_generation_root/"segments"/"log-segment-61.dwhl";
      auto mismatched_active=active_manifest;
      mismatched_active.base_sequence=cp2.last_global_sequence+1;
      auto mismatched_previous=previous_manifest;
@@ -1752,7 +1753,7 @@ int main(){
                                     static_cast<std::streamsize>(log2_bytes->size()));
       }
       {
-       std::ofstream restore_previous_segment(previous_segment_path,std::ios::binary|std::ios::trunc);
+       std::ofstream restore_previous_segment(mismatch_previous_segment_path,std::ios::binary|std::ios::trunc);
        restore_previous_segment.write(reinterpret_cast<const char*>(log1_bytes->data()),
                                       static_cast<std::streamsize>(log1_bytes->size()));
       }
