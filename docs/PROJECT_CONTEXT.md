@@ -2837,3 +2837,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added direct store-level regressions that replace a checkpoint or log-segment generation file with a directory, forcing an ambiguous I/O read.
 - Both `load_result` APIs must return `IoError` without modifying the caller-provided decoded output; this complements recovery-level fail-closed coverage.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Active manifest candidate enumeration I/O atomicity (2026-12-23)
+- Extended the unreadable-active-manifest fixture to exercise `load_candidates_result` directly.
+- A directory at the active manifest path must return `IoError`, clear pre-populated candidates, and reset the active candidate count, matching the previous-manifest I/O regression.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

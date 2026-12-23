@@ -1435,6 +1435,13 @@ int main(){
           io_manifest_sentinel.transfer_count()==1&&
           io_manifest_sentinel.latest(9901,{7},{10},{20},12).has_value(),
           "do not fall back when active manifest read fails with I/O error");
+    std::vector<RegionHandoffJournalManifest> active_io_candidates{good};
+    std::size_t active_io_candidate_count=1;
+    const auto active_io_candidates_result=generation_manifests.load_candidates_result(
+     active_io_candidates,&active_io_candidate_count);
+    check(active_io_candidates_result==FileRegionHandoffJournalLoadResult::IoError&&
+          active_io_candidates.empty()&&active_io_candidate_count==0,
+          "clear manifest candidates and active count when active manifest read is ambiguous");
     std::filesystem::remove_all(active_manifest_path,manifest_io_error);
     manifest_io_error.clear();
     if(broken_manifest_bytes){
