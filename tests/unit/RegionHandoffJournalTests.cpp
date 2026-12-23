@@ -709,6 +709,17 @@ int main(){
        segment_decoded.records.size()==1&&
        segment_decoded.records.front().sequence==segment.base_sequence+1,
        "round-trip versioned handoff journal log segment");
+ // A generation may contain no suffix records when the checkpoint already
+ // covers the complete journal. The empty DWHL payload is still a valid image.
+ const RegionHandoffJournalLogSegment empty_segment{segment.generation+1,segment.base_sequence,{}};
+ const auto empty_segment_bytes=RegionHandoffJournalLogSegmentCodec::encode(empty_segment);
+ RegionHandoffJournalLogSegment empty_segment_decoded{999,999,{r}};
+ check(empty_segment_bytes&&
+       RegionHandoffJournalLogSegmentCodec::decode(*empty_segment_bytes,empty_segment_decoded)&&
+       empty_segment_decoded.generation==empty_segment.generation&&
+       empty_segment_decoded.base_sequence==empty_segment.base_sequence&&
+       empty_segment_decoded.records.empty(),
+       "round-trip valid empty handoff journal log segment");
  auto corrupt_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
  if(!corrupt_segment.empty()) corrupt_segment.back()^=1;
  const RegionHandoffJournalLogSegment unchanged_segment{901,902,{r}};

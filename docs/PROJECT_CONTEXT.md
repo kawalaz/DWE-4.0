@@ -2950,3 +2950,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a DWHL decoder failure-atomicity case that corrupts the checksum of an embedded journal record while leaving the segment header intact.
 - Decode must reject the segment and preserve the complete caller-owned output, verified by canonical re-encoding. This isolates embedded-record integrity failure from the segment-header checksum path.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify valid empty log-segment suffix (2026-12-23)
+- Added a positive DWHL codec regression for an empty suffix: a checkpoint may already cover the complete journal, so a segment with a valid generation/base sequence and zero records must encode and decode successfully.
+- The test verifies the decoded generation and base sequence and confirms that the resulting record list is empty. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
