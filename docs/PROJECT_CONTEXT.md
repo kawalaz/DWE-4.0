@@ -2831,3 +2831,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the ambiguous previous-manifest I/O regression to call the manifest store directly with pre-populated output candidates and a nonzero active-candidate count.
 - `load_candidates_result` must return `IoError`, clear the partial output vector, and reset the active count to zero rather than exposing a partial candidate set. Recovery is still checked separately for `Indeterminate` and preservation of the live journal.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve checkpoint and segment outputs on ambiguous reads (2026-12-23)
+- Added direct store-level regressions that replace a checkpoint or log-segment generation file with a directory, forcing an ambiguous I/O read.
+- Both `load_result` APIs must return `IoError` without modifying the caller-provided decoded output; this complements recovery-level fail-closed coverage.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

@@ -624,6 +624,25 @@ int main(){
   check(!segment_store.load(segment.generation,segment.base_sequence,segment_digest,loaded_segment)&&
         loaded_segment.base_sequence==unchanged_segment.base_sequence,
         "reject corrupt log segment without changing caller output");
+  std::error_code remove_segment_error;
+  std::filesystem::remove(segment_file,remove_segment_error);
+  check(!remove_segment_error,"remove corrupt segment before ambiguous-read fixture");
+  std::error_code create_segment_directory_error;
+  std::filesystem::create_directory(segment_file,create_segment_directory_error);
+  check(!create_segment_directory_error,"create segment directory for ambiguous-read fixture");
+  if(!create_segment_directory_error){
+   const auto before_io_error=loaded_segment;
+   check(segment_store.load_result(segment.generation,segment.base_sequence,segment_digest,loaded_segment)==
+         FileRegionHandoffJournalLoadResult::IoError&&
+         loaded_segment.generation==before_io_error.generation&&
+         loaded_segment.base_sequence==before_io_error.base_sequence&&
+         loaded_segment.records.size()==before_io_error.records.size()&&
+         loaded_segment.records.front().transfer_id==before_io_error.records.front().transfer_id,
+         "preserve caller segment output when file read fails ambiguously");
+   std::error_code cleanup_segment_directory_error;
+   std::filesystem::remove_all(segment_file,cleanup_segment_directory_error);
+   check(!cleanup_segment_directory_error,"remove ambiguous segment directory fixture");
+  }
  }
  // An oversized immutable segment is an occupied generation, not an ambiguous I/O failure.
  const auto oversized_segment_directory=std::filesystem::temp_directory_path()/
@@ -722,6 +741,24 @@ int main(){
         loaded_checkpoint.generation==unchanged_checkpoint.generation&&
         loaded_checkpoint.last_global_sequence==unchanged_checkpoint.last_global_sequence,
         "reject corrupt checkpoint without changing caller output");
+  std::error_code remove_checkpoint_error;
+  std::filesystem::remove(checkpoint_file,remove_checkpoint_error);
+  check(!remove_checkpoint_error,"remove corrupt checkpoint before ambiguous-read fixture");
+  std::error_code create_checkpoint_directory_error;
+  std::filesystem::create_directory(checkpoint_file,create_checkpoint_directory_error);
+  check(!create_checkpoint_directory_error,"create checkpoint directory for ambiguous-read fixture");
+  if(!create_checkpoint_directory_error){
+   const auto before_io_error=loaded_checkpoint;
+   check(checkpoint_store.load_result(checkpoint.generation,loaded_checkpoint)==
+         FileRegionHandoffJournalLoadResult::IoError&&
+         loaded_checkpoint.generation==before_io_error.generation&&
+         loaded_checkpoint.last_global_sequence==before_io_error.last_global_sequence&&
+         loaded_checkpoint.latest_records.size()==before_io_error.latest_records.size(),
+         "preserve caller checkpoint output when file read fails ambiguously");
+   std::error_code cleanup_checkpoint_directory_error;
+   std::filesystem::remove_all(checkpoint_file,cleanup_checkpoint_directory_error);
+   check(!cleanup_checkpoint_directory_error,"remove ambiguous checkpoint directory fixture");
+  }
  }
  {
   FileRegionHandoffJournalCheckpointStore bounded_store(checkpoint_directory,40);
