@@ -3115,3 +3115,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a direct recovery regression with a valid first suffix milestone followed by an invalid transition.
 - Recovery must not expose either checkpoint state or the valid suffix prefix; it remains recovery-required, resets the next sequence, and reports the failing suffix record index and sequence.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Diagnose corrupt checkpoint suffix after a valid prefix (2026-12-24)
+- Added a checkpoint-recovery regression with one valid suffix milestone followed by a truncated/corrupt record.
+- Recovery must report `CorruptRecord`, identify the second suffix entry, leave the untrusted sequence diagnostic at zero, and expose neither checkpoint state nor the valid suffix prefix.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

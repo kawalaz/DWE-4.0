@@ -1049,6 +1049,20 @@ int main(){
        late_invalid_recovery.next_sequence()==1,
        "discard checkpoint and valid suffix prefix when later suffix progression is invalid");
 
+ // A malformed later suffix record must report its exact position without
+ // exposing the checkpoint or an earlier successfully decoded suffix record.
+ MemoryStore corrupt_late_suffix;
+ if(staged_before_failure_bytes)corrupt_late_suffix.records.push_back(*staged_before_failure_bytes);
+ corrupt_late_suffix.records.push_back(std::vector<std::uint8_t>{0x44,0x57,0x48});
+ RegionHandoffJournal corrupt_late_recovery;
+ check(staged_before_failure_bytes&&
+       !corrupt_late_recovery.recover_from_checkpoint(two_transfer_checkpoint,corrupt_late_suffix)&&
+       corrupt_late_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::CorruptRecord&&
+       corrupt_late_recovery.failed_record_index()==2&&corrupt_late_recovery.failed_sequence()==0&&
+       corrupt_late_recovery.recovery_required()&&corrupt_late_recovery.transfer_count()==0&&
+       corrupt_late_recovery.next_sequence()==1,
+       "discard checkpoint and valid suffix prefix when a later suffix record is corrupt");
+
  // A suffix-store read failure after a previously successful recovery must
  // discard the old live state rather than leave it visible as trusted state.
  MemoryStore seeded_state_store;
