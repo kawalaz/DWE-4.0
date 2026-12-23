@@ -759,6 +759,26 @@ int main(){
        rewritten_delta_recovery.transfer_count()==0,
        "reject final-delta sequence mutation after authority commit during suffix recovery");
 
+ // A snapshot sequence is immutable once staged. A later legal final-delta
+ // seal must not be able to rewrite the snapshot while replaying a suffix.
+ auto frozen_checkpoint=two_transfer_checkpoint;
+ frozen_checkpoint.latest_records[1].event=RegionHandoffJournalEvent::SourceFrozen;
+ frozen_checkpoint.latest_records[1].snapshot_sequence=40;
+ auto rewritten_snapshot=frozen_checkpoint.latest_records[1];
+ rewritten_snapshot.sequence=3;
+ rewritten_snapshot.event=RegionHandoffJournalEvent::FinalDeltaSealed;
+ rewritten_snapshot.snapshot_sequence=41;
+ rewritten_snapshot.final_delta_sequence=44;
+ MemoryStore rewritten_snapshot_suffix;
+ const auto rewritten_snapshot_bytes=RegionHandoffJournalCodec::encode(rewritten_snapshot);
+ if(rewritten_snapshot_bytes)rewritten_snapshot_suffix.records.push_back(*rewritten_snapshot_bytes);
+ RegionHandoffJournal rewritten_snapshot_recovery;
+ check(rewritten_snapshot_bytes&&
+       !rewritten_snapshot_recovery.recover_from_checkpoint(frozen_checkpoint,rewritten_snapshot_suffix)&&
+       rewritten_snapshot_recovery.recovery_required()&&
+       rewritten_snapshot_recovery.transfer_count()==0,
+       "reject snapshot sequence mutation during final-delta suffix recovery");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);

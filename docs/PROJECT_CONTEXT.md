@@ -1,3 +1,8 @@
+### Reject snapshot-sequence mutation during checkpoint suffix recovery (2026-12-23)
+- Added a recovery regression with a checkpointed `SourceFrozen` transfer carrying snapshot sequence 40.
+- The suffix uses the legal next event `FinalDeltaSealed` but attempts to change the snapshot sequence to 41 while sealing final delta 44; recovery must reject the mutation and expose no partial transfer state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Recover checkpoint state through an empty log suffix (2026-12-23)
 - Extended the full generation-publisher/recovery integration test with a checkpoint that already contains one valid transfer record and an empty DWHL suffix.
 - The generation must publish and recover as active, preserving the checkpointed transfer count and advancing next_sequence from the checkpoint base without requiring suffix records.
