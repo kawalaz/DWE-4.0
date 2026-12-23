@@ -244,6 +244,20 @@ int main(){
         RegionHandoffJournalCodec::encode(version_output)==
             RegionHandoffJournalCodec::encode(preserved_record),
         "preserve caller record output when version validation fails");
+  auto nonzero_reserved=*codec_record_bytes;
+  nonzero_reserved[5]=1;refresh_record_checksum(nonzero_reserved);
+  auto reserved_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(nonzero_reserved,reserved_output)&&
+        RegionHandoffJournalCodec::encode(reserved_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when reserved header byte is nonzero");
+  auto invalid_event=*codec_record_bytes;
+  invalid_event[56]=0xff;refresh_record_checksum(invalid_event);
+  auto event_output=preserved_record;
+  check(!RegionHandoffJournalCodec::decode(invalid_event,event_output)&&
+        RegionHandoffJournalCodec::encode(event_output)==
+            RegionHandoffJournalCodec::encode(preserved_record),
+        "preserve caller record output when event value is invalid");
  }
  check(journal.append(store,r),"append begin");
  auto reused_id=r;reused_id.region={8};
