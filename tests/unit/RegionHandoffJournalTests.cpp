@@ -664,6 +664,35 @@ int main(){
        interleaved_second&&interleaved_second->event==RegionHandoffJournalEvent::SnapshotStaged&&
        interleaved_second->snapshot_sequence==40,
        "replay interleaved suffix records across multiple checkpointed transfers");
+ MemoryStore repeated_transfer_suffix;
+ auto staged_second=checkpoint_other;
+ staged_second.sequence=3;
+ staged_second.event=RegionHandoffJournalEvent::SnapshotStaged;
+ staged_second.snapshot_sequence=40;
+ auto freeze_intent_second=staged_second;
+ freeze_intent_second.sequence=4;
+ freeze_intent_second.event=RegionHandoffJournalEvent::SourceFreezeIntent;
+ auto frozen_second=staged_second;
+ frozen_second.sequence=5;
+ frozen_second.event=RegionHandoffJournalEvent::SourceFrozen;
+ const auto staged_second_bytes=RegionHandoffJournalCodec::encode(staged_second);
+ const auto freeze_intent_second_bytes=RegionHandoffJournalCodec::encode(freeze_intent_second);
+ const auto frozen_second_bytes=RegionHandoffJournalCodec::encode(frozen_second);
+ if(staged_second_bytes)repeated_transfer_suffix.records.push_back(*staged_second_bytes);
+ if(freeze_intent_second_bytes)repeated_transfer_suffix.records.push_back(*freeze_intent_second_bytes);
+ if(frozen_second_bytes)repeated_transfer_suffix.records.push_back(*frozen_second_bytes);
+ RegionHandoffJournal repeated_transfer_recovery;
+ const bool repeated_transfer_recovered=repeated_transfer_recovery.recover_from_checkpoint(
+     two_transfer_checkpoint,repeated_transfer_suffix);
+ const auto repeated_first=repeated_transfer_recovery.latest(9001,{7},{10},{20},12);
+ const auto repeated_second=repeated_transfer_recovery.latest(9002,{7},{10},{20},12);
+ check(staged_second_bytes&&freeze_intent_second_bytes&&frozen_second_bytes&&
+       repeated_transfer_recovered&&repeated_transfer_recovery.next_sequence()==6&&
+       repeated_transfer_recovery.transfer_count()==2&&
+       repeated_first&&repeated_first->event==RegionHandoffJournalEvent::Begun&&
+       repeated_second&&repeated_second->event==RegionHandoffJournalEvent::SourceFrozen&&
+       repeated_second->snapshot_sequence==40,
+       "replay multiple successive milestones for one checkpointed transfer");
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);

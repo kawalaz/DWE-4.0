@@ -3005,3 +3005,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a recovery regression where two contiguous suffix records advance different transfer identities from the same checkpoint: transfer 9002 is staged at sequence 3, then transfer 9001 at sequence 4.
 - The test verifies both updated states and snapshot sequence values, transfer count preservation, and next global sequence 5 after replay.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Replay successive milestones for one checkpointed transfer (2026-12-23)
+- Added recovery coverage for a three-record contiguous suffix advancing transfer 9002 through SnapshotStaged, SourceFreezeIntent, and SourceFrozen while transfer 9001 remains unchanged.
+- The test verifies the final milestone, immutable snapshot sequence, both retained transfer identities, and next global sequence 6.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
