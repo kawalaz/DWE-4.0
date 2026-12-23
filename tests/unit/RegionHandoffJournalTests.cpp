@@ -969,6 +969,41 @@ int main(){
  std::filesystem::remove_all(unreadable_active_directory,unreadable_active_cleanup_error);
  check(!unreadable_active_cleanup_error,"remove unreadable-active manifest publication test directory");
 
+
+ // An ambiguous previous-manifest read must also stop publication before
+ // replacing the valid active generation.
+ const auto unreadable_previous_directory=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-manifest-unreadable-previous-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalManifestStore unreadable_previous_store(unreadable_previous_directory);
+  FileRegionHandoffJournalCoordinationLock unreadable_previous_lock(unreadable_previous_directory/"journal.lock");
+  check(unreadable_previous_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for unreadable-previous publication regression");
+  auto unreadable_previous_generation_three=manifest;
+  auto unreadable_previous_generation_four=manifest;unreadable_previous_generation_four.generation=4;unreadable_previous_generation_four.log_generation=12;
+  auto unreadable_previous_generation_five=manifest;unreadable_previous_generation_five.generation=5;unreadable_previous_generation_five.log_generation=13;
+  check(unreadable_previous_store.publish(unreadable_previous_generation_three,unreadable_previous_lock)==RegionHandoffJournalManifestStoreResult::Durable&&
+        unreadable_previous_store.publish(unreadable_previous_generation_four,unreadable_previous_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+        "seed active and previous manifests before ambiguous previous read");
+  const auto unreadable_previous_path=unreadable_previous_directory/"manifest.previous.dwhm";
+  std::error_code unreadable_previous_error;
+  std::filesystem::remove(unreadable_previous_path,unreadable_previous_error);
+  check(!unreadable_previous_error,"remove previous manifest before unreadable-previous publisher fixture");
+  std::filesystem::create_directory(unreadable_previous_path,unreadable_previous_error);
+  check(!unreadable_previous_error,"create unreadable previous-manifest directory for publisher fixture");
+  if(!unreadable_previous_error){
+   check(unreadable_previous_store.publish(unreadable_previous_generation_five,unreadable_previous_lock)==
+         RegionHandoffJournalManifestStoreResult::Indeterminate,
+         "refuse publication when previous manifest read is ambiguous");
+   check(std::filesystem::file_size(unreadable_previous_directory/"manifest.active.dwhm")==64&&
+         std::filesystem::is_directory(unreadable_previous_path),
+         "preserve valid active manifest and unreadable previous path after indeterminate publication");
+  }
+ }
+ std::error_code unreadable_previous_cleanup_error;
+ std::filesystem::remove_all(unreadable_previous_directory,unreadable_previous_cleanup_error);
+ check(!unreadable_previous_cleanup_error,"remove unreadable-previous manifest publication test directory");
+
  std::error_code manifest_cleanup_error;
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");

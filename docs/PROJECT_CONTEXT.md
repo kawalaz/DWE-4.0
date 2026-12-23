@@ -2849,3 +2849,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a publisher-level regression after seeding active and previous generations, then replacing the active manifest path with a directory to force an I/O/ambiguous read.
 - Publishing a newer generation must return `Indeterminate`, leave the unreadable active path untouched, and preserve the previous manifest file rather than treating the active read as verified corruption.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Refuse manifest publication on ambiguous previous reads (2026-12-23)
+- Added a publisher-level regression with a valid active manifest and the previous manifest path replaced by a directory to force an ambiguous I/O read.
+- Publishing a newer generation must return `Indeterminate` while preserving both the valid active manifest and unreadable previous path.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
