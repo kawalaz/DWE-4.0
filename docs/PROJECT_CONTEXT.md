@@ -3029,3 +3029,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the contiguous checkpoint-suffix recovery regression beyond AuthorityCommitted through ActivationIntent and Activated.
 - The test verifies both activation records decode and replay, the transfer reaches terminal Activated, snapshot sequence 40 and final-delta sequence 44 remain intact, the unrelated checkpointed transfer remains Begun, and next global sequence advances to 11.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject final-delta mutation during checkpoint suffix recovery (2026-12-23)
+- Added a recovery regression with a checkpointed AuthorityCommitted transfer carrying snapshot sequence 40 and final-delta sequence 44.
+- The suffix uses the legal next event ActivationIntent but changes final-delta sequence to 45; recovery must reject the semantic mutation and expose no partial transfer state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

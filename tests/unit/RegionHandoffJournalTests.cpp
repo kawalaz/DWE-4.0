@@ -739,6 +739,26 @@ int main(){
        committed_suffix_second->final_delta_sequence==44,
        "replay authority commit and activation milestones from checkpoint suffix");
 
+ // Once the authority commit records a final-delta sequence, recovery must
+ // reject a later legal activation event that attempts to rewrite that sequence.
+ auto committed_checkpoint=two_transfer_checkpoint;
+ committed_checkpoint.latest_records[1].event=RegionHandoffJournalEvent::AuthorityCommitted;
+ committed_checkpoint.latest_records[1].snapshot_sequence=40;
+ committed_checkpoint.latest_records[1].final_delta_sequence=44;
+ auto rewritten_delta=committed_checkpoint.latest_records[1];
+ rewritten_delta.sequence=3;
+ rewritten_delta.event=RegionHandoffJournalEvent::ActivationIntent;
+ rewritten_delta.final_delta_sequence=45;
+ MemoryStore rewritten_delta_suffix;
+ const auto rewritten_delta_bytes=RegionHandoffJournalCodec::encode(rewritten_delta);
+ if(rewritten_delta_bytes)rewritten_delta_suffix.records.push_back(*rewritten_delta_bytes);
+ RegionHandoffJournal rewritten_delta_recovery;
+ check(rewritten_delta_bytes&&
+       !rewritten_delta_recovery.recover_from_checkpoint(committed_checkpoint,rewritten_delta_suffix)&&
+       rewritten_delta_recovery.recovery_required()&&
+       rewritten_delta_recovery.transfer_count()==0,
+       "reject final-delta sequence mutation after authority commit during suffix recovery");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
