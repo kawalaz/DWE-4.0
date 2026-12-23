@@ -779,6 +779,21 @@ int main(){
        rewritten_snapshot_recovery.transfer_count()==0,
        "reject snapshot sequence mutation during final-delta suffix recovery");
 
+ // Activated is terminal: a later journal event must not resurrect the transfer.
+ auto activated_checkpoint=checkpoint;
+ auto resurrected_transfer=activated_checkpoint.latest_records.front();
+ resurrected_transfer.sequence=activated_checkpoint.last_global_sequence+1;
+ resurrected_transfer.event=RegionHandoffJournalEvent::ActivationIntent;
+ MemoryStore resurrection_suffix;
+ const auto resurrected_transfer_bytes=RegionHandoffJournalCodec::encode(resurrected_transfer);
+ if(resurrected_transfer_bytes)resurrection_suffix.records.push_back(*resurrected_transfer_bytes);
+ RegionHandoffJournal resurrection_recovery;
+ check(resurrected_transfer_bytes&&
+       !resurrection_recovery.recover_from_checkpoint(activated_checkpoint,resurrection_suffix)&&
+       resurrection_recovery.recovery_required()&&
+       resurrection_recovery.transfer_count()==0,
+       "reject suffix events after terminal activated checkpoint state");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);

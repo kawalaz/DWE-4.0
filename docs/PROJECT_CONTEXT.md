@@ -1,3 +1,8 @@
+### Reject suffix events after terminal transfer state (2026-12-23)
+- Added a checkpoint-suffix recovery regression for a transfer already marked `Activated`.
+- A subsequent `ActivationIntent` record attempts to resurrect the terminal transfer; recovery must reject it and expose no partial state.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject snapshot-sequence mutation during checkpoint suffix recovery (2026-12-23)
 - Added a recovery regression with a checkpointed `SourceFrozen` transfer carrying snapshot sequence 40.
 - The suffix uses the legal next event `FinalDeltaSealed` but attempts to change the snapshot sequence to 41 while sealing final delta 44; recovery must reject the mutation and expose no partial transfer state.
