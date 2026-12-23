@@ -3057,3 +3057,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a suffix-recovery regression proving that an Aborted transfer ID remains reserved to its original region after checkpointing.
 - A contiguous SnapshotStaged suffix that reuses the ID with a different region must fail with TransferIdentityConflict, leave recovery required, and expose no partial state.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve all transfer identity fields in aborted checkpoint tombstones (2026-12-23)
+- Extended checkpoint-suffix recovery coverage beyond region identity to source server, target server, and source epoch.
+- Reusing an aborted transfer ID while changing any one of these immutable identity fields must report TransferIdentityConflict and expose no partial recovered state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

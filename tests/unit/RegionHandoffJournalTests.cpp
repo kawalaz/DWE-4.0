@@ -845,6 +845,36 @@ int main(){
        aborted_identity_recovery.recovery_required()&&aborted_identity_recovery.transfer_count()==0,
        "retain immutable transfer identity after aborted checkpoint tombstone");
 
+ // The transfer identity tuple also includes source, target, and source epoch.
+ // Each component remains reserved by an aborted checkpoint tombstone.
+ auto check_aborted_identity_component=[&](RegionHandoffJournalRecord changed,const char* message){
+  MemoryStore suffix;
+  changed.sequence=aborted_identity_checkpoint.last_global_sequence+1;
+  changed.event=RegionHandoffJournalEvent::SnapshotStaged;
+  changed.snapshot_sequence=40;
+  const auto bytes=RegionHandoffJournalCodec::encode(changed);
+  if(bytes)suffix.records.push_back(*bytes);
+  RegionHandoffJournal recovery;
+  check(bytes&&!recovery.recover_from_checkpoint(aborted_identity_checkpoint,suffix)&&
+        recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::TransferIdentityConflict&&
+        recovery.recovery_required()&&recovery.transfer_count()==0,message);
+ };
+ auto changed_source=reused_aborted_identity;
+ changed_source.region=aborted_identity_checkpoint.latest_records[0].region;
+ changed_source.source={11};
+ check_aborted_identity_component(changed_source,
+       "retain aborted transfer source identity across checkpoint recovery");
+ auto changed_target=reused_aborted_identity;
+ changed_target.region=aborted_identity_checkpoint.latest_records[0].region;
+ changed_target.target={21};
+ check_aborted_identity_component(changed_target,
+       "retain aborted transfer target identity across checkpoint recovery");
+ auto changed_epoch=reused_aborted_identity;
+ changed_epoch.region=aborted_identity_checkpoint.latest_records[0].region;
+ changed_epoch.source_epoch=13;
+ check_aborted_identity_component(changed_epoch,
+       "retain aborted transfer source epoch across checkpoint recovery");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
