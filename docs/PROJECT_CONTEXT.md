@@ -2819,3 +2819,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a recovery regression where the active segment is verifiably corrupt but the previous generation's segment path is a directory, producing an ambiguous I/O read.
 - Recovery must return `Indeterminate`, not `NoRecoverableGeneration`, and preserve the caller's pre-existing live journal.
 - The fixture restores both segment files before subsequent digest-fallback coverage. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fail closed on ambiguous previous manifest reads during recovery (2026-12-23)
+- Added coverage where the active manifest and its referenced generation are valid, but the previous manifest path is a directory and therefore cannot be read unambiguously.
+- Candidate loading must return an indeterminate recovery result rather than silently ignoring the previous-manifest I/O error; the caller's existing live journal must remain unchanged.
+- The fixture restores the original active and previous manifest bytes before the subsequent recovery cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

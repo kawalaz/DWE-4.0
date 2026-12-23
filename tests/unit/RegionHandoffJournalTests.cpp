@@ -1406,6 +1406,55 @@ int main(){
                    static_cast<std::streamsize>(broken_manifest_bytes->size()));
     }
    }
+   // A valid active manifest must not hide an ambiguous read of the
+   // previous manifest. Candidate enumeration is all-or-nothing on I/O errors.
+   const auto previous_manifest_path=generation_root/"manifests"/"manifest.previous.dwhm";
+   const auto good_manifest_bytes=RegionHandoffJournalManifestCodec::encode(good);
+   check(good_manifest_bytes.has_value(),"encode valid active manifest for ambiguous previous-manifest fixture");
+   if(good_manifest_bytes){
+    {
+     std::ofstream restore_active_manifest(active_manifest_path,std::ios::binary|std::ios::trunc);
+     restore_active_manifest.write(reinterpret_cast<const char*>(good_manifest_bytes->data()),
+                                   static_cast<std::streamsize>(good_manifest_bytes->size()));
+     check(static_cast<bool>(restore_active_manifest),"write valid active manifest before ambiguous previous read");
+    }
+    std::error_code remove_previous_manifest_error;
+    std::filesystem::remove(previous_manifest_path,remove_previous_manifest_error);
+    check(!remove_previous_manifest_error,"remove previous manifest before ambiguous-read fixture");
+    std::error_code create_previous_manifest_directory_error;
+    std::filesystem::create_directory(previous_manifest_path,create_previous_manifest_directory_error);
+    check(!create_previous_manifest_directory_error,"create previous manifest directory for ambiguous-read fixture");
+    if(!create_previous_manifest_directory_error){
+     RegionHandoffJournal ambiguous_previous_manifest_sentinel;
+     MemoryStore ambiguous_previous_manifest_store;
+     auto ambiguous_previous_manifest_record=r;ambiguous_previous_manifest_record.transfer_id=9922;
+     check(ambiguous_previous_manifest_sentinel.append(ambiguous_previous_manifest_store,
+                                                        ambiguous_previous_manifest_record),
+           "seed live journal before ambiguous previous-manifest recovery");
+     const auto ambiguous_previous_manifest_result=FileRegionHandoffJournalGenerationRecovery::recover(
+      ambiguous_previous_manifest_sentinel,generation_manifests,generation_checkpoints,
+      generation_segments,generation_lock);
+     check(ambiguous_previous_manifest_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+           ambiguous_previous_manifest_sentinel.transfer_count()==1&&
+           ambiguous_previous_manifest_sentinel.latest(9922,{7},{10},{20},12).has_value(),
+           "report indeterminate when previous manifest read is ambiguous despite valid active manifest");
+     std::error_code remove_previous_manifest_directory_error;
+     std::filesystem::remove_all(previous_manifest_path,remove_previous_manifest_directory_error);
+     check(!remove_previous_manifest_directory_error,"remove ambiguous previous manifest directory fixture");
+    }
+    {
+     std::ofstream restore_previous_manifest(previous_manifest_path,std::ios::binary|std::ios::trunc);
+     restore_previous_manifest.write(good_manifest_bytes->data(),
+                                     static_cast<std::streamsize>(good_manifest_bytes->size()));
+     check(static_cast<bool>(restore_previous_manifest),"restore previous manifest after ambiguous-read fixture");
+    }
+    {
+     std::ofstream restore_active_manifest(active_manifest_path,std::ios::binary|std::ios::trunc);
+     restore_active_manifest.write(broken_manifest_bytes->data(),
+                                   static_cast<std::streamsize>(broken_manifest_bytes->size()));
+     check(static_cast<bool>(restore_active_manifest),"restore active manifest after ambiguous previous-read fixture");
+    }
+   }
    RegionHandoffJournal recovered_generation;
    generation_lock.unlock();
    check(FileRegionHandoffJournalGenerationRecovery::recover(
