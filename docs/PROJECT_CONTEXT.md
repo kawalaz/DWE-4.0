@@ -2902,3 +2902,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended checkpoint decoder failure-atomicity coverage to a zero generation with a recomputed outer checksum and an embedded journal record with an invalid event plus recomputed inner and outer checksums.
 - Both malformed inputs must fail after passing integrity checks while preserving the complete caller-owned checkpoint, verified by canonical re-encoding.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve checkpoint output on semantic record validation failures (2026-12-23)
+- Added checkpoint decoder failure-atomicity cases for a last-global-sequence value not reached by the latest records and duplicate embedded record sequences.
+- Both fixtures recompute all affected record and checkpoint checksums, ensuring rejection is caused by semantic validation rather than checksum failure.
+- The caller-owned checkpoint must remain unchanged after each failed decode. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
