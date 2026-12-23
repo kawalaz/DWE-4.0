@@ -489,7 +489,7 @@ int main(){
        "round-trip terminal transfer checkpoint tombstone");
  auto checkpoint_begin=r;checkpoint_begin.sequence=1;
  auto checkpoint_other=r;checkpoint_other.sequence=2;checkpoint_other.transfer_id=9002;
- RegionHandoffJournalCheckpoint two_transfer_checkpoint{2,2,{checkpoint_other,checkpoint_begin}};
+ RegionHandoffJournalCheckpoint two_transfer_checkpoint{2,2,{checkpoint_begin,checkpoint_other}};
  auto canonical_checkpoint=RegionHandoffJournalCheckpointCodec::encode(two_transfer_checkpoint);
  RegionHandoffJournalCheckpoint canonical_decoded;
  check(canonical_checkpoint&&RegionHandoffJournalCheckpointCodec::decode(*canonical_checkpoint,canonical_decoded)&&

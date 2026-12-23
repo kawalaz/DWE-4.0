@@ -2987,3 +2987,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added recovery coverage where a checkpoint contains two transfer identities and the durable suffix advances only the second transfer from `Begun` to `SnapshotStaged`.
 - The test verifies contiguous sequence advancement, unchanged state for the first transfer, updated milestone state for the second, and retention of both identities.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fix multi-transfer checkpoint fixture ordering (2026-12-23)
+- Corrected the new `recover_from_checkpoint` regression fixture to provide its `latest_records` in canonical ascending `transfer_id` order, as required by checkpoint validation.
+- The checkpoint codec sorts a copy when encoding, but direct recovery validates the supplied checkpoint in place; the test had supplied the same records in reverse order and therefore exercised invalid-checkpoint rejection rather than suffix replay.
+- No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
