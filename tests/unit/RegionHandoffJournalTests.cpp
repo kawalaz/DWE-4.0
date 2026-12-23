@@ -457,6 +457,12 @@ int main(){
          RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
              RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
          "preserve caller checkpoint output when checksum validation fails");
+   damaged_checkpoint=*canonical_checkpoint;
+   damaged_checkpoint[7]=2;refresh_checkpoint_checksum(damaged_checkpoint);
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when version validation fails");
    damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[7]=2;refresh_checkpoint_checksum(damaged_checkpoint);
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject unsupported checkpoint version");
@@ -599,6 +605,18 @@ int main(){
        RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
            RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
        "preserve caller log segment output when checksum validation fails");
+ auto unsupported_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(unsupported_segment.size()>=RegionHandoffJournalLogSegmentCodec::header_size()){
+   unsupported_segment[7]=2;
+   const auto header_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(unsupported_segment.data(),24));
+   for(int i=0;i<8;++i)unsupported_segment[24+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(header_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalLogSegmentCodec::decode(unsupported_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when version validation fails");
  const auto segment_digest=segment_bytes
      ? RegionHandoffJournalLogSegmentCodec::digest(*segment_bytes) : 0;
  const auto segment_directory=std::filesystem::temp_directory_path()/
@@ -721,6 +739,22 @@ int main(){
        preserved_manifest.checkpoint_digest==unchanged_manifest.checkpoint_digest&&
        preserved_manifest.log_segment_digest==unchanged_manifest.log_segment_digest,
        "preserve caller manifest output when checksum validation fails");
+ auto unsupported_manifest=manifest_bytes.value_or(std::vector<std::uint8_t>{});
+ if(unsupported_manifest.size()==64){
+   unsupported_manifest[7]=2;
+   const auto version_checksum=region_handoff_journal_detail::checksum(
+       std::span<const std::uint8_t>(unsupported_manifest.data(),56));
+   for(int i=0;i<8;++i)unsupported_manifest[56+static_cast<std::size_t>(i)]=
+       static_cast<std::uint8_t>(version_checksum>>(56-8*i));
+ }
+ check(!RegionHandoffJournalManifestCodec::decode(unsupported_manifest,preserved_manifest)&&
+       preserved_manifest.generation==unchanged_manifest.generation&&
+       preserved_manifest.checkpoint_generation==unchanged_manifest.checkpoint_generation&&
+       preserved_manifest.log_generation==unchanged_manifest.log_generation&&
+       preserved_manifest.base_sequence==unchanged_manifest.base_sequence&&
+       preserved_manifest.checkpoint_digest==unchanged_manifest.checkpoint_digest&&
+       preserved_manifest.log_segment_digest==unchanged_manifest.log_segment_digest,
+       "preserve caller manifest output when version validation fails");
  auto invalid_manifest=manifest;invalid_manifest.log_generation=0;
  check(!RegionHandoffJournalManifestCodec::encode(invalid_manifest),
        "reject manifest without a log generation");

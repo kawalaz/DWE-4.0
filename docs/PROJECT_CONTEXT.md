@@ -2867,3 +2867,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added codec-level regressions for both DWHC checkpoints and DWHL log segments. Each test seeds the caller-owned output with a distinct valid value, corrupts the encoded checksum, and verifies decode fails without changing the output.
 - The preservation assertion compares canonical re-encodings, covering every serialized field rather than only selected members.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve codec outputs on unsupported versions (2026-12-23)
+- Extended failure-atomicity coverage for DWHC checkpoints, DWHL log segments and DWHM manifests beyond checksum errors.
+- Each fixture changes the encoded version to an unsupported value and recomputes the relevant checksum, ensuring the decoder reaches version validation rather than failing early on integrity validation.
+- Each decode must fail while leaving the caller-owned output unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
