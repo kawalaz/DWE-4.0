@@ -2825,3 +2825,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added coverage where the active manifest and its referenced generation are valid, but the previous manifest path is a directory and therefore cannot be read unambiguously.
 - Candidate loading must return an indeterminate recovery result rather than silently ignoring the previous-manifest I/O error; the caller's existing live journal must remain unchanged.
 - The fixture restores the original active and previous manifest bytes before the subsequent recovery cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Keep manifest candidate enumeration atomic on ambiguous reads (2026-12-23)
+- Extended the ambiguous previous-manifest I/O regression to call the manifest store directly with pre-populated output candidates and a nonzero active-candidate count.
+- `load_candidates_result` must return `IoError`, clear the partial output vector, and reset the active count to zero rather than exposing a partial candidate set. Recovery is still checked separately for `Indeterminate` and preservation of the live journal.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

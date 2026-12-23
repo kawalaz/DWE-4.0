@@ -1431,6 +1431,13 @@ int main(){
      check(ambiguous_previous_manifest_sentinel.append(ambiguous_previous_manifest_store,
                                                         ambiguous_previous_manifest_record),
            "seed live journal before ambiguous previous-manifest recovery");
+     std::vector<RegionHandoffJournalManifest> ambiguous_candidates{good};
+     std::size_t ambiguous_active_count=1;
+     const auto ambiguous_candidates_result=generation_manifests.load_candidates_result(
+      ambiguous_candidates,&ambiguous_active_count);
+     check(ambiguous_candidates_result==FileRegionHandoffJournalLoadResult::IoError&&
+           ambiguous_candidates.empty()&&ambiguous_active_count==0,
+           "clear partial manifest candidates and active count on ambiguous previous-manifest read");
      const auto ambiguous_previous_manifest_result=FileRegionHandoffJournalGenerationRecovery::recover(
       ambiguous_previous_manifest_sentinel,generation_manifests,generation_checkpoints,
       generation_segments,generation_lock);
