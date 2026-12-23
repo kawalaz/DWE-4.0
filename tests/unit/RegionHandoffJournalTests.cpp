@@ -639,6 +639,31 @@ int main(){
        advanced_second_transfer&&advanced_second_transfer->event==RegionHandoffJournalEvent::SnapshotStaged&&
        advanced_second_transfer->snapshot_sequence==40,
        "replay suffix for one checkpointed transfer while retaining other transfer state");
+ MemoryStore interleaved_suffix;
+ auto advance_second_again=checkpoint_other;
+ advance_second_again.sequence=3;
+ advance_second_again.event=RegionHandoffJournalEvent::SnapshotStaged;
+ advance_second_again.snapshot_sequence=40;
+ auto advance_first=checkpoint_begin;
+ advance_first.sequence=4;
+ advance_first.event=RegionHandoffJournalEvent::SnapshotStaged;
+ advance_first.snapshot_sequence=41;
+ const auto advance_second_again_bytes=RegionHandoffJournalCodec::encode(advance_second_again);
+ const auto advance_first_bytes=RegionHandoffJournalCodec::encode(advance_first);
+ if(advance_second_again_bytes)interleaved_suffix.records.push_back(*advance_second_again_bytes);
+ if(advance_first_bytes)interleaved_suffix.records.push_back(*advance_first_bytes);
+ RegionHandoffJournal interleaved_recovery;
+ const bool interleaved_recovered=interleaved_recovery.recover_from_checkpoint(
+     two_transfer_checkpoint,interleaved_suffix);
+ const auto interleaved_first=interleaved_recovery.latest(9001,{7},{10},{20},12);
+ const auto interleaved_second=interleaved_recovery.latest(9002,{7},{10},{20},12);
+ check(advance_second_again_bytes&&advance_first_bytes&&interleaved_recovered&&
+       interleaved_recovery.next_sequence()==5&&interleaved_recovery.transfer_count()==2&&
+       interleaved_first&&interleaved_first->event==RegionHandoffJournalEvent::SnapshotStaged&&
+       interleaved_first->snapshot_sequence==41&&
+       interleaved_second&&interleaved_second->event==RegionHandoffJournalEvent::SnapshotStaged&&
+       interleaved_second->snapshot_sequence==40,
+       "replay interleaved suffix records across multiple checkpointed transfers");
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
