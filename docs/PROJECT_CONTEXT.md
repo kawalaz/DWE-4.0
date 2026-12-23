@@ -3011,3 +3011,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added recovery coverage for a three-record contiguous suffix advancing transfer 9002 through SnapshotStaged, SourceFreezeIntent, and SourceFrozen while transfer 9001 remains unchanged.
 - The test verifies the final milestone, immutable snapshot sequence, both retained transfer identities, and next global sequence 6.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Replay final-delta seal and authority commit milestones (2026-12-23)
+- Added checkpoint-suffix recovery coverage advancing a second transfer from its checkpointed `Begun` state through `SnapshotStaged`, `SourceFreezeIntent`, `SourceFrozen`, `FinalDeltaSealed`, `AuthorityCommitIntent`, and `AuthorityCommitted`.
+- The test verifies the final delta sequence remains present at recovery, the snapshot sequence is retained, the unrelated transfer remains `Begun`, and the global next sequence advances contiguously to 9.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

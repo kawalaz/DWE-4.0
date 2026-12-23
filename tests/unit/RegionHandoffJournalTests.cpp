@@ -693,6 +693,38 @@ int main(){
        repeated_second&&repeated_second->event==RegionHandoffJournalEvent::SourceFrozen&&
        repeated_second->snapshot_sequence==40,
        "replay multiple successive milestones for one checkpointed transfer");
+
+ MemoryStore committed_suffix;
+ auto sealed_second=frozen_second;
+ sealed_second.sequence=6;
+ sealed_second.event=RegionHandoffJournalEvent::FinalDeltaSealed;
+ sealed_second.final_delta_sequence=44;
+ auto commit_intent_second=sealed_second;
+ commit_intent_second.sequence=7;
+ commit_intent_second.event=RegionHandoffJournalEvent::AuthorityCommitIntent;
+ auto authority_committed_second=commit_intent_second;
+ authority_committed_second.sequence=8;
+ authority_committed_second.event=RegionHandoffJournalEvent::AuthorityCommitted;
+ const auto sealed_second_bytes=RegionHandoffJournalCodec::encode(sealed_second);
+ const auto commit_intent_second_bytes=RegionHandoffJournalCodec::encode(commit_intent_second);
+ const auto authority_committed_second_bytes=RegionHandoffJournalCodec::encode(authority_committed_second);
+ if(sealed_second_bytes)committed_suffix.records.push_back(*sealed_second_bytes);
+ if(commit_intent_second_bytes)committed_suffix.records.push_back(*commit_intent_second_bytes);
+ if(authority_committed_second_bytes)committed_suffix.records.push_back(*authority_committed_second_bytes);
+ RegionHandoffJournal committed_suffix_recovery;
+ const bool committed_suffix_recovered=committed_suffix_recovery.recover_from_checkpoint(
+     two_transfer_checkpoint,committed_suffix);
+ const auto committed_suffix_first=committed_suffix_recovery.latest(9001,{7},{10},{20},12);
+ const auto committed_suffix_second=committed_suffix_recovery.latest(9002,{7},{10},{20},12);
+ check(sealed_second_bytes&&commit_intent_second_bytes&&authority_committed_second_bytes&&
+       committed_suffix_recovered&&committed_suffix_recovery.next_sequence()==9&&
+       committed_suffix_recovery.transfer_count()==2&&
+       committed_suffix_first&&committed_suffix_first->event==RegionHandoffJournalEvent::Begun&&
+       committed_suffix_second&&committed_suffix_second->event==RegionHandoffJournalEvent::AuthorityCommitted&&
+       committed_suffix_second->snapshot_sequence==40&&
+       committed_suffix_second->final_delta_sequence==44,
+       "replay final-delta seal and authority commit milestones from checkpoint suffix");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
