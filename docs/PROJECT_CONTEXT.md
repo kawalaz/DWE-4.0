@@ -3051,3 +3051,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended checkpoint-suffix recovery regression coverage to the remaining terminal states, Aborted and ReconciliationRequired, complementing the existing Activated case.
 - Each fixture attempts a later SnapshotStaged event for the same transfer; recovery must fail closed, retain recovery_required, and expose no partial transfer state.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve immutable identity in aborted checkpoint tombstones (2026-12-23)
+- Added a suffix-recovery regression proving that an Aborted transfer ID remains reserved to its original region after checkpointing.
+- A contiguous SnapshotStaged suffix that reuses the ID with a different region must fail with TransferIdentityConflict, leave recovery required, and expose no partial state.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

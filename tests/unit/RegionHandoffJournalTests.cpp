@@ -826,6 +826,25 @@ int main(){
        reconciliation_recovery.recovery_required()&&reconciliation_recovery.transfer_count()==0,
        "reject suffix events after terminal reconciliation-required checkpoint state");
 
+ // A terminal tombstone also reserves its immutable transfer identity.
+ // Reusing the ID with a different region must be diagnosed as identity conflict.
+ auto aborted_identity_checkpoint=two_transfer_checkpoint;
+ aborted_identity_checkpoint.latest_records[0].event=RegionHandoffJournalEvent::Aborted;
+ auto reused_aborted_identity=aborted_identity_checkpoint.latest_records[0];
+ reused_aborted_identity.sequence=aborted_identity_checkpoint.last_global_sequence+1;
+ reused_aborted_identity.region={99};
+ reused_aborted_identity.event=RegionHandoffJournalEvent::SnapshotStaged;
+ reused_aborted_identity.snapshot_sequence=40;
+ MemoryStore aborted_identity_suffix;
+ const auto reused_aborted_identity_bytes=RegionHandoffJournalCodec::encode(reused_aborted_identity);
+ if(reused_aborted_identity_bytes)aborted_identity_suffix.records.push_back(*reused_aborted_identity_bytes);
+ RegionHandoffJournal aborted_identity_recovery;
+ check(reused_aborted_identity_bytes&&
+       !aborted_identity_recovery.recover_from_checkpoint(aborted_identity_checkpoint,aborted_identity_suffix)&&
+       aborted_identity_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::TransferIdentityConflict&&
+       aborted_identity_recovery.recovery_required()&&aborted_identity_recovery.transfer_count()==0,
+       "retain immutable transfer identity after aborted checkpoint tombstone");
+
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);
