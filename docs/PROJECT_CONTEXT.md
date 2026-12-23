@@ -2920,3 +2920,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended DWHL segment decoder failure-atomicity coverage to invalid magic with a recomputed header checksum, zero generation with a recomputed header checksum, and an embedded record with an invalid event plus a recomputed record checksum.
 - Each malformed image reaches its intended structural or semantic validation path and must leave the complete caller-owned segment unchanged, verified by canonical re-encoding.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve log-segment output on truncated input (2026-12-23)
+- Added DWHL decoder failure-atomicity checks for a segment truncated inside its final embedded record and for an incomplete segment header.
+- Both malformed inputs must be rejected without modifying the caller-owned segment; canonical re-encoding verifies the original output remains intact.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
