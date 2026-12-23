@@ -2774,6 +2774,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This verifies that manifest discovery success does not imply a recoverable generation and that failed candidate staging cannot partially replace live state. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
 
 
+### Reject manifest/checkpoint sequence disagreement during recovery (2026-12-23)
+- Added a recovery regression with two structurally valid manifests, valid referenced checkpoints and valid log segments, but each manifest's base sequence is one greater than its checkpoint's last committed sequence.
+- Recovery must reject both candidates as unrecoverable and preserve the caller's existing live journal. This covers the manifest/checkpoint consistency guard independently of checksum and segment corruption.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Distinguish unusable log segments from unusable checkpoints during recovery (2026-12-23)
 - Added complementary coverage with both active and previous manifests structurally valid and both referenced checkpoints restored to valid bytes, while both referenced log-segment files are corrupt.
 - Recovery must return `NoRecoverableGeneration` and preserve the caller's pre-existing live journal. This isolates segment-generation failure from the existing corrupt-checkpoint case.

@@ -1724,6 +1724,52 @@ int main(){
           no_segment_generation_sentinel.latest(9915,{7},{10},{20},12).has_value(),
           "preserve live journal when valid manifests reference only corrupt log segments");
    }
+    // Both manifests can be structurally valid while disagreeing with the
+    // checkpoint's committed sequence. Such candidates must not be replayed.
+    {
+     auto mismatched_active=active_manifest;
+     mismatched_active.base_sequence=cp2.last_global_sequence+1;
+     auto mismatched_previous=previous_manifest;
+     mismatched_previous.base_sequence=cp1.last_global_sequence+1;
+     const auto mismatched_active_bytes=RegionHandoffJournalManifestCodec::encode(mismatched_active);
+     const auto mismatched_previous_bytes=RegionHandoffJournalManifestCodec::encode(mismatched_previous);
+     check(mismatched_active_bytes&&mismatched_previous_bytes,
+           "encode structurally valid manifests with checkpoint sequence mismatches");
+     if(mismatched_active_bytes&&mismatched_previous_bytes){
+      {
+       std::ofstream write_active(active_manifest_path,std::ios::binary|std::ios::trunc);
+       write_active.write(reinterpret_cast<const char*>(mismatched_active_bytes->data()),
+                          static_cast<std::streamsize>(mismatched_active_bytes->size()));
+      }
+      {
+       std::ofstream write_previous(previous_manifest_path,std::ios::binary|std::ios::trunc);
+       write_previous.write(reinterpret_cast<const char*>(mismatched_previous_bytes->data()),
+                            static_cast<std::streamsize>(mismatched_previous_bytes->size()));
+      }
+      {
+       std::ofstream restore_active_segment(active_segment_path,std::ios::binary|std::ios::trunc);
+       restore_active_segment.write(reinterpret_cast<const char*>(log2_bytes->data()),
+                                    static_cast<std::streamsize>(log2_bytes->size()));
+      }
+      {
+       std::ofstream restore_previous_segment(previous_segment_path,std::ios::binary|std::ios::trunc);
+       restore_previous_segment.write(reinterpret_cast<const char*>(log1_bytes->data()),
+                                      static_cast<std::streamsize>(log1_bytes->size()));
+      }
+      RegionHandoffJournal sequence_mismatch_sentinel;
+      MemoryStore sequence_mismatch_store;
+      auto sequence_mismatch_record=r;sequence_mismatch_record.transfer_id=9916;
+      check(sequence_mismatch_sentinel.append(sequence_mismatch_store,sequence_mismatch_record),
+            "seed live journal before manifest/checkpoint sequence mismatch recovery");
+      const auto sequence_mismatch_result=FileRegionHandoffJournalGenerationRecovery::recover(
+       sequence_mismatch_sentinel,mfs,cps,logs,corrupt_generation_lock);
+      check(sequence_mismatch_result==RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
+            sequence_mismatch_sentinel.transfer_count()==1&&
+            sequence_mismatch_sentinel.latest(9916,{7},{10},{20},12).has_value(),
+            "reject all manifest candidates whose base sequence disagrees with valid checkpoints");
+     }
+    }
+   }
   }
  }
  std::error_code corrupt_generation_cleanup_error;
