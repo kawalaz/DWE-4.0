@@ -1650,6 +1650,45 @@ int main(){
          no_manifest_sentinel.transfer_count()==1&&
          no_manifest_sentinel.latest(9913,{7},{10},{20},12).has_value(),
          "reject recovery when both manifests are corrupt without mutating live journal");
+   // Valid manifests with unusable referenced generations are different from
+   // having no manifest candidates at all: recovery must report
+   // NoRecoverableGeneration and preserve the caller's live journal.
+   const auto active_manifest_bytes=RegionHandoffJournalManifestCodec::encode(active_manifest);
+   check(active_manifest_bytes.has_value(),"encode active manifest for no-recoverable-generation regression");
+   if(previous_manifest_bytes&&active_manifest_bytes){
+    {
+     std::ofstream restore_active(active_manifest_path,std::ios::binary|std::ios::trunc);
+     restore_active.write(reinterpret_cast<const char*>(active_manifest_bytes->data()),
+                          static_cast<std::streamsize>(active_manifest_bytes->size()));
+    }
+    {
+     std::ofstream restore_previous(previous_manifest_path,std::ios::binary|std::ios::trunc);
+     restore_previous.write(reinterpret_cast<const char*>(previous_manifest_bytes->data()),
+                             static_cast<std::streamsize>(previous_manifest_bytes->size()));
+    }
+    const auto previous_checkpoint_path=corrupt_generation_root/"checkpoints"/"checkpoint-51.dwhc";
+    {
+     std::ofstream corrupt_active_checkpoint(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+     const char damage[]={'D','W','H','C'};
+     corrupt_active_checkpoint.write(damage,sizeof(damage));
+    }
+    {
+     std::ofstream corrupt_previous_checkpoint(previous_checkpoint_path,std::ios::binary|std::ios::trunc);
+     const char damage[]={'D','W','H','C'};
+     corrupt_previous_checkpoint.write(damage,sizeof(damage));
+    }
+    RegionHandoffJournal no_generation_sentinel;
+    MemoryStore no_generation_store;
+    auto no_generation_record=r;no_generation_record.transfer_id=9914;
+    check(no_generation_sentinel.append(no_generation_store,no_generation_record),
+          "seed live journal before no-recoverable-generation recovery");
+    const auto no_generation_result=FileRegionHandoffJournalGenerationRecovery::recover(
+     no_generation_sentinel,mfs,cps,logs,corrupt_generation_lock);
+    check(no_generation_result==RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration&&
+          no_generation_sentinel.transfer_count()==1&&
+          no_generation_sentinel.latest(9914,{7},{10},{20},12).has_value(),
+          "preserve live journal when valid manifests reference only corrupt generations");
+   }
   }
  }
  std::error_code corrupt_generation_cleanup_error;
