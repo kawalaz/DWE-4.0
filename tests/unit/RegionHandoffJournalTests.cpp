@@ -1828,10 +1828,48 @@ int main(){
                                   static_cast<std::streamsize>(log2_bytes->size()));
     }
 
-    // Restore the previous segment after the earlier all-segments-corrupt
-    // fixture so this digest test can actually recover the previous generation.
+        // The active segment is verifiably corrupt, but an ambiguous read of the
+    // previous segment must stop recovery rather than being reported as
+    // NoRecoverableGeneration. Preserve the caller's live journal.
     const auto checkpoint_fallback_previous_segment_path=
      corrupt_generation_root/"segments"/"log-segment-61.dwhl";
+    {
+     std::ofstream corrupt_active_segment(active_segment_path,std::ios::binary|std::ios::trunc);
+     const char damage[]={'D','W','H','L'};
+     corrupt_active_segment.write(damage,sizeof(damage));
+     check(static_cast<bool>(corrupt_active_segment),"corrupt active segment before ambiguous previous-segment read");
+    }
+    std::error_code remove_previous_segment_error;
+    std::filesystem::remove(checkpoint_fallback_previous_segment_path,remove_previous_segment_error);
+    check(!remove_previous_segment_error,"remove previous segment before ambiguous-read fixture");
+    std::error_code create_previous_segment_directory_error;
+    std::filesystem::create_directory(checkpoint_fallback_previous_segment_path,
+                                      create_previous_segment_directory_error);
+    check(!create_previous_segment_directory_error,"create previous segment directory for ambiguous-read fixture");
+    if(!create_previous_segment_directory_error){
+     RegionHandoffJournal ambiguous_previous_segment_sentinel;
+     MemoryStore ambiguous_previous_segment_store;
+     auto ambiguous_previous_segment_record=r;ambiguous_previous_segment_record.transfer_id=9921;
+     check(ambiguous_previous_segment_sentinel.append(ambiguous_previous_segment_store,
+                                                       ambiguous_previous_segment_record),
+           "seed live journal before ambiguous previous-segment recovery");
+     const auto ambiguous_previous_segment_result=FileRegionHandoffJournalGenerationRecovery::recover(
+      ambiguous_previous_segment_sentinel,mfs,cps,logs,corrupt_generation_lock);
+     check(ambiguous_previous_segment_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+           ambiguous_previous_segment_sentinel.transfer_count()==1&&
+           ambiguous_previous_segment_sentinel.latest(9921,{7},{10},{20},12).has_value(),
+           "report indeterminate when previous segment read is ambiguous");
+     std::error_code remove_previous_segment_directory_error;
+     std::filesystem::remove_all(checkpoint_fallback_previous_segment_path,
+                                 remove_previous_segment_directory_error);
+     check(!remove_previous_segment_directory_error,"remove ambiguous previous segment directory fixture");
+    }
+    {
+     std::ofstream restore_active_segment(active_segment_path,std::ios::binary|std::ios::trunc);
+     restore_active_segment.write(reinterpret_cast<const char*>(log2_bytes->data()),
+                                  static_cast<std::streamsize>(log2_bytes->size()));
+     check(static_cast<bool>(restore_active_segment),"restore active segment after previous ambiguous-read fixture");
+    }
     {
      std::ofstream restore_previous_segment(checkpoint_fallback_previous_segment_path,
                                             std::ios::binary|std::ios::trunc);

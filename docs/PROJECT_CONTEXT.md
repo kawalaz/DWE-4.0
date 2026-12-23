@@ -2813,3 +2813,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added coverage where the active checkpoint is verifiably corrupt but the previous checkpoint path is a directory, causing an ambiguous I/O read.
 - Recovery must return `Indeterminate`, not report `NoRecoverableGeneration`, and must preserve the caller's existing live journal.
 - The fixture restores both checkpoint files before subsequent cases. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fail closed on ambiguous previous log-segment reads during recovery (2026-12-23)
+- Added a recovery regression where the active segment is verifiably corrupt but the previous generation's segment path is a directory, producing an ambiguous I/O read.
+- Recovery must return `Indeterminate`, not `NoRecoverableGeneration`, and preserve the caller's pre-existing live journal.
+- The fixture restores both segment files before subsequent digest-fallback coverage. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
