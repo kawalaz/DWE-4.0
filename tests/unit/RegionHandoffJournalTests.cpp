@@ -1724,6 +1724,37 @@ int main(){
           no_segment_generation_sentinel.latest(9915,{7},{10},{20},12).has_value(),
           "preserve live journal when valid manifests reference only corrupt log segments");
 
+    // A non-regular active checkpoint is an ambiguous read, not verifiable
+    // corruption. Do not fall back to the previous generation on I/O ambiguity.
+    std::error_code remove_active_checkpoint_error;
+    std::filesystem::remove(active_checkpoint_path,remove_active_checkpoint_error);
+    check(!remove_active_checkpoint_error,"remove active checkpoint before ambiguous-read fixture");
+    std::error_code create_active_checkpoint_directory_error;
+    std::filesystem::create_directory(active_checkpoint_path,create_active_checkpoint_directory_error);
+    check(!create_active_checkpoint_directory_error,"create active checkpoint directory for ambiguous-read fixture");
+    if(!create_active_checkpoint_directory_error){
+     RegionHandoffJournal ambiguous_checkpoint_sentinel;
+     MemoryStore ambiguous_checkpoint_store;
+     auto ambiguous_checkpoint_record=r;ambiguous_checkpoint_record.transfer_id=9919;
+     check(ambiguous_checkpoint_sentinel.append(ambiguous_checkpoint_store,ambiguous_checkpoint_record),
+           "seed live journal before ambiguous checkpoint read recovery");
+     const auto ambiguous_checkpoint_result=FileRegionHandoffJournalGenerationRecovery::recover(
+      ambiguous_checkpoint_sentinel,mfs,cps,logs,corrupt_generation_lock);
+     check(ambiguous_checkpoint_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate&&
+           ambiguous_checkpoint_sentinel.transfer_count()==1&&
+           ambiguous_checkpoint_sentinel.latest(9919,{7},{10},{20},12).has_value(),
+           "do not fall back when active checkpoint read is ambiguous");
+     std::error_code remove_active_checkpoint_directory_error;
+     std::filesystem::remove_all(active_checkpoint_path,remove_active_checkpoint_directory_error);
+     check(!remove_active_checkpoint_directory_error,"remove ambiguous active checkpoint directory fixture");
+    }
+    {
+     std::ofstream restore_active_checkpoint(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+     restore_active_checkpoint.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                                     static_cast<std::streamsize>(cp2_bytes->size()));
+     check(static_cast<bool>(restore_active_checkpoint),"restore active checkpoint after ambiguous-read fixture");
+    }
+
     // A non-regular active segment is an ambiguous read, not verifiable
     // corruption. Recovery must fail closed instead of falling back.
     std::error_code remove_active_segment_error;
