@@ -2938,3 +2938,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a DWHL decoder test whose base sequence is `UINT64_MAX - 1` and whose embedded record sequence is `UINT64_MAX`, with both header and record checksums recomputed so validation reaches the sequence boundary.
 - The decoder must reject the exhausted sequence and leave the caller-owned output unchanged, verified by canonical re-encoding.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve log-segment output on header checksum failure (2026-12-23)
+- Added a DWHL codec regression that corrupts the stored header checksum while leaving the header fields and embedded records intact.
+- Decode must reject the damaged header and preserve the complete caller-owned segment, verified by canonical re-encoding. This distinguishes header-integrity failure from the existing embedded-record checksum failure case.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
