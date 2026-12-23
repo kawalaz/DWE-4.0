@@ -621,6 +621,24 @@ int main(){
  check(checkpoint_only_ok&&checkpoint_only_recovery.next_sequence()==checkpoint.last_global_sequence+1&&
        checkpoint_only_latest&&checkpoint_only_latest->event==RegionHandoffJournalEvent::Activated,
        "recover checkpoint without suffix");
+ MemoryStore multi_transfer_suffix;
+ auto advance_second_transfer=checkpoint_other;
+ advance_second_transfer.sequence=3;
+ advance_second_transfer.event=RegionHandoffJournalEvent::SnapshotStaged;
+ advance_second_transfer.snapshot_sequence=40;
+ const auto advance_second_bytes=RegionHandoffJournalCodec::encode(advance_second_transfer);
+ if(advance_second_bytes)multi_transfer_suffix.records.push_back(*advance_second_bytes);
+ RegionHandoffJournal multi_transfer_recovery;
+ const bool multi_transfer_recovered=multi_transfer_recovery.recover_from_checkpoint(
+     two_transfer_checkpoint,multi_transfer_suffix);
+ const auto retained_first_transfer=multi_transfer_recovery.latest(9001,{7},{10},{20},12);
+ const auto advanced_second_transfer=multi_transfer_recovery.latest(9002,{7},{10},{20},12);
+ check(advance_second_bytes&&multi_transfer_recovered&&
+       multi_transfer_recovery.next_sequence()==4&&multi_transfer_recovery.transfer_count()==2&&
+       retained_first_transfer&&retained_first_transfer->event==RegionHandoffJournalEvent::Begun&&
+       advanced_second_transfer&&advanced_second_transfer->event==RegionHandoffJournalEvent::SnapshotStaged&&
+       advanced_second_transfer->snapshot_sequence==40,
+       "replay suffix for one checkpointed transfer while retaining other transfer state");
  MemoryStore bad_suffix;
  auto bad_suffix_record=active;bad_suffix_record.sequence=checkpoint.last_global_sequence+2;
  auto bad_suffix_bytes=RegionHandoffJournalCodec::encode(bad_suffix_record);

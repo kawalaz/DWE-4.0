@@ -2982,3 +2982,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the durable generation publisher/recovery integration test so its checkpoint contains two independent transfers: one in `Begun` state and one terminal `Aborted` state.
 - The published log segment remains empty; recovery must preserve both latest transfer records, report two transfers, advance the next sequence from the checkpoint boundary, and remain out of recovery-required state.
 - This exercises checkpoint state retention beyond a single in-progress transfer. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Replay suffix for one of multiple checkpointed transfers (2026-12-23)
+- Added recovery coverage where a checkpoint contains two transfer identities and the durable suffix advances only the second transfer from `Begun` to `SnapshotStaged`.
+- The test verifies contiguous sequence advancement, unchanged state for the first transfer, updated milestone state for the second, and retention of both identities.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
