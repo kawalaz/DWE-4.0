@@ -1627,6 +1627,29 @@ int main(){
          previous_only_recovery.next_sequence()==cp1.last_global_sequence+2&&
          previous_only_recovery.latest(9002,{7},{10},{20},12).has_value(),
          "classify recovery from the only surviving previous manifest correctly");
+   // If neither manifest is verifiably usable, recovery reports NoManifest
+   // and must leave the caller's live journal untouched.
+   {
+    std::ofstream corrupt_active(active_manifest_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','M'};
+    corrupt_active.write(damage,sizeof(damage));
+   }
+   {
+    std::ofstream corrupt_previous(previous_manifest_path,std::ios::binary|std::ios::trunc);
+    const char damage[]={'D','W','H','M'};
+    corrupt_previous.write(damage,sizeof(damage));
+   }
+   RegionHandoffJournal no_manifest_sentinel;
+   MemoryStore no_manifest_store;
+   auto no_manifest_record=r;no_manifest_record.transfer_id=9913;
+   check(no_manifest_sentinel.append(no_manifest_store,no_manifest_record),
+         "seed live journal before all-manifests-corrupt recovery");
+   const auto no_manifest_result=FileRegionHandoffJournalGenerationRecovery::recover(
+    no_manifest_sentinel,mfs,cps,logs,corrupt_generation_lock);
+   check(no_manifest_result==RegionHandoffJournalGenerationRecoveryResult::NoManifest&&
+         no_manifest_sentinel.transfer_count()==1&&
+         no_manifest_sentinel.latest(9913,{7},{10},{20},12).has_value(),
+         "reject recovery when both manifests are corrupt without mutating live journal");
   }
  }
  std::error_code corrupt_generation_cleanup_error;

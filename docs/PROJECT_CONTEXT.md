@@ -2762,3 +2762,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fix corrupt-previous-manifest regression enum name (2026-12-23)
 - Corrected the recovery result enum in the new test to the declared `RegionHandoffJournalGenerationRecoveryResult` type. CI for the parent commit exposed the typo during compilation on GCC, Clang, MSVC and both OpenSSL mTLS builds.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify recovery with no usable manifest candidates (2026-12-23)
+- Added coverage for both active and previous manifest files containing structurally invalid bytes. Recovery must report `NoManifest` and preserve the caller's existing live journal state.
+- This distinguishes an absence of usable manifest candidates from valid manifests whose referenced checkpoint/segment generations cannot be recovered. No local build/test was run; exact-SHA CI is required.
