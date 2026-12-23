@@ -2955,3 +2955,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify valid empty log-segment suffix (2026-12-23)
 - Added a positive DWHL codec regression for an empty suffix: a checkpoint may already cover the complete journal, so a segment with a valid generation/base sequence and zero records must encode and decode successfully.
 - The test verifies the decoded generation and base sequence and confirms that the resulting record list is empty. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject trailing non-record bytes in log segments (2026-12-23)
+- Added a DWHL decoder failure-atomicity case by appending a single trailing byte to an otherwise valid empty segment image.
+- Decode must reject the non-record-aligned payload and preserve the caller-owned segment, verified by canonical re-encoding. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

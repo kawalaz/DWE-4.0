@@ -720,6 +720,14 @@ int main(){
        empty_segment_decoded.base_sequence==empty_segment.base_sequence&&
        empty_segment_decoded.records.empty(),
        "round-trip valid empty handoff journal log segment");
+ auto trailing_garbage_segment=empty_segment_bytes.value_or(std::vector<std::uint8_t>{});
+ trailing_garbage_segment.push_back(0xA5);
+ const RegionHandoffJournalLogSegment preserved_empty_segment{777,778,{r}};
+ auto trailing_garbage_output=preserved_empty_segment;
+ check(!RegionHandoffJournalLogSegmentCodec::decode(trailing_garbage_segment,trailing_garbage_output)&&
+       RegionHandoffJournalLogSegmentCodec::encode(trailing_garbage_output)==
+           RegionHandoffJournalLogSegmentCodec::encode(preserved_empty_segment),
+       "reject trailing non-record bytes without modifying caller log segment output");
  auto corrupt_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
  if(!corrupt_segment.empty()) corrupt_segment.back()^=1;
  const RegionHandoffJournalLogSegment unchanged_segment{901,902,{r}};
