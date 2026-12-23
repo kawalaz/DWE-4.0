@@ -451,6 +451,12 @@ int main(){
    RegionHandoffJournalCheckpoint ignored_checkpoint;
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject checkpoint checksum damage");
+   const RegionHandoffJournalCheckpoint unchanged_checkpoint{901,902,{r}};
+   auto preserved_checkpoint=unchanged_checkpoint;
+   check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,preserved_checkpoint)&&
+         RegionHandoffJournalCheckpointCodec::encode(preserved_checkpoint)==
+             RegionHandoffJournalCheckpointCodec::encode(unchanged_checkpoint),
+         "preserve caller checkpoint output when checksum validation fails");
    damaged_checkpoint=*canonical_checkpoint;damaged_checkpoint[7]=2;refresh_checkpoint_checksum(damaged_checkpoint);
    check(!RegionHandoffJournalCheckpointCodec::decode(damaged_checkpoint,ignored_checkpoint),
          "reject unsupported checkpoint version");
@@ -585,6 +591,14 @@ int main(){
        segment_decoded.records.size()==1&&
        segment_decoded.records.front().sequence==segment.base_sequence+1,
        "round-trip versioned handoff journal log segment");
+ auto corrupt_segment=segment_bytes.value_or(std::vector<std::uint8_t>{});
+ if(!corrupt_segment.empty()) corrupt_segment.back()^=1;
+ const RegionHandoffJournalLogSegment unchanged_segment{901,902,{r}};
+ auto preserved_segment=unchanged_segment;
+ check(!RegionHandoffJournalLogSegmentCodec::decode(corrupt_segment,preserved_segment)&&
+       RegionHandoffJournalLogSegmentCodec::encode(preserved_segment)==
+           RegionHandoffJournalLogSegmentCodec::encode(unchanged_segment),
+       "preserve caller log segment output when checksum validation fails");
  const auto segment_digest=segment_bytes
      ? RegionHandoffJournalLogSegmentCodec::digest(*segment_bytes) : 0;
  const auto segment_directory=std::filesystem::temp_directory_path()/

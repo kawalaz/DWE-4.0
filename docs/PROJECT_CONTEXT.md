@@ -2861,3 +2861,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a codec-level regression that seeds caller-owned manifest output with distinct values, then attempts to decode checksum-corrupted bytes.
 - Decode must fail without modifying any output field. This makes the codec's failure atomicity explicit alongside the existing checkpoint/segment store output-preservation guarantees.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Preserve checkpoint and log-segment codec outputs on checksum failure (2026-12-23)
+- Added codec-level regressions for both DWHC checkpoints and DWHL log segments. Each test seeds the caller-owned output with a distinct valid value, corrupts the encoded checksum, and verifies decode fails without changing the output.
+- The preservation assertion compares canonical re-encodings, covering every serialized field rather than only selected members.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
