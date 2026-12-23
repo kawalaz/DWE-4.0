@@ -3103,3 +3103,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added suffix-recovery regressions for a checkpointed `AbortIntent` followed by its terminal `Aborted` record.
 - Attempts to change region, source server, target server, or source epoch during that resolution must fail with `TransferIdentityConflict`, keep recovery required, and expose no partial state.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Clear prior journal state when checkpoint suffix reads fail (2026-12-24)
+- Added a recovery regression that first seeds a journal instance with a successfully recovered transfer, then forces the checkpoint suffix store read to fail.
+- The failed checkpoint recovery must report `StoreReadFailed`, retain `recovery_required`, reset the next sequence, and expose no transfer from the previous successful recovery.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

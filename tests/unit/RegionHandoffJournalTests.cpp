@@ -1025,6 +1025,25 @@ int main(){
        invalid_checkpoint_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::InvalidCheckpoint,
        "reject invalid checkpoint before reading suffix");
 
+ // A suffix-store read failure after a previously successful recovery must
+ // discard the old live state rather than leave it visible as trusted state.
+ MemoryStore seeded_state_store;
+ const auto seeded_state_bytes=RegionHandoffJournalCodec::encode(checkpoint_begin);
+ if(seeded_state_bytes)seeded_state_store.records.push_back(*seeded_state_bytes);
+ RegionHandoffJournal failed_suffix_read_recovery;
+ const bool seeded_state_ok=seeded_state_bytes&&failed_suffix_read_recovery.recover(seeded_state_store)&&
+     failed_suffix_read_recovery.transfer_count()==1;
+ MemoryStore unreadable_suffix_store;
+ unreadable_suffix_store.read_ok=false;
+ check(seeded_state_ok&&
+       !failed_suffix_read_recovery.recover_from_checkpoint(checkpoint,unreadable_suffix_store)&&
+       failed_suffix_read_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::StoreReadFailed&&
+       failed_suffix_read_recovery.recovery_required()&&
+       failed_suffix_read_recovery.transfer_count()==0&&
+       failed_suffix_read_recovery.next_sequence()==1&&
+       unreadable_suffix_store.read_calls==1,
+       "clear prior live state when checkpoint suffix storage cannot be read");
+
  // Duplicate transfer IDs with conflicting identities inside the checkpoint
  // are invalid before any suffix-store read is attempted.
  auto conflicting_checkpoint_identity=two_transfer_checkpoint;
