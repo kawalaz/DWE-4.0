@@ -3296,3 +3296,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the POSIX special-file regression suite to cover the append-only FileRegionHandoffJournalStore, in addition to checkpoint, segment, and manifest stores.
 - With the coordination lock held, append must reject a FIFO as NotWritten; journal recovery reads must reject it as unreadable. Both paths use nonblocking open plus handle-type validation.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Make snapshot inventory metadata inspection no-follow and atomic (2026-12-24)
+- Replaced separate symlink-status and path-based file-size queries with one no-follow metadata observation per directory entry.
+- POSIX uses lstat; Windows opens the reparse point itself and validates the handle attributes/type before accepting regular-file size.
+- This avoids a status-to-size symlink replacement race causing inventory to report metadata from an unrelated target.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

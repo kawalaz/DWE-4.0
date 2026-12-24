@@ -233,13 +233,7 @@ public:
         while (it != end) {
             RegionSnapshotStoreFileInfo info;
             info.filename = it->path().filename().string();
-            const auto status = it->symlink_status(ec);
-            if (ec) throw std::system_error(ec, "cannot inspect snapshot store entry");
-            info.regular_file = std::filesystem::is_regular_file(status);
-            if (info.regular_file) {
-                info.size_bytes = it->file_size(ec);
-                if (ec) throw std::system_error(ec, "cannot read snapshot store entry size");
-            }
+            inspect_entry_metadata(it->path(), info.regular_file, info.size_bytes);
             if (!info.regular_file) {
                 entries.push_back(std::move(info));
                 // Even non-regular entries must advance the iterator. Continuing
@@ -319,6 +313,56 @@ public:
     }
 
 private:
+    // Obtain type and size from one no-follow filesystem object observation.
+    // A symlink swap between separate status() and file_size() calls could
+    // otherwise make inventory report metadata from an unrelated target.
+    static void inspect_entry_metadata(const std::filesystem::path& path,
+                                       bool& regular_file, std::uintmax_t& size_bytes) {
+        regular_file = false;
+        size_bytes = 0;
+#ifdef _WIN32
+        HANDLE file = CreateFileW(path.c_str(), 0,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                  nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            throw std::system_error(static_cast<int>(GetLastError()),
+                                    std::system_category(), "cannot inspect snapshot store entry");
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool queried = GetFileInformationByHandle(file, &info) != 0;
+        const DWORD query_error = queried ? ERROR_SUCCESS : GetLastError();
+        const DWORD file_type = queried ? GetFileType(file) : FILE_TYPE_UNKNOWN;
+        const DWORD type_error = file_type == FILE_TYPE_UNKNOWN ? GetLastError() : ERROR_SUCCESS;
+        const bool closed = CloseHandle(file) != 0;
+        if (!queried)
+            throw std::system_error(static_cast<int>(query_error), std::system_category(),
+                                    "cannot inspect snapshot store entry");
+        if (file_type == FILE_TYPE_UNKNOWN)
+            throw std::system_error(static_cast<int>(type_error), std::system_category(),
+                                    "cannot inspect snapshot store entry type");
+        regular_file = file_type == FILE_TYPE_DISK &&
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+        if (regular_file)
+            size_bytes = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        if (!closed)
+            throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
+                                    "cannot close snapshot store entry");
+#else
+        struct stat info{};
+        if (::lstat(path.c_str(), &info) != 0)
+            throw std::system_error(errno, std::generic_category(),
+                                    "cannot inspect snapshot store entry");
+        regular_file = S_ISREG(info.st_mode);
+        if (regular_file) {
+            if (info.st_size < 0)
+                throw std::system_error(std::make_error_code(std::errc::file_too_large),
+                                        "invalid snapshot store entry size");
+            size_bytes = static_cast<std::uintmax_t>(info.st_size);
+        }
+#endif
+    }
+
     static constexpr std::size_t header_bytes_ = 88;
     static void put(std::vector<std::uint8_t>& out, std::uint64_t value) {
         for (int shift = 56; shift >= 0; shift -= 8)
