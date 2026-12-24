@@ -3346,3 +3346,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI #1545 confirmed the added header was valid, but the test still used a nonexistent type name. The implementation is `FileRegionStateSnapshotStore`, not `RegionStateTransferFileStore`.
 - Corrected the POSIX regression fixture to instantiate the actual snapshot-store class.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover Windows storage-directory reparse-point rejection (2026-12-24)
+- Added Windows regression coverage for all four file-backed stores (snapshot, checkpoint, log-segment, manifest): their configured final directory component must be rejected when it is a directory symbolic link/reparse point.
+- This complements the existing POSIX directory-symlink constructor test; ancestor-directory trust and TOCTOU hardening remain separate concerns.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

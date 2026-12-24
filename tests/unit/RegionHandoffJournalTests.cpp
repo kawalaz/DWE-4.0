@@ -329,6 +329,32 @@ int main(){
  std::error_code reparse_cleanup_error;
  std::filesystem::remove_all(reparse_root,reparse_cleanup_error);
  check(!reparse_cleanup_error,"remove reparse rejection test directory");
+
+ // All file-backed stores must reject a final directory component that is
+ // itself a directory symlink/reparse point, on Windows as well as POSIX.
+ const auto directory_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-directory-links-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto directory_link_target=directory_link_root/"real-store";
+ const auto directory_link_path=directory_link_root/"store-link";
+ std::filesystem::create_directories(directory_link_target);
+ const bool directory_link_created=CreateSymbolicLinkW(
+  directory_link_path.c_str(),directory_link_target.c_str(),
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE|SYMBOLIC_LINK_FLAG_DIRECTORY)!=0;
+ check(directory_link_created,"create store directory reparse fixture");
+ if(directory_link_created) {
+  bool snapshot_rejected=false,checkpoint_rejected=false,segment_rejected=false,manifest_rejected=false;
+  try { FileRegionStateSnapshotStore store(directory_link_path); } catch(const std::exception&) { snapshot_rejected=true; }
+  try { FileRegionHandoffJournalCheckpointStore store(directory_link_path); } catch(const std::exception&) { checkpoint_rejected=true; }
+  try { FileRegionHandoffJournalLogSegmentStore store(directory_link_path); } catch(const std::exception&) { segment_rejected=true; }
+  try { FileRegionHandoffJournalManifestStore store(directory_link_path); } catch(const std::exception&) { manifest_rejected=true; }
+  check(snapshot_rejected,"reject snapshot store directory reparse point");
+  check(checkpoint_rejected,"reject checkpoint store directory reparse point");
+  check(segment_rejected,"reject log segment store directory reparse point");
+  check(manifest_rejected,"reject manifest store directory reparse point");
+ }
+ std::error_code directory_link_cleanup_error;
+ std::filesystem::remove_all(directory_link_root,directory_link_cleanup_error);
+ check(!directory_link_cleanup_error,"remove store directory reparse fixture");
 #endif
  MemoryStore store;RegionHandoffJournal journal;RegionHandoffJournalRecord r;
  r.transfer_id=9001;r.region={7};r.source={10};r.target={20};r.source_epoch=12;
