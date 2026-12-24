@@ -3290,3 +3290,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Reads must reject FIFO entries promptly; writes must report an indeterminate outcome rather than adopting a non-regular path; diagnostic inventory must classify the FIFO as Other/non-regular.
 - This locks in the existing no-follow/nonblocking file-open behavior and guards against regressions that could hang startup or recovery.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject FIFO objects in the append-only handoff journal (2026-12-24)
+- Extended the POSIX special-file regression suite to cover the append-only FileRegionHandoffJournalStore, in addition to checkpoint, segment, and manifest stores.
+- With the coordination lock held, append must reject a FIFO as NotWritten; journal recovery reads must reject it as unreadable. Both paths use nonblocking open plus handle-type validation.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

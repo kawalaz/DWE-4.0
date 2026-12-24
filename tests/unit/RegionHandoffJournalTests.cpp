@@ -152,7 +152,10 @@ int main(){
  const auto fifo_checkpoint_dir=fifo_root/"checkpoints";
  const auto fifo_segment_dir=fifo_root/"segments";
  const auto fifo_manifest_dir=fifo_root/"manifests";
+ const auto fifo_journal_path=fifo_root/"journal.log";
  {
+  FileRegionHandoffJournalStore fifo_journal(fifo_journal_path);
+  FileRegionHandoffJournalCoordinationLock fifo_journal_lock(fifo_root/"journal.lock");
   FileRegionHandoffJournalCheckpointStore fifo_checkpoints(fifo_checkpoint_dir);
   FileRegionHandoffJournalLogSegmentStore fifo_segments(fifo_segment_dir);
   FileRegionHandoffJournalManifestStore fifo_manifests(fifo_manifest_dir);
@@ -165,6 +168,22 @@ int main(){
   check(::mkfifo(checkpoint_fifo.c_str(),0600)==0,"create checkpoint FIFO fixture");
   check(::mkfifo(segment_fifo.c_str(),0600)==0,"create segment FIFO fixture");
   check(::mkfifo(manifest_fifo.c_str(),0600)==0,"create manifest FIFO fixture");
+  check(::mkfifo(fifo_journal_path.c_str(),0600)==0,"create append-only journal FIFO fixture");
+  check(fifo_journal_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire coordination lock for FIFO journal rejection");
+  RegionHandoffJournalRecord fifo_record;
+  fifo_record.sequence=1;fifo_record.transfer_id=9003;fifo_record.region={7};
+  fifo_record.source={10};fifo_record.target={20};fifo_record.source_epoch=12;
+  const auto fifo_record_bytes=RegionHandoffJournalCodec::encode(fifo_record);
+  check(fifo_record_bytes.has_value(),"encode append-only journal FIFO fixture record");
+  if(fifo_record_bytes) {
+   check(fifo_journal.append_and_flush(*fifo_record_bytes,&fifo_journal_lock)==
+             RegionHandoffJournalAppendResult::NotWritten,
+         "reject append-only journal FIFO without blocking");
+  }
+  std::vector<std::vector<std::uint8_t>> fifo_journal_records;
+  check(!fifo_journal.read_all(fifo_journal_records),
+        "reject append-only journal FIFO read without blocking");
   check(fifo_checkpoints.load_result(77,checkpoint_out)==FileRegionHandoffJournalLoadResult::IoError,
         "reject checkpoint FIFO without blocking");
   check(fifo_segments.load_result(77,0,0,segment_out)==FileRegionHandoffJournalLoadResult::IoError,
