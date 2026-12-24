@@ -1065,7 +1065,7 @@ int main(){
 
  // A later suffix record with a sequence gap must not expose the valid prefix.
  auto gapped_after_staged=staged_before_failure;
- gapped_after_staged.sequence=4;
+ gapped_after_staged.sequence=5;
  gapped_after_staged.event=RegionHandoffJournalEvent::SourceFreezeIntent;
  MemoryStore gapped_late_suffix;
  const auto gapped_after_staged_bytes=RegionHandoffJournalCodec::encode(gapped_after_staged);
@@ -1075,7 +1075,7 @@ int main(){
  check(staged_before_failure_bytes&&gapped_after_staged_bytes&&
        !gapped_late_recovery.recover_from_checkpoint(two_transfer_checkpoint,gapped_late_suffix)&&
        gapped_late_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity&&
-       gapped_late_recovery.failed_record_index()==2&&gapped_late_recovery.failed_sequence()==4&&
+       gapped_late_recovery.failed_record_index()==2&&gapped_late_recovery.failed_sequence()==5&&
        gapped_late_recovery.recovery_required()&&gapped_late_recovery.transfer_count()==0&&
        gapped_late_recovery.next_sequence()==1,
        "discard checkpoint and valid suffix prefix when a later suffix sequence is discontinuous");

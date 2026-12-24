@@ -3125,5 +3125,6 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 ### Diagnose sequence gap after a valid checkpoint suffix prefix (2026-12-24)
 - Added a checkpoint-recovery regression with a valid SnapshotStaged suffix record followed by a legal next milestone carrying a skipped global sequence.
+- The checkpoint ends at global sequence 2; the valid SnapshotStaged record uses sequence 3, while the later SourceFreezeIntent deliberately uses sequence 5 (missing sequence 4).
 - Recovery must report `SequenceDiscontinuity`, identify the second record and its decoded sequence, and expose no checkpoint or suffix-prefix state.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
