@@ -330,16 +330,36 @@ int main() {
     check(admission_directory.register_server({31}), "register admission owner");
     check(admission_directory.register_server({32}), "register admission peer");
     check(admission_migration.assign_region({301}, {31}), "assign admission test region");
-    RegionRoutingBootstrap admission_bootstrap(admission_migration);
+    check(admission_migration.assign_region({302}, {31}),
+          "assign second admission region for bounded rescan");
+    RegionRoutingBootstrapConfig admission_config;
+    admission_config.page_size = 1;
+    admission_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap admission_bootstrap(admission_migration, admission_config);
     RegionRoutingAdmissionGate admission_gate(admission_bootstrap, admission_migration);
     check(!admission_gate.can_serve_region({301}, {31}, 1),
           "admission remains closed before bootstrap starts");
     admission_bootstrap.start();
     check(!admission_gate.can_serve_region({301}, {31}, 1),
           "admission remains closed while bootstrap is reconciling");
+    check(!admission_bootstrap.advance().ready(),
+          "initial bootstrap remains bounded after its first page");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed between initial bootstrap pages");
     check(admission_bootstrap.advance().ready(), "admission bootstrap completes");
     check(admission_gate.can_serve_region({301}, {31}, 1),
           "ready owner with current epoch may serve region");
+    admission_bootstrap.start();
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "restarting reconciliation immediately closes previously ready admission");
+    check(!admission_bootstrap.advance().ready(),
+          "rescan remains bounded after its first page");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "previously admitted route stays closed between rescan pages");
+    check(admission_bootstrap.advance().ready(),
+          "rescan reopens readiness only after its complete successful pass");
+    check(admission_gate.can_serve_region({301}, {31}, 1),
+          "current owner is admitted again after successful rescan");
     check(!admission_gate.can_serve_region({301}, {32}, 1),
           "non-owner cannot serve region");
     check(!admission_gate.can_serve_region({301}, {31}, 2),

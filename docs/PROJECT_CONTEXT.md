@@ -3156,3 +3156,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Fixed a test-order dependency introduced when the rejected-owner bootstrap test repaired its authority directory and retried successfully.
 - The later admission-gate failure test now owns a separate authority store and directory with an unresolved owner, so it continues to exercise the fail-closed state independently of the repaired fixture.
 - No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
+
+### Close region admission throughout authority rescan (2026-12-24)
+- Extended the admission-gate regression to run a second bounded authority reconciliation after the gate has already reached Ready.
+- The test verifies that calling bootstrap start() immediately closes admission, that the gate stays closed between one-record pages, and that serving resumes only after the complete successful rescan.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
