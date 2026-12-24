@@ -52,8 +52,11 @@ public:
     bool set_client_scope(ClientID client, RegionID region,
                           std::uint64_t ownership_epoch) {
         if (tracker_.scope_matches(client, region, ownership_epoch)) return true;
+        // Preflight both state owners before mutating either one. In particular, a
+        // missing ReplicationManager client must not advance the ACK tracker's epoch.
+        if (!tracker_.can_set_scope(client, region, ownership_epoch) ||
+            !replication_.force_snapshot(client)) return false;
         if (!tracker_.set_scope(client, region, ownership_epoch)) return false;
-        if (!replication_.force_snapshot(client)) return false;
         pending_batches_.erase(client.value);
         last_send_.erase(client.value);
         return true;

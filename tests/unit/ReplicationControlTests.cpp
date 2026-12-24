@@ -131,6 +131,12 @@ int main() {
         ReplicationControlKind::Acknowledgement, 1, RegionID{71}, 1};
     check(epoch_tracker.acknowledge(ClientID{8}, old_epoch_ack),
           "matching epoch-1 snapshot ACK accepted");
+    check(epoch_tracker.can_set_scope(ClientID{8}, RegionID{71}, 2),
+          "successor authority epoch passes scope preflight");
+    check(!epoch_tracker.can_set_scope(ClientID{8}, RegionID{71}, 1),
+          "stale authority epoch fails scope preflight without mutation");
+    check(epoch_tracker.scope_matches(ClientID{8}, RegionID{71}, 1),
+          "failed scope preflight preserves the current authority scope");
     check(epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 2),
           "successor authority epoch installed");
     check(!epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 1),

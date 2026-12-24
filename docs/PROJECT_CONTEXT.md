@@ -3200,3 +3200,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a regression proving replication delivery scopes can move from one region to another even when the destination region's ownership epoch is numerically lower; epochs are scoped to a region, not globally ordered across regions.
 - The test verifies migration resets ACK/snapshot state, rejects delayed ACKs from the previous region, and accepts the destination region's fresh snapshot ACK.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make replication client scope rebinding preflight-safe (2026-12-24)
+- Added `ReplicationAckTracker::can_set_scope` to validate a requested region/epoch transition without mutating delivery state.
+- `ReplicationSessionCoordinator::set_client_scope` now preflights both the tracker transition and the ReplicationManager client before changing the tracker epoch or clearing pending batches. A missing replication client can no longer leave the ACK tracker advanced to an epoch that was not actually rebound.
+- Added unit coverage that a stale-epoch preflight rejects without changing the current scope.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

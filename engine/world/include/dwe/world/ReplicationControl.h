@@ -150,12 +150,18 @@ public:
         return true;
     }
 
-    bool set_scope(ClientID client_id, RegionID region, std::uint64_t ownership_epoch) {
+    bool can_set_scope(ClientID client_id, RegionID region,
+                       std::uint64_t ownership_epoch) const noexcept {
         auto it = clients_.find(client_id.value);
-        if (it == clients_.end() || !region || ownership_epoch == 0) return false;
+        return it != clients_.end() && region && ownership_epoch != 0 &&
+               (it->second.region != region ||
+                ownership_epoch >= it->second.ownership_epoch);
+    }
+
+    bool set_scope(ClientID client_id, RegionID region, std::uint64_t ownership_epoch) {
+        if (!can_set_scope(client_id, region, ownership_epoch)) return false;
+        auto it = clients_.find(client_id.value);
         auto& state = it->second;
-        if (state.region == region && ownership_epoch < state.ownership_epoch)
-            return false;
         if (state.region == region && state.ownership_epoch == ownership_epoch) return true;
         state.region = region;
         state.ownership_epoch = ownership_epoch;
