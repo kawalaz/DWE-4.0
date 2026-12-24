@@ -1,3 +1,4 @@
+#include "dwe/world/RegionStateTransferFileStore.h"
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalStore.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"

@@ -3334,3 +3334,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added POSIX regression coverage for all four store constructors using a directory symlink fixture.
 - This protects the configured store directory itself; it does not claim to eliminate races involving replacement of ancestor directories.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fix POSIX storage-directory symlink test include (2026-12-24)
+- CI #1544 failed on Linux because the new directory-symlink regression instantiated `RegionStateTransferFileStore` without including its declaration in `RegionHandoffJournalTests.cpp`.
+- Added the missing `RegionStateTransferFileStore.h` include; the Windows build had passed because that POSIX-only test block is excluded there.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
