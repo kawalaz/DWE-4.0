@@ -499,7 +499,7 @@ int main() {
             StoredRegionStateSnapshot symlinked;
             check(!reopened_store.read(9102, symlinked),
                   "snapshot reads reject symbolic-link records");
-            check(reopened_store.write(9102, next_package->manifest, durable_payload) ==
+            check(reopened_store.write(9102, next_package->manifest, snapshot_store.records.at(9001).payload) ==
                       RegionStateSnapshotStoreWriteResult::Indeterminate,
                   "snapshot writes never treat a symbolic-link target as a durable record");
         }
