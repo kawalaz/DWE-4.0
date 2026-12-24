@@ -1080,6 +1080,31 @@ int main(){
        gapped_late_recovery.next_sequence()==1,
        "discard checkpoint and valid suffix prefix when a later suffix sequence is discontinuous");
 
+ // UINT64_MAX is not a recoverable suffix sequence: accepting it would
+ // leave no representable next_sequence value and would permit wraparound.
+ auto final_sequence_checkpoint=checkpoint_begin;
+ final_sequence_checkpoint.sequence=std::numeric_limits<std::uint64_t>::max()-1;
+ RegionHandoffJournalCheckpoint final_sequence_base{
+     81,std::numeric_limits<std::uint64_t>::max()-1,{final_sequence_checkpoint}};
+ auto exhausted_suffix_record=checkpoint_begin;
+ exhausted_suffix_record.sequence=std::numeric_limits<std::uint64_t>::max();
+ exhausted_suffix_record.event=RegionHandoffJournalEvent::SnapshotStaged;
+ exhausted_suffix_record.snapshot_sequence=40;
+ MemoryStore exhausted_checkpoint_suffix;
+ const auto exhausted_suffix_bytes=RegionHandoffJournalCodec::encode(exhausted_suffix_record);
+ if(exhausted_suffix_bytes)exhausted_checkpoint_suffix.records.push_back(*exhausted_suffix_bytes);
+ RegionHandoffJournal exhausted_suffix_recovery;
+ check(exhausted_suffix_bytes&&
+       RegionHandoffJournalCheckpointCodec::encode(final_sequence_base).has_value()&&
+       !exhausted_suffix_recovery.recover_from_checkpoint(final_sequence_base,exhausted_checkpoint_suffix)&&
+       exhausted_suffix_recovery.recovery_issue()==RegionHandoffJournalRecoveryIssue::SequenceDiscontinuity&&
+       exhausted_suffix_recovery.failed_record_index()==1&&
+       exhausted_suffix_recovery.failed_sequence()==std::numeric_limits<std::uint64_t>::max()&&
+       exhausted_suffix_recovery.recovery_required()&&
+       exhausted_suffix_recovery.transfer_count()==0&&
+       exhausted_suffix_recovery.next_sequence()==1,
+       "reject exhausted UINT64_MAX checkpoint suffix sequence without exposing partial state");
+
  // A suffix-store read failure after a previously successful recovery must
  // discard the old live state rather than leave it visible as trusted state.
  MemoryStore seeded_state_store;
