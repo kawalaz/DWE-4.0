@@ -3384,3 +3384,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the Windows reparse-point regression fixture to include the snapshot store, verifying that a snapshot filename implemented as a symbolic link to a regular file is rejected by `read()`.
 - This closes the Windows file-level coverage gap alongside the existing checkpoint, log-segment, and manifest checks.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Pin manifest store operations to directory handle (2026-12-25)
+- POSIX manifest-store construction now opens and retains a no-follow directory descriptor after validating the configured directory tree.
+- Manifest reads use openat against the pinned descriptor with O_NOFOLLOW and O_NONBLOCK and validate the opened object as a regular 64-byte file; temporary creation, cleanup, replacement, and directory durability use openat, unlinkat, renameat, and fsync on that same descriptor.
+- Added a POSIX regression that renames the configured manifest directory and creates a replacement at the original path; publish and recovery must continue using the originally opened directory.
+- Windows remains path-based and requires separate handle-relative hardening. This narrows POSIX pathname-replacement exposure but does not claim all hostile concurrent filesystem races are eliminated.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

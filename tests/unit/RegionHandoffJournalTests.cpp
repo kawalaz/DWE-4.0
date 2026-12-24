@@ -2112,6 +2112,37 @@ int main(){
  std::filesystem::remove_all(manifest_directory,manifest_cleanup_error);
  check(!manifest_cleanup_error,"remove manifest store test directory");
 
+#ifndef _WIN32
+ const auto pinned_manifest_parent=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-manifest-pinned-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto pinned_manifest_directory=pinned_manifest_parent/"store";
+ const auto moved_manifest_directory=pinned_manifest_parent/"moved";
+ {
+  FileRegionHandoffJournalManifestStore pinned_store(pinned_manifest_directory);
+  FileRegionHandoffJournalCoordinationLock pinned_lock(pinned_manifest_parent/"journal.lock");
+  check(pinned_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for pinned manifest directory regression");
+  std::error_code rename_manifest_error;
+  std::filesystem::rename(pinned_manifest_directory,moved_manifest_directory,rename_manifest_error);
+  check(!rename_manifest_error,"rename pinned manifest directory");
+  if(!rename_manifest_error) {
+   std::filesystem::create_directory(pinned_manifest_directory,rename_manifest_error);
+   check(!rename_manifest_error,"create replacement manifest directory");
+   auto pinned_generation=manifest;pinned_generation.generation=17;pinned_generation.log_generation=27;
+   check(pinned_store.publish(pinned_generation,pinned_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+         "publish manifest through pinned directory after pathname replacement");
+   std::vector<RegionHandoffJournalManifest> pinned_candidates;
+   check(pinned_store.load_candidates(pinned_candidates)&&pinned_candidates.size()==1&&pinned_candidates.front().generation==17,
+         "load manifest through pinned directory after pathname replacement");
+   check(std::filesystem::exists(moved_manifest_directory/"manifest.active.dwhm")&&
+         !std::filesystem::exists(pinned_manifest_directory/"manifest.active.dwhm"),
+         "keep manifest publication out of replacement directory");
+  }
+ }
+ std::error_code pinned_manifest_cleanup_error;
+ std::filesystem::remove_all(pinned_manifest_parent,pinned_manifest_cleanup_error);
+ check(!pinned_manifest_cleanup_error,"remove pinned manifest directory test fixture");
+#endif
 
  // The generation publisher writes immutable checkpoint and log files first,
  // then commits them with the active manifest as the single recovery-visible point.
