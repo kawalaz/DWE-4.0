@@ -134,6 +134,11 @@ int main() {
     check(first_ack && first_ack->sequence == 1,
           "application ACK is exposed only after atomic snapshot apply");
 
+    check(!receiver.update_authority(region, initial_epoch - 1),
+          "receiver rejects a stale authority epoch without rolling back its fence");
+    check(receiver.ownership_epoch() == initial_epoch && receiver.initialized() &&
+              receiver.last_applied_sequence() == 1,
+          "rejected stale authority update preserves the current receiver state");
     check(receiver.update_authority(region, initial_epoch + 1),
           "host can advance the receiver to the newly authorized ownership epoch");
     check(receiver.last_applied_sequence() == 0 && !receiver.initialized(),

@@ -3174,3 +3174,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added focused DWLU codec coverage to the existing client-dispatcher integration test: exact wire size and magic, valid round-trip, unsupported version, wrong magic, zero region/epoch, truncated input, and trailing bytes.
 - Every malformed decode case verifies failure atomicity: the caller-owned output remains unchanged. This covers the trusted ownership-epoch control message independently of the UDP handoff flow.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject authority epoch rollback in the region client receiver (2026-12-24)
+- `RegionReplicationClientReceiver::update_authority` now rejects a lower ownership epoch for its current region before resetting the underlying replication receiver.
+- The transport integration test verifies a stale update leaves the current epoch, initialized state, and applied sequence unchanged, then confirms a newer epoch still resets the sequence baseline.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
