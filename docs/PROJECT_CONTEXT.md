@@ -3129,3 +3129,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a boundary regression proving a suffix record at UINT64_MAX is rejected as SequenceDiscontinuity: accepting it would make the next global sequence unrepresentable. The last recoverable checkpoint base remains UINT64_MAX - 1 with an empty suffix.
 - Recovery must report `SequenceDiscontinuity`, identify the second record and its decoded sequence, and expose no checkpoint or suffix-prefix state.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate authority keyset pages before route reconciliation (2026-12-24)
+- Hardened `RegionMigrationCoordinator::reconcile_page` against malformed authority-store pagination responses.
+- Rejects zero/oversized limits, oversized pages, empty pages claiming more data, non-increasing region keys, zero owners/epochs, and a cursor that does not match the final returned key.
+- Validates the entire page before applying any lease, preventing infinite bootstrap loops, skipped keys, and partial route updates from a malformed page.
+- Added regression coverage for out-of-order keys, cursor mismatch, empty-more pages, and invalid lease identity; each failure must leave the local directory unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

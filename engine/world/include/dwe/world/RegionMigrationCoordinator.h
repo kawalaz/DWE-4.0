@@ -81,8 +81,21 @@ public:
     // Call repeatedly with the returned next_after while has_more is true.
     std::optional<RegionReconciliationPageResult> reconcile_page(
         RegionID after_region, std::size_t limit) {
+        if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
         const auto page = authority_.list_leases_after(after_region, limit);
-        if (!page) return std::nullopt;
+        if (!page || page->leases.size() > limit ||
+            (page->has_more && page->leases.empty())) return std::nullopt;
+
+        // Validate the complete keyset page before changing the local directory.
+        // A broken cursor or unordered/invalid lease must not cause skipped regions,
+        // repeated scans, or partial application of a malformed page.
+        RegionID previous = after_region;
+        for (const auto& record : page->leases) {
+            if (!record.region || record.region.value <= previous.value ||
+                !record.lease.owner || record.lease.epoch == 0) return std::nullopt;
+            previous = record.region;
+        }
+        if (!page->leases.empty() && page->next_after != previous) return std::nullopt;
 
         RegionReconciliationPageResult result;
         result.next_after = page->next_after;

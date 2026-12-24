@@ -6,6 +6,20 @@
 
 using namespace dwe::world;
 
+namespace {
+class FixedPageAuthorityStore final : public IRegionAuthorityStore {
+public:
+    RegionAuthorityPage page;
+    bool assign(RegionID, ServerID) override { return false; }
+    bool can_transfer(RegionID, ServerID, std::uint64_t, ServerID) const override { return false; }
+    bool transfer(RegionID, ServerID, std::uint64_t, ServerID) override { return false; }
+    std::optional<RegionLease> lease(RegionID) const override { return std::nullopt; }
+    std::optional<RegionAuthorityPage> list_leases_after(RegionID, std::size_t) const override {
+        return page;
+    }
+};
+} // namespace
+
 int main() {
     int failures = 0;
     const auto check = [&](bool ok, const char* message) {
@@ -319,6 +333,44 @@ int main() {
               return true;
           }), "authority lease change fences stale local owner");
     check(!mutation_called, "stale owner callback is not invoked after authority CAS");
+
+
+    // Malformed keyset pages must be rejected before any route is applied. A
+    // non-advancing cursor with has_more=true loops startup forever; unordered
+    // keys can skip regions when the caller resumes from the returned cursor.
+    FixedPageAuthorityStore malformed_page_store;
+    WorldRegionDirectory malformed_page_directory;
+    RegionMigrationCoordinator malformed_page_migration(malformed_page_store,
+                                                           malformed_page_directory);
+    check(malformed_page_directory.register_server({1}), "register malformed-page owner");
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{1}, 1}},
+        {RegionID{9}, RegionLease{ServerID{1}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{9};
+    malformed_page_store.page.has_more = true;
+    check(!malformed_page_migration.reconcile_page({}, 2), "out-of-order keyset page rejected");
+    check(malformed_page_directory.region_count() == 0, "malformed page applies no partial routes");
+
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{1}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{9};
+    check(!malformed_page_migration.reconcile_page({}, 2), "non-advancing keyset cursor rejected");
+    check(malformed_page_directory.region_count() == 0, "cursor mismatch applies no route");
+
+    malformed_page_store.page.leases.clear();
+    malformed_page_store.page.next_after = {};
+    malformed_page_store.page.has_more = true;
+    check(!malformed_page_migration.reconcile_page({}, 2), "empty page claiming more records rejected");
+
+    malformed_page_store.page.has_more = false;
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{0}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{10};
+    check(!malformed_page_migration.reconcile_page({}, 2), "zero-owner lease rejected as malformed page");
+    check(malformed_page_directory.region_count() == 0, "invalid lease page applies no routes");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
