@@ -3187,3 +3187,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Epoch updates for the same region remain monotonic; stale epochs are rejected and a newer epoch resets the replication baseline.
 - Extended the UDP transport integration test to verify a cross-region update leaves region identity, epoch, initialization, and applied sequence unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate replication control kind in the ACK tracker API (2026-12-24)
+- `ReplicationAckTracker::acknowledge` now accepts only `Acknowledgement` messages, and `request_resync` only accepts `ResyncRequest` messages.
+- This enforces the control-message contract at the public tracker boundary rather than relying solely on `process_replication_control` to route kinds correctly.
+- Added regressions for both mismatched kinds and verified rejected inputs leave acknowledgement and snapshot-required state unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

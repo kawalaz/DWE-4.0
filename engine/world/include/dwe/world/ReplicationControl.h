@@ -175,7 +175,9 @@ public:
 
     bool acknowledge(ClientID client_id, const ReplicationControlMessage& message) {
         auto it = clients_.find(client_id.value);
-        if (it == clients_.end() || message.sequence == 0 ||
+        if (it == clients_.end() ||
+            message.kind != ReplicationControlKind::Acknowledgement ||
+            message.sequence == 0 ||
             message.region != it->second.region ||
             message.ownership_epoch != it->second.ownership_epoch ||
             message.sequence > it->second.highest_sent ||
@@ -195,7 +197,9 @@ public:
 
     bool request_resync(ClientID client_id, const ReplicationControlMessage& message) {
         auto it = clients_.find(client_id.value);
-        if (it == clients_.end() || message.sequence == 0 ||
+        if (it == clients_.end() ||
+            message.kind != ReplicationControlKind::ResyncRequest ||
+            message.sequence == 0 ||
             message.region != it->second.region ||
             message.ownership_epoch != it->second.ownership_epoch ||
             message.sequence <= it->second.last_acknowledged) return false;

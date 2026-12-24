@@ -63,12 +63,26 @@ int main() {
     check(tracker.note_sent(ClientID{7}, 1, true), "snapshot recorded");
     check(!tracker.acknowledge(ClientID{7}, 2), "ack beyond sent sequence rejected");
     check(tracker.acknowledge(ClientID{7}, 1), "snapshot application acknowledged");
+
+    const ReplicationControlMessage wrong_kind_resync{
+        ReplicationControlKind::ResyncRequest, 1};
+    check(!tracker.acknowledge(ClientID{7}, wrong_kind_resync),
+          "ACK tracker rejects a resync request passed to acknowledge");
+    check(tracker.last_acknowledged(ClientID{7}) == 1 &&
+              !tracker.snapshot_required(ClientID{7}),
+          "wrong-kind ACK input leaves delivery state unchanged");
     check(!tracker.snapshot_required(ClientID{7}), "snapshot requirement cleared after app ack");
     check(tracker.note_sent(ClientID{7}, 2, false), "delta recorded");
     check(tracker.acknowledge(ClientID{7}, 2), "delta acknowledged");
     check(tracker.last_acknowledged(ClientID{7}) == 2, "last application ack tracked");
     check(!tracker.note_sent(ClientID{7}, 2, false), "duplicate sent sequence rejected");
     check(!tracker.request_resync(ClientID{7}, 2), "stale resync request rejected");
+    const ReplicationControlMessage wrong_kind_ack{
+        ReplicationControlKind::Acknowledgement, 3};
+    check(!tracker.request_resync(ClientID{7}, wrong_kind_ack),
+          "ACK tracker rejects an acknowledgement passed to request_resync");
+    check(!tracker.snapshot_required(ClientID{7}),
+          "wrong-kind resync input does not force a replacement snapshot");
     check(tracker.request_resync(ClientID{7}, 3), "client can request next-sequence resync");
     check(tracker.snapshot_required(ClientID{7}), "resync request requires fresh snapshot");
     check(tracker.note_sent(ClientID{7}, 3, true), "replacement snapshot recorded");
