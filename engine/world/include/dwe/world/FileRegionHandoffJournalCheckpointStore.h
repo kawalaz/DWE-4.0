@@ -36,6 +36,15 @@ public:
   : directory_(std::move(directory)), max_bytes_(max_bytes) {
   if(directory_.empty()||max_bytes_<40u) throw std::invalid_argument("invalid checkpoint store configuration");
   file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
+#ifndef _WIN32
+  directory_fd_=file_store_path_detail::open_directory_without_symlinks(directory_);
+  if(directory_fd_<0) throw std::runtime_error("cannot securely open checkpoint directory");
+#endif
+ }
+ ~FileRegionHandoffJournalCheckpointStore() {
+#ifndef _WIN32
+  if(directory_fd_>=0) ::close(directory_fd_);
+#endif
  }
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint,
      const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
@@ -95,7 +104,8 @@ public:
   int fd=-1;
   for(unsigned attempt=0;attempt<32;++attempt) {
    temporary=temporary_path(checkpoint.generation);
-   fd=::open(temporary.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+   fd=::openat(directory_fd_,temporary.filename().c_str(),
+       O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
    if(fd>=0) break;
    if(errno!=EEXIST) return RegionHandoffJournalCheckpointStoreResult::IoError;
   }
@@ -110,15 +120,16 @@ public:
   if(ok&&::fsync(fd)!=0) ok=false;
   const bool closed=::close(fd)==0;
   if(!ok||!closed) {
-   ::unlink(temporary.c_str());
+   ::unlinkat(directory_fd_,temporary.filename().c_str(),0);
    return offset==0?RegionHandoffJournalCheckpointStoreResult::IoError:RegionHandoffJournalCheckpointStoreResult::Indeterminate;
   }
   std::vector<std::uint8_t> verified;
   if(read_bytes(temporary,verified)!=FileRegionHandoffJournalLoadResult::Loaded||verified!=*encoded) {
-   ::unlink(temporary.c_str());return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
+   ::unlinkat(directory_fd_,temporary.filename().c_str(),0);return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
   }
-  if(::link(temporary.c_str(),destination.c_str())!=0) {
-   const auto error=errno;::unlink(temporary.c_str());
+  if(::linkat(directory_fd_,temporary.filename().c_str(),
+                 directory_fd_,destination.filename().c_str(),0)!=0) {
+   const auto error=errno;::unlinkat(directory_fd_,temporary.filename().c_str(),0);
    if(error==EEXIST) {
     if(read_bytes(destination,existing)!=FileRegionHandoffJournalLoadResult::Loaded) return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
     return existing==*encoded?RegionHandoffJournalCheckpointStoreResult::AlreadyExists:
@@ -126,12 +137,10 @@ public:
    }
    return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
   }
-  if(::unlink(temporary.c_str())!=0) return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
-  const int dir=::open(directory_.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-  if(dir<0) return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
-  const bool synced=::fsync(dir)==0;const bool dir_closed=::close(dir)==0;
-  return synced&&dir_closed?RegionHandoffJournalCheckpointStoreResult::Durable:
-                            RegionHandoffJournalCheckpointStoreResult::Indeterminate;
+  if(::unlinkat(directory_fd_,temporary.filename().c_str(),0)!=0)
+   return RegionHandoffJournalCheckpointStoreResult::Indeterminate;
+  return ::fsync(directory_fd_)==0?RegionHandoffJournalCheckpointStoreResult::Durable:
+                                   RegionHandoffJournalCheckpointStoreResult::Indeterminate;
 #endif
  }
  FileRegionHandoffJournalLoadResult load_result(
@@ -164,6 +173,7 @@ private:
       std::to_string(process)+"-"+std::to_string(serial));
  }
  FileRegionHandoffJournalLoadResult read_bytes(const std::filesystem::path& path,std::vector<std::uint8_t>& out) const {
+#ifdef _WIN32
   std::error_code status_error;
   const auto status=std::filesystem::symlink_status(path,status_error);
   if(status_error) {
@@ -176,7 +186,6 @@ private:
   if(size_error)return FileRegionHandoffJournalLoadResult::IoError;
   if(size>max_bytes_||size>out.max_size())return FileRegionHandoffJournalLoadResult::InvalidData;
   std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-#ifdef _WIN32
   HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
       FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
   if(file==INVALID_HANDLE_VALUE)return FileRegionHandoffJournalLoadResult::IoError;
@@ -196,11 +205,20 @@ private:
   if(!CloseHandle(file))ok=false;
   if(!ok)return FileRegionHandoffJournalLoadResult::IoError;
 #else
-  const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
-  if(fd<0)return FileRegionHandoffJournalLoadResult::IoError;
-  struct stat st{};bool ok=::fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>=0&&static_cast<unsigned long long>(st.st_size)==size;
+  const auto name=path.filename().string();
+  const int fd=::openat(directory_fd_,name.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(fd<0) return errno==ENOENT?FileRegionHandoffJournalLoadResult::Missing:
+                                  FileRegionHandoffJournalLoadResult::IoError;
+  struct stat st{};
+  bool ok=::fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>=0;
+  if(!ok){::close(fd);return FileRegionHandoffJournalLoadResult::IoError;}
+  if(static_cast<unsigned long long>(st.st_size)>max_bytes_||
+     static_cast<unsigned long long>(st.st_size)>out.max_size()){
+   ::close(fd);return FileRegionHandoffJournalLoadResult::InvalidData;
+  }
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(st.st_size));
   std::size_t offset=0;
-  while(ok&&offset<bytes.size()) {
+  while(offset<bytes.size()) {
    const auto received=::read(fd,bytes.data()+offset,bytes.size()-offset);
    if(received<0&&errno==EINTR)continue;
    if(received<=0){ok=false;break;}
@@ -211,6 +229,10 @@ private:
 #endif
   out=std::move(bytes);return FileRegionHandoffJournalLoadResult::Loaded;
  }
- std::filesystem::path directory_;std::size_t max_bytes_;
+ std::filesystem::path directory_;
+#ifndef _WIN32
+ int directory_fd_{-1};
+#endif
+ std::size_t max_bytes_;
 };
 } // namespace dwe::world

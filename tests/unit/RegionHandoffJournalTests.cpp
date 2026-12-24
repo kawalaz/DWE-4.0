@@ -1830,6 +1830,38 @@ int main(){
   check(bounded_store.publish(checkpoint,bounded_lock)==RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint,
         "enforce checkpoint store maximum byte size");
  }
+#ifndef _WIN32
+ // Checkpoint operations stay attached to the directory opened by the store,
+ // even if its configured pathname is renamed and replaced afterwards.
+ const auto pinned_checkpoint_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-pinned-checkpoints-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto pinned_checkpoint_dir=pinned_checkpoint_root/"store";
+ const auto moved_checkpoint_dir=pinned_checkpoint_root/"store-moved";
+ std::filesystem::create_directories(pinned_checkpoint_dir);
+ {
+  FileRegionHandoffJournalCheckpointStore pinned_checkpoint_store(pinned_checkpoint_dir);
+  FileRegionHandoffJournalCoordinationLock pinned_checkpoint_lock(pinned_checkpoint_dir/"journal.lock");
+  check(pinned_checkpoint_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for pinned checkpoint directory regression");
+  std::filesystem::rename(pinned_checkpoint_dir,moved_checkpoint_dir);
+  std::filesystem::create_directories(pinned_checkpoint_dir);
+  check(pinned_checkpoint_store.publish(checkpoint,pinned_checkpoint_lock)==
+            RegionHandoffJournalCheckpointStoreResult::Durable,
+        "publish checkpoint through pinned directory after path replacement");
+  RegionHandoffJournalCheckpoint pinned_checkpoint_loaded;
+  check(pinned_checkpoint_store.load(checkpoint.generation,pinned_checkpoint_loaded),
+        "load checkpoint through pinned directory after path replacement");
+ }
+ check(std::filesystem::exists(moved_checkpoint_dir/
+       ("checkpoint-"+std::to_string(checkpoint.generation)+".dwhc")),
+       "checkpoint is written into renamed original directory");
+ check(!std::filesystem::exists(pinned_checkpoint_dir/
+       ("checkpoint-"+std::to_string(checkpoint.generation)+".dwhc")),
+       "checkpoint is not written into replacement directory");
+ std::error_code pinned_checkpoint_cleanup_error;
+ std::filesystem::remove_all(pinned_checkpoint_root,pinned_checkpoint_cleanup_error);
+ check(!pinned_checkpoint_cleanup_error,"remove pinned checkpoint directory fixture");
+#endif
  // An oversized immutable generation is occupied data, not an I/O failure.
  const auto oversized_checkpoint_directory=std::filesystem::temp_directory_path()/
   ("dwe-handoff-checkpoint-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

@@ -1,3 +1,10 @@
+### Pin checkpoint generation operations to directory handles (2026-12-24)
+- On POSIX, the checkpoint store now opens and pins its configured directory without following symlinks. Temporary creation, immutable publication (linkat), cleanup (unlinkat), reads (openat), and directory fsync are all relative to that descriptor.
+- POSIX checkpoint reads now validate file type and size from the opened descriptor rather than performing path-based metadata checks before opening.
+- Added a regression that renames and replaces the configured directory after store construction, then verifies checkpoint publication and loading remain attached to the original directory.
+- Windows checkpoint operations still use path-based APIs and require equivalent handle-relative hardening. Other file stores also remain to be migrated.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; master remains untouched.
+
 ### Pin append-only journal parent directory against path replacement (2026-12-24)
 - On POSIX, the append-only journal now securely opens and pins its parent directory without following symlinks, then uses `openat` for journal reads and appends and the pinned descriptor for directory durability flushes.
 - Added a regression that renames the parent after store construction and verifies operations remain in the original directory rather than following the replacement path.
