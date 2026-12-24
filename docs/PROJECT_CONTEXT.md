@@ -3320,3 +3320,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the POSIX checkpoint/segment symlink regression beyond reads: publishing a generation whose destination is a symlink must return Indeterminate and must not modify the regular target.
 - The test holds the journal-wide coordination lock and checks the target bytes after both rejected publication attempts.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject non-regular coordination lock files (2026-12-24)
+- Added a POSIX regression proving the journal coordination lock constructor rejects a FIFO path without blocking.
+- The lock opener already uses nonblocking/no-follow flags and validates the opened descriptor as a regular file; this closes test coverage for special-file input.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

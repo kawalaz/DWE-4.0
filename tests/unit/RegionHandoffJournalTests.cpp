@@ -169,6 +169,12 @@ int main(){
   check(::mkfifo(segment_fifo.c_str(),0600)==0,"create segment FIFO fixture");
   check(::mkfifo(manifest_fifo.c_str(),0600)==0,"create manifest FIFO fixture");
   check(::mkfifo(fifo_journal_path.c_str(),0600)==0,"create append-only journal FIFO fixture");
+  const auto fifo_lock_path=fifo_root/"journal.lock";
+  check(::mkfifo(fifo_lock_path.c_str(),0600)==0,"create coordination lock FIFO fixture");
+  bool fifo_lock_rejected=false;
+  try { FileRegionHandoffJournalCoordinationLock invalid_fifo_lock(fifo_lock_path); }
+  catch(const std::exception&) { fifo_lock_rejected=true; }
+  check(fifo_lock_rejected,"reject coordination lock FIFO without blocking");
   check(fifo_journal_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
         "acquire coordination lock for FIFO journal rejection");
   RegionHandoffJournalRecord fifo_record;
