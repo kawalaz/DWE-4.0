@@ -3137,3 +3137,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Validates the entire page before applying any lease, preventing infinite bootstrap loops, skipped keys, and partial route updates from a malformed page.
 - Added regression coverage for out-of-order keys, cursor mismatch, empty-more pages, and invalid lease identity; each failure must leave the local directory unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Document and test authority pagination convergence (2026-12-24)
+- Clarified that bootstrap Ready only completes the current non-snapshot keyset scan; a lease changed after its page was read can leave an earlier route stale.
+- Documented the host responsibility to run a fresh full reconciliation pass after the authority store quiesces (or use a store-specific convergence mechanism).
+- Added a regression that changes an already-scanned lease while later pages are still being read, demonstrates the stale route after that pass, then verifies a fresh pass converges owner and epoch.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

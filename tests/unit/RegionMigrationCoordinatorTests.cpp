@@ -216,6 +216,41 @@ int main() {
           "bootstrap opens readiness only after full successful scan");
     check(bootstrap.advance().ready(), "ready bootstrap remains ready");
 
+    // Keyset pages are not a global snapshot. A lease changed after its page was
+    // scanned can leave a stale route at Ready; a fresh full scan after the
+    // authority store quiesces converges the local directory.
+    RegionAuthority changing_authority;
+    WorldRegionDirectory changing_directory;
+    RegionMigrationCoordinator changing_migration(changing_authority, changing_directory);
+    check(changing_directory.register_server({17}), "register initial changing-scan owner");
+    check(changing_directory.register_server({18}), "register replacement changing-scan owner");
+    check(changing_authority.assign({41}, {17}), "insert changing-scan lease 41");
+    check(changing_authority.assign({42}, {17}), "insert changing-scan lease 42");
+    RegionRoutingBootstrapConfig changing_config;
+    changing_config.page_size = 1;
+    changing_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap changing_bootstrap(changing_migration, changing_config);
+    changing_bootstrap.start();
+    check(!changing_bootstrap.advance().ready(),
+          "first changing-scan page leaves bootstrap reconciling");
+    check(changing_authority.transfer({41}, {17}, 1, {18}),
+          "change an already-scanned lease during pagination");
+    check(changing_bootstrap.advance().ready(),
+          "non-snapshot scan completes after later page");
+    auto changing_route = changing_migration.lookup({41});
+    check(changing_route && changing_route->owner == ServerID{17} &&
+          changing_route->epoch == 1,
+          "completed non-snapshot scan may retain an earlier stale route");
+    changing_bootstrap.start();
+    check(!changing_bootstrap.advance().ready(),
+          "restart begins a fresh reconciliation pass");
+    check(changing_bootstrap.advance().ready(),
+          "fresh pass completes after authority store quiesces");
+    changing_route = changing_migration.lookup({41});
+    check(changing_route && changing_route->owner == ServerID{18} &&
+          changing_route->epoch == 2,
+          "fresh full pass converges route to latest authority lease");
+
     // Unknown owners fail the gate after the scan and are exposed in a bounded sample.
     RegionAuthority rejected_authority;
     WorldRegionDirectory rejected_directory;
