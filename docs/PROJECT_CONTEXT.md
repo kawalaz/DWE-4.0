@@ -3283,3 +3283,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - A readable identical record returns Durable; a readable conflicting record returns NotWritten; a record that remains unreadable after the bounded retry is Indeterminate rather than incorrectly reporting a definite non-write.
 - Corrected the concurrency test's diagnostic newline literal so status output is not polluted by a multi-character constant.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject special-file snapshot records without blocking (2026-12-24)
+- Added POSIX FIFO coverage for the durable region snapshot store.
+- Reads must reject FIFO entries promptly; writes must report an indeterminate outcome rather than adopting a non-regular path; diagnostic inventory must classify the FIFO as Other/non-regular.
+- This locks in the existing no-follow/nonblocking file-open behavior and guards against regressions that could hang startup or recovery.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

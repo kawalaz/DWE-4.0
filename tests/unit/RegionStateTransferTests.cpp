@@ -4,6 +4,10 @@
 #include "dwe/world/RegionHandoffStartupAssessment.h"
 
 #include <chrono>
+#include <algorithm>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -503,6 +507,18 @@ int main() {
                       RegionStateSnapshotStoreWriteResult::Indeterminate,
                   "snapshot writes never treat a symbolic-link target as a durable record");
         }
+        const auto fifo_path = store_dir / "9103.dwss";
+        const bool fifo_created = ::mkfifo(fifo_path.c_str(), 0600) == 0;
+        check(fifo_created, "create FIFO snapshot entry");
+        if (fifo_created) {
+            StoredRegionStateSnapshot fifo_record;
+            check(!reopened_store.read(9103, fifo_record),
+                  "snapshot reads reject FIFO entries without blocking");
+            check(reopened_store.write(9103, next_package->manifest,
+                                       snapshot_store.records.at(9001).payload) ==
+                      RegionStateSnapshotStoreWriteResult::Indeterminate,
+                  "snapshot writes do not adopt FIFO entries as durable records");
+        }
 #endif
         const auto inventory = reopened_store.scan_files();
         const auto has_entry = [&](const std::string& filename,
@@ -531,6 +547,13 @@ int main() {
         if (!symlink_error)
             check(has_entry("9102.dwss", RegionSnapshotStoreFileKind::Other, false),
                   "diagnostic scan classifies symbolic-link records as non-regular");
+        if (fifo_created) {
+            const auto fifo_entry = std::find_if(inventory.begin(), inventory.end(),
+                [](const auto& entry) { return entry.filename == "9103.dwss"; });
+            check(fifo_entry != inventory.end() && !fifo_entry->regular_file &&
+                      fifo_entry->kind == RegionSnapshotStoreFileKind::Other,
+                  "diagnostic scan classifies FIFO records as non-regular");
+        }
 #endif
     }
     std::error_code cleanup_error;
