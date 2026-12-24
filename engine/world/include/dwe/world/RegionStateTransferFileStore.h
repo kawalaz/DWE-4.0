@@ -2,7 +2,8 @@
 
 #include "dwe/world/RegionStateTransfer.h"
 
-#include <algorithm>\n#include <chrono>
+#include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <charconv>
 #include <cstddef>
@@ -14,7 +15,8 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>\n#include <thread>
+#include <string_view>
+#include <thread>
 #include <system_error>
 #include <utility>
 #include <vector>
