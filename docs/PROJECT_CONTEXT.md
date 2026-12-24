@@ -1,3 +1,8 @@
+### Verify replication fragment timeout boundary (2026-12-24)
+- Made the assembler timeout regression deterministic with a fixed monotonic clock point.
+- It now proves the incomplete batch and byte accounting remain intact at 9 ms, then are fully released exactly at the configured 10 ms deadline.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject invalid replication fragment-assembly timeouts (2026-12-24)
 - `ReplicationChunkAssembler` now rejects zero and negative timeout durations at construction, matching the positive-timeout contract already enforced by the replication ACK coordinator.
 - Added unit regressions for both invalid values; normal positive timeout and deterministic expiration behavior remain unchanged.
