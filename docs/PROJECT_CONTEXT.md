@@ -3216,3 +3216,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `ReplicationSessionCoordinator` now carries the caller-supplied `Clock::time_point` through snapshot/delta sends, pending flushes, control-message resync, and timeout recovery. `last_send_` no longer silently switches back to wall-clock `Clock::now()` during a deterministic or externally driven tick.
 - Added an integration regression that polls twice with the same future clock value and verifies the newly sent recovery snapshot is not immediately timed out a second time.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Request replication resync after fragment assembly timeout (2026-12-24)
+- `ReplicationClientReceiver` now detects when its chunk assembler expires an incomplete logical batch, both during explicit `expire(now)` calls and before processing a subsequent WorldSync message.
+- Expiration sets the receiver's resync flag so the caller can send a `ResyncRequest` instead of silently remaining stuck after buffered fragments are discarded.
+- Added deterministic coverage proving an incomplete initial snapshot expires, releases buffered state, and exposes a sequence-1 resync request.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

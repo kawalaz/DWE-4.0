@@ -49,6 +49,7 @@ public:
             return ReplicationReceiveStatus::IgnoredWrongChannel;
         }
 
+        expire_pending(now);
         ReplicationBatch decoded;
         if (!BinaryReplicationCodec::decode(message.data, decoded) ||
             decoded.sequence == 0 || decoded.sequence <= last_applied_sequence_) {
@@ -87,7 +88,7 @@ public:
     }
 
     void expire(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
-        assembler_.expire(now);
+        expire_pending(now);
     }
 
     std::uint64_t last_applied_sequence() const noexcept { return last_applied_sequence_; }
@@ -113,6 +114,13 @@ public:
     }
 
 private:
+    void expire_pending(std::chrono::steady_clock::time_point now) {
+        const auto pending_before = assembler_.pending_batches();
+        assembler_.expire(now);
+        if (assembler_.pending_batches() < pending_before)
+            resync_requested_ = true;
+    }
+
     dwe::core::SessionId session_id_{0};
     ReplicationChunkAssembler assembler_;
     std::uint64_t last_applied_sequence_{0};

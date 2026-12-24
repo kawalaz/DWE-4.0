@@ -49,6 +49,26 @@ int main() {
           "first chunk waits for complete snapshot");
     check(receiver.pending_batches() == 1, "incomplete snapshot retained");
 
+    // Expiring an incomplete fragmented batch must notify the caller to request recovery.
+    const auto assembly_start = std::chrono::steady_clock::time_point{};
+    ReplicationClientReceiver expiring_receiver(43, 8, 2u << 20,
+                                                std::chrono::milliseconds(10));
+    message.session_id = 43;
+    message.data = chunks.front();
+    check(expiring_receiver.accept(message, [](const ReplicationBatch&) { return true; },
+                                   assembly_start) == ReplicationReceiveStatus::PendingOrRejected,
+          "timeout fixture buffers first snapshot fragment");
+    check(expiring_receiver.pending_batches() == 1,
+          "timeout fixture retains incomplete snapshot fragment");
+    expiring_receiver.expire(assembly_start + std::chrono::milliseconds(11));
+    check(expiring_receiver.pending_batches() == 0,
+          "expired incomplete snapshot releases assembler state");
+    const auto expired_resync = expiring_receiver.take_resync_request();
+    check(expired_resync && expired_resync->kind == ReplicationControlKind::ResyncRequest &&
+              expired_resync->sequence == 1,
+          "expired incomplete snapshot emits a resync request");
+    message.session_id = 42;
+
     std::size_t applied_entities = 0;
     bool reject_once = true;
     for (std::size_t i = chunks.size(); i > 1; --i) {
