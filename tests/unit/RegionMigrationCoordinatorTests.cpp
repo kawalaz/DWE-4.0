@@ -235,12 +235,16 @@ int main() {
           "first changing-scan page leaves bootstrap reconciling");
     check(changing_authority.transfer({41}, {17}, 1, {18}),
           "change an already-scanned lease during pagination");
+    check(changing_authority.assign({40}, {17}),
+          "insert a new lease behind the active pagination cursor");
     check(changing_bootstrap.advance().ready(),
           "non-snapshot scan completes after later page");
     auto changing_route = changing_migration.lookup({41});
     check(changing_route && changing_route->owner == ServerID{17} &&
           changing_route->epoch == 1,
           "completed non-snapshot scan may retain an earlier stale route");
+    check(changing_migration.lookup({40}) == std::nullopt,
+          "non-snapshot scan may miss a newly inserted lease behind its cursor");
     changing_bootstrap.start();
     check(!changing_bootstrap.advance().ready(),
           "restart begins a fresh reconciliation pass");
@@ -250,6 +254,10 @@ int main() {
     check(changing_route && changing_route->owner == ServerID{18} &&
           changing_route->epoch == 2,
           "fresh full pass converges route to latest authority lease");
+    const auto inserted_route = changing_migration.lookup({40});
+    check(inserted_route && inserted_route->owner == ServerID{17} &&
+          inserted_route->epoch == 1,
+          "fresh full pass discovers a lease inserted behind the prior cursor");
 
     // Unknown owners fail the gate after the scan and are exposed in a bounded sample.
     RegionAuthority rejected_authority;
