@@ -295,29 +295,37 @@ int main(){
  // rather than following the link to an otherwise regular target file.
  const auto reparse_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-reparse-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto reparse_snapshot_dir=reparse_root/"snapshots";
  const auto reparse_checkpoint_dir=reparse_root/"checkpoints";
  const auto reparse_segment_dir=reparse_root/"segments";
  const auto reparse_manifest_dir=reparse_root/"manifests";
  {
+  FileRegionStateSnapshotStore reparse_snapshots(reparse_snapshot_dir);
   FileRegionHandoffJournalCheckpointStore reparse_checkpoints(reparse_checkpoint_dir);
   FileRegionHandoffJournalLogSegmentStore reparse_segments(reparse_segment_dir);
   FileRegionHandoffJournalManifestStore reparse_manifests(reparse_manifest_dir);
   const auto target=reparse_root/"regular-target.bin";
   { std::ofstream output(target,std::ios::binary); output<<"regular target"; }
+  const auto snapshot_link=reparse_snapshot_dir/"9101.dwss";
   const auto checkpoint_link=reparse_checkpoint_dir/"checkpoint-77.dwhc";
   const auto segment_link=reparse_segment_dir/"log-segment-77.dwhl";
   const auto manifest_link=reparse_manifest_dir/"manifest.active.dwhm";
   const DWORD link_flags=SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+  const bool snapshot_linked=CreateSymbolicLinkW(snapshot_link.c_str(),target.c_str(),link_flags)!=0;
   const bool checkpoint_linked=CreateSymbolicLinkW(checkpoint_link.c_str(),target.c_str(),link_flags)!=0;
   const bool segment_linked=CreateSymbolicLinkW(segment_link.c_str(),target.c_str(),link_flags)!=0;
   const bool manifest_linked=CreateSymbolicLinkW(manifest_link.c_str(),target.c_str(),link_flags)!=0;
+  check(snapshot_linked,"create snapshot reparse fixture");
   check(checkpoint_linked,"create checkpoint reparse fixture");
   check(segment_linked,"create log segment reparse fixture");
   check(manifest_linked,"create manifest reparse fixture");
-  if(checkpoint_linked&&segment_linked&&manifest_linked) {
+  if(snapshot_linked&&checkpoint_linked&&segment_linked&&manifest_linked) {
+   StoredRegionStateSnapshot snapshot_out;
    RegionHandoffJournalCheckpoint checkpoint_out;
    RegionHandoffJournalLogSegment segment_out;
    std::vector<RegionHandoffJournalManifest> manifest_out;
+   check(!reparse_snapshots.read(9101,snapshot_out),
+         "reject snapshot reparse point");
    check(reparse_checkpoints.load_result(77,checkpoint_out)==FileRegionHandoffJournalLoadResult::IoError,
          "reject checkpoint reparse point");
    check(reparse_segments.load_result(77,0,0,segment_out)==FileRegionHandoffJournalLoadResult::IoError,

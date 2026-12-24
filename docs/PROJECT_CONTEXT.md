@@ -3352,3 +3352,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added Windows regression coverage for all four file-backed stores (snapshot, checkpoint, log-segment, manifest): their configured final directory component must be rejected when it is a directory symbolic link/reparse point.
 - This complements the existing POSIX directory-symlink constructor test; ancestor-directory trust and TOCTOU hardening remain separate concerns.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover Windows snapshot-file reparse rejection (2026-12-24)
+- Extended the Windows reparse-point regression fixture to include the snapshot store, verifying that a snapshot filename implemented as a symbolic link to a regular file is rejected by `read()`.
+- This closes the Windows file-level coverage gap alongside the existing checkpoint, log-segment, and manifest checks.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
