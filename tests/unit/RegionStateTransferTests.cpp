@@ -490,6 +490,20 @@ int main() {
         check(std::filesystem::copy_file(store_dir / "9101.dwss",
                   store_dir / "00009101.dwss"),
               "create non-canonical alias for a valid snapshot");
+#ifndef _WIN32
+        std::error_code symlink_error;
+        std::filesystem::create_symlink(store_dir / "9101.dwss",
+                                        store_dir / "9102.dwss", symlink_error);
+        check(!symlink_error, "create symlink alias for a valid snapshot");
+        if (!symlink_error) {
+            StoredRegionStateSnapshot symlinked;
+            check(!reopened_store.read(9102, symlinked),
+                  "snapshot reads reject symbolic-link records");
+            check(reopened_store.write(9102, next_package->manifest, durable_payload) ==
+                      RegionStateSnapshotStoreWriteResult::Indeterminate,
+                  "snapshot writes never treat a symbolic-link target as a durable record");
+        }
+#endif
         const auto inventory = reopened_store.scan_files();
         const auto has_entry = [&](const std::string& filename,
                                    RegionSnapshotStoreFileKind kind,
@@ -513,6 +527,11 @@ int main() {
               "diagnostic scan leaves unrelated files identifiable");
         check(has_entry("nested-directory", RegionSnapshotStoreFileKind::Other, false),
               "diagnostic scan records non-regular entries and continues");
+#ifndef _WIN32
+        if (!symlink_error)
+            check(has_entry("9102.dwss", RegionSnapshotStoreFileKind::Other, false),
+                  "diagnostic scan classifies symbolic-link records as non-regular");
+#endif
     }
     std::error_code cleanup_error;
     std::filesystem::remove_all(store_dir, cleanup_error);

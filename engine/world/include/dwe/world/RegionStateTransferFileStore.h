@@ -370,15 +370,66 @@ private:
                              std::to_string(counter.fetch_add(1)) + ".tmp");
     }
     bool read_unlocked(std::uint64_t id, StoredRegionStateSnapshot& out) const {
-        std::ifstream file(record_path(id), std::ios::binary | std::ios::ate);
-        if (!file) return false;
-        const auto end = file.tellg();
-        if (end < static_cast<std::streamoff>(96) ||
-            end > static_cast<std::streamoff>(max_record_bytes_)) return false;
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
-        file.seekg(0);
-        if (!file.read(reinterpret_cast<char*>(bytes.data()),
-                       static_cast<std::streamsize>(bytes.size()))) return false;
+        if (id == 0) return false;
+        const auto path = record_path(id);
+        std::vector<std::uint8_t> bytes;
+#ifdef _WIN32
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
+                                  nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        bool ok = GetFileInformationByHandle(file, &info) != 0 &&
+                  (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
+                                            FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+        const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) |
+                          info.nFileSizeLow;
+        if (!ok || size < 96 || size > max_record_bytes_) {
+            CloseHandle(file);
+            return false;
+        }
+        bytes.resize(static_cast<std::size_t>(size));
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            DWORD amount = 0;
+            const auto request = static_cast<DWORD>(std::min<std::size_t>(
+                bytes.size() - offset, static_cast<std::size_t>(1u << 20)));
+            if (!ReadFile(file, bytes.data() + offset, request, &amount, nullptr) ||
+                amount == 0) {
+                ok = false;
+                break;
+            }
+            offset += amount;
+        }
+        if (!CloseHandle(file)) ok = false;
+        if (!ok || offset != bytes.size()) return false;
+#else
+        const int file = ::open(path.c_str(),
+                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (file < 0) return false;
+        struct stat info{};
+        bool ok = ::fstat(file, &info) == 0 && S_ISREG(info.st_mode) &&
+                  info.st_size >= 96 &&
+                  static_cast<std::uintmax_t>(info.st_size) <= max_record_bytes_;
+        if (!ok) {
+            ::close(file);
+            return false;
+        }
+        bytes.resize(static_cast<std::size_t>(info.st_size));
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            const auto amount = ::read(file, bytes.data() + offset, bytes.size() - offset);
+            if (amount < 0 && errno == EINTR) continue;
+            if (amount <= 0) {
+                ok = false;
+                break;
+            }
+            offset += static_cast<std::size_t>(amount);
+        }
+        if (::close(file) != 0) ok = false;
+        if (!ok || offset != bytes.size()) return false;
+#endif
         if (bytes[0] != 'D' || bytes[1] != 'W' || bytes[2] != 'S' || bytes[3] != 'S' ||
             bytes[4] != 1 || bytes[5] || bytes[6] || bytes[7]) return false;
         const auto checksum_offset = bytes.size() - 8;

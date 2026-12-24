@@ -1,3 +1,9 @@
+### Reject symbolic links in durable region snapshot reads (2026-12-24)
+- Replaced stream-based snapshot reads with handle-based reads that refuse reparse points on Windows and use `O_NOFOLLOW` plus `fstat(S_ISREG)` on POSIX.
+- The reader now bounds the opened regular file's size and reads exactly the size reported by the validated handle, avoiding symlink traversal and special-file blocking.
+- Added a POSIX regression proving a symlink to a valid snapshot cannot be read or treated as a durable idempotent write; startup inventory classifies it as non-regular.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Verify independent expiry of interleaved replication batches (2026-12-24)
 - Added a deterministic staggered-time regression: the older partial sequence expires at its deadline while a newer interleaved sequence remains buffered, completes, and releases its byte accounting.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
