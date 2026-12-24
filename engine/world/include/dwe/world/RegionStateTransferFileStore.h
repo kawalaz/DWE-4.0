@@ -2,7 +2,7 @@
 
 #include "dwe/world/RegionStateTransfer.h"
 
-#include <algorithm>
+#include <algorithm>\n#include <chrono>
 #include <atomic>
 #include <charconv>
 #include <cstddef>
@@ -14,7 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>
+#include <string_view>\n#include <thread>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -98,22 +98,23 @@ public:
         const bool destination_exists = std::filesystem::exists(destination, exists_error);
         if (exists_error) return RegionStateSnapshotStoreWriteResult::Indeterminate;
         if (destination_exists) {
-#ifdef _WIN32
-            // A concurrent publisher can make the final pathname visible just
-            // before the CRT/Win32 reader can open it. Do not classify that
-            // transient visibility window as a guaranteed non-write.
+            // Another store instance may have published the immutable record
+            // between our initial read and this existence check. Retry the
+            // read on every platform: visibility and successful open can be
+            // briefly reordered by filesystem caches/filter drivers.
             for (int attempt = 0; attempt < 50; ++attempt) {
                 StoredRegionStateSnapshot raced;
                 if (read_unlocked(transfer_id, raced))
                     return identical(raced, manifest, payload)
                         ? RegionStateSnapshotStoreWriteResult::Durable
                         : RegionStateSnapshotStoreWriteResult::NotWritten;
+#ifdef _WIN32
                 Sleep(1);
+#else
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
             }
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
-#else
-            return RegionStateSnapshotStoreWriteResult::NotWritten;
-#endif
         }
 
         const auto temporary = temporary_path(transfer_id);
@@ -185,11 +186,21 @@ public:
         if (::link(temporary.c_str(), destination.c_str()) != 0) {
             const int error = errno;
             ::unlink(temporary.c_str());
-            StoredRegionStateSnapshot raced;
-            if (read_unlocked(transfer_id, raced) && identical(raced, manifest, payload))
-                return RegionStateSnapshotStoreWriteResult::Durable;
-            return error == EEXIST ? RegionStateSnapshotStoreWriteResult::NotWritten
-                                   : RegionStateSnapshotStoreWriteResult::Indeterminate;
+            if (error == EEXIST) {
+                // link() lost the no-replace race. The winner's record is
+                // immutable and fully written before link(), but allow a
+                // bounded retry for filesystems with delayed reader visibility.
+                for (int attempt = 0; attempt < 50; ++attempt) {
+                    StoredRegionStateSnapshot raced;
+                    if (read_unlocked(transfer_id, raced))
+                        return identical(raced, manifest, payload)
+                            ? RegionStateSnapshotStoreWriteResult::Durable
+                            : RegionStateSnapshotStoreWriteResult::NotWritten;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                return RegionStateSnapshotStoreWriteResult::Indeterminate;
+            }
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
         if (::unlink(temporary.c_str()) != 0)
             return RegionStateSnapshotStoreWriteResult::Indeterminate;

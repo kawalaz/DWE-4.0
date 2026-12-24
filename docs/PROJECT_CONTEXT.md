@@ -3242,3 +3242,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a tracker regression for an ACK of the previously acknowledged Delta arriving after a replacement Snapshot has been sent but before that Snapshot is applied.
 - The duplicate ACK remains idempotently acceptable, but must not advance the ACK baseline or clear the replacement snapshot requirement; only the replacement Snapshot's own sequence releases replication.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Resolve concurrent identical snapshot publication races (2026-12-24)
+- FileRegionStateSnapshotStore now retries reading a destination observed during a concurrent publish, including after POSIX no-replace link returns EEXIST.
+- A readable identical record returns Durable; a readable conflicting record returns NotWritten; a record that remains unreadable after the bounded retry is Indeterminate rather than incorrectly reporting a definite non-write.
+- Corrected the concurrency test's diagnostic newline literal so status output is not polluted by a multi-character constant.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
