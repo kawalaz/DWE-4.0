@@ -3162,3 +3162,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the admission-gate regression to run a second bounded authority reconciliation after the gate has already reached Ready.
 - The test verifies that calling bootstrap start() immediately closes admission, that the gate stays closed between one-record pages, and that serving resumes only after the complete successful rescan.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject invalid server availability values (2026-12-24)
+- Hardened `WorldRegionDirectory::set_server_availability` to accept only the three declared states: Online, Draining, and Offline.
+- Added a regression proving an out-of-range enum value is rejected without changing the server's existing Online state. This prevents invalid caller input from being interpreted inconsistently by admission and migration checks.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

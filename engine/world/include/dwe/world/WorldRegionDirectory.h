@@ -38,6 +38,14 @@ public:
     }
 
     bool set_server_availability(ServerID server, ServerAvailability availability) {
+        switch (availability) {
+        case ServerAvailability::Online:
+        case ServerAvailability::Draining:
+        case ServerAvailability::Offline:
+            break;
+        default:
+            return false;
+        }
         auto it = servers_.find(server.value);
         if (!server || it == servers_.end()) return false;
         it->second = availability;
