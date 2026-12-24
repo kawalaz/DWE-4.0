@@ -312,6 +312,10 @@ int main(){
   try { FileRegionHandoffJournalCoordinationLock store(ancestor_link/"journal.lock"); }
   catch(const std::exception&) { coordination_lock_rejected=true; }
   check(snapshot_rejected,"reject snapshot store ancestor symlink");
+  bool traversal_rejected=false;
+  try { FileRegionStateSnapshotStore store(ancestor_link/".."/"snapshots"); }
+  catch(const std::exception&) { traversal_rejected=true; }
+  check(traversal_rejected,"reject symlink before parent traversal in store path");
   check(checkpoint_rejected,"reject checkpoint store ancestor symlink");
   check(segment_rejected,"reject log segment store ancestor symlink");
   check(manifest_rejected,"reject manifest store ancestor symlink");

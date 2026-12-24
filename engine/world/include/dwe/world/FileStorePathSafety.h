@@ -5,9 +5,17 @@
 namespace dwe::world::file_store_path_detail {
 inline void reject_symlink_components(const std::filesystem::path& input) {
     if (input.empty()) throw std::invalid_argument("empty file-store directory path");
-    const auto absolute = std::filesystem::absolute(input).lexically_normal();
+    // Do not lexically normalize before checking: a symlink followed by ".."
+    // is resolved by the filesystem before the parent traversal, so early
+    // normalization could erase the symlink component from the inspected path.
+    const auto absolute = std::filesystem::absolute(input);
     auto current = absolute.root_path();
     for (const auto& component : absolute.relative_path()) {
+        if (component == ".") continue;
+        if (component == "..") {
+            current = (current / component).lexically_normal();
+            continue;
+        }
         current /= component;
         std::error_code ec;
         const auto status = std::filesystem::symlink_status(current, ec);

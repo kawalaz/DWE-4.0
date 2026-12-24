@@ -1,3 +1,9 @@
+### Preserve symlink checks across parent traversal components (2026-12-24)
+- Fixed `FileStorePathSafety` to inspect path components before applying `..` traversal; lexical normalization previously could erase a symlink component before validation.
+- Added a POSIX regression that supplies a path containing an ancestor symlink followed by `..` and requires the snapshot store constructor to reject it.
+- This closes a path-normalization bypass in the path-based checks; it does not eliminate concurrent rename/replacement TOCTOU races.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Reject symlinked ancestors for all handoff file stores (2026-12-24)
 - Integrated the shared `FileStorePathSafety` path validation helper into the checkpoint, log-segment, manifest, append-only journal, and coordination-lock constructors; snapshot storage already used it.
 - Store-directory constructors validate the full configured directory path before and after directory creation. Journal and lock constructors validate the resolved parent directory, including the current directory when the supplied path has no parent component.
