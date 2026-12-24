@@ -248,6 +248,8 @@ int main() {
     changing_bootstrap.start();
     check(!changing_bootstrap.advance().ready(),
           "restart begins a fresh reconciliation pass");
+    check(!changing_bootstrap.advance().ready(),
+          "fresh pass remains active while the final page is pending");
     check(changing_bootstrap.advance().ready(),
           "fresh pass completes after authority store quiesces");
     changing_route = changing_migration.lookup({41});
