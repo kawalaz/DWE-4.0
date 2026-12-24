@@ -1,3 +1,8 @@
+### Verify exact replication ACK timeout boundary (2026-12-24)
+- Made the transport integration test drive the ACK deadline from a fixed steady-clock time point.
+- It verifies no recovery at 499 ms and automatic snapshot recovery exactly at the configured 500 ms deadline, then verifies a repeated poll at the same time does not immediately time out the replacement snapshot.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify replication fragment timeout boundary (2026-12-24)
 - Made the assembler timeout regression deterministic with a fixed monotonic clock point.
 - It now proves the incomplete batch and byte accounting remain intact at 9 ms, then are fully released exactly at the configured 10 ms deadline.

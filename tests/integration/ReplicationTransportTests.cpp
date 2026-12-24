@@ -287,14 +287,17 @@ int main() {
     check(registry.update(entity_id, {30, 0, 0}, {4, 0, 0}),
           "server entity updated before ACK-timeout scenario");
     spatial.upsert(entity_id, {30, 0, 0});
-    const auto unacknowledged_delta = coordinator.send_delta(client_id);
+    const auto timeout_sent_at = ReplicationSessionCoordinator::Clock::time_point{} + 10s;
+    const auto unacknowledged_delta = coordinator.send_delta(client_id, timeout_sent_at);
     check(unacknowledged_delta.complete(), "next delta is sent after replacement snapshot ACK");
     check(pump_until(server, client, [&] {
         consume();
         return applied_batches == 5;
     }), "client applies delta whose application ACK will be withheld");
     const auto timed_out_sequence = receiver.last_applied_sequence();
-    const auto timeout_now = ReplicationSessionCoordinator::Clock::now() + 1s;
+    check(coordinator.poll_timeouts(timeout_sent_at + 499ms) == 0,
+          "application delivery remains live immediately before the ACK deadline");
+    const auto timeout_now = timeout_sent_at + 500ms;
     const auto recovered = coordinator.poll_timeouts(timeout_now);
     check(recovered == 1, "application ACK timeout triggers automatic snapshot recovery");
     check(coordinator.poll_timeouts(timeout_now) == 0,
