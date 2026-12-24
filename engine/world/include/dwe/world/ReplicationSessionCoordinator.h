@@ -77,7 +77,8 @@ public:
     // Initial synchronization and recovery both use this path. If transport admission
     // fails partway through a chunked batch, the exact same logical batch is retained and
     // retried; a new sequence is never allocated for a retry.
-    ReplicationSendResult send_snapshot(ClientID client) {
+    ReplicationSendResult send_snapshot(ClientID client,
+                                        Clock::time_point now = Clock::now()) {
         auto pending = pending_batches_.find(client.value);
         if (pending == pending_batches_.end()) {
             if (!replication_.force_snapshot(client)) return failed_result();
@@ -87,12 +88,13 @@ public:
         } else if (pending->second.kind != ReplicationKind::Snapshot) {
             return failed_result();
         }
-        return transmit_pending(client);
+        return transmit_pending(client, now);
     }
 
     // Deltas are held until the preceding logical batch has been applied and ACKed.
     // Failed transport sends retain the same batch for retry through flush_pending().
-    ReplicationSendResult send_delta(ClientID client) {
+    ReplicationSendResult send_delta(ClientID client,
+                                     Clock::time_point now = Clock::now()) {
         auto pending = pending_batches_.find(client.value);
         if (pending == pending_batches_.end()) {
             if (tracker_.snapshot_required(client) ||
@@ -103,18 +105,18 @@ public:
         } else if (pending->second.kind != ReplicationKind::Delta) {
             return failed_result();
         }
-        return transmit_pending(client);
+        return transmit_pending(client, now);
     }
 
     // Retry batches that were only partially admitted by the transport.
-    std::size_t flush_pending() {
+    std::size_t flush_pending(Clock::time_point now = Clock::now()) {
         std::vector<ClientID> pending;
         pending.reserve(pending_batches_.size());
         for (const auto& entry : pending_batches_)
             pending.push_back(ClientID{entry.first});
         std::size_t completed = 0;
         for (const auto client : pending)
-            if (transmit_pending(client).complete()) ++completed;
+            if (transmit_pending(client, now).complete()) ++completed;
         return completed;
     }
 
@@ -132,17 +134,16 @@ public:
         } else if (status == ReplicationControlStatus::ResyncRequested) {
             last_send_.erase(client.value);
             pending_batches_.erase(client.value);
-            auto result = send_snapshot(client);
+            auto result = send_snapshot(client, now);
             if (!result.complete()) return ReplicationControlStatus::Rejected;
         }
-        (void)now;
         return status;
     }
 
     // Call from the server tick. Timed-out application deliveries are recovered with a
     // new full snapshot; DWEP transport ACKs alone do not satisfy this deadline.
     std::size_t poll_timeouts(Clock::time_point now = Clock::now()) {
-        flush_pending();
+        flush_pending(now);
         std::vector<ClientID> timed_out;
         timed_out.reserve(last_send_.size());
         for (const auto& entry : last_send_) {
@@ -157,7 +158,7 @@ public:
                 !tracker_.request_resync(client, acknowledged + 1)) continue;
             last_send_.erase(client.value);
             pending_batches_.erase(client.value);
-            if (send_snapshot(client).complete()) ++recovered;
+            if (send_snapshot(client, now).complete()) ++recovered;
         }
         return recovered;
     }
@@ -180,7 +181,7 @@ private:
         return it->second;
     }
 
-    ReplicationSendResult transmit_pending(ClientID client) {
+    ReplicationSendResult transmit_pending(ClientID client, Clock::time_point sent_at) {
         auto session = session_for(client);
         auto pending = pending_batches_.find(client.value);
         if (!session || pending == pending_batches_.end()) return failed_result();
@@ -193,7 +194,7 @@ private:
                 return result;
             }
             pending_batches_.erase(pending);
-            last_send_[client.value] = Clock::now();
+            last_send_[client.value] = sent_at;
         }
         return result;
     }

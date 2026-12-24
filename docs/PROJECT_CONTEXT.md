@@ -3210,3 +3210,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 
 - ReplicationAckTracker's internal sequence-only resync helper now inherits the client's current region and ownership epoch. This keeps timeout-driven recovery valid for region-scoped clients; regression coverage verifies stale-epoch rejection and scoped internal resync acceptance.
+
+
+### Use the supplied clock consistently for replication ACK deadlines (2026-12-24)
+- `ReplicationSessionCoordinator` now carries the caller-supplied `Clock::time_point` through snapshot/delta sends, pending flushes, control-message resync, and timeout recovery. `last_send_` no longer silently switches back to wall-clock `Clock::now()` during a deterministic or externally driven tick.
+- Added an integration regression that polls twice with the same future clock value and verifies the newly sent recovery snapshot is not immediately timed out a second time.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

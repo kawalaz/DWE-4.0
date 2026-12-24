@@ -277,9 +277,11 @@ int main() {
         return applied_batches == 5;
     }), "client applies delta whose application ACK will be withheld");
     const auto timed_out_sequence = receiver.last_applied_sequence();
-    const auto recovered = coordinator.poll_timeouts(
-        ReplicationSessionCoordinator::Clock::now() + 1s);
+    const auto timeout_now = ReplicationSessionCoordinator::Clock::now() + 1s;
+    const auto recovered = coordinator.poll_timeouts(timeout_now);
     check(recovered == 1, "application ACK timeout triggers automatic snapshot recovery");
+    check(coordinator.poll_timeouts(timeout_now) == 0,
+          "fresh timeout snapshot uses the supplied clock and is not immediately timed out again");
     check(pump_until(server, client, [&] {
         consume();
         return applied_batches == 6;
