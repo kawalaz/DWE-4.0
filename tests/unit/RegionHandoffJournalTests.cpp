@@ -261,6 +261,31 @@ int main(){
   check(linked_segments.load_result(77,0,0,linked_segment_out)==FileRegionHandoffJournalLoadResult::IoError,
         "reject log segment store symlink without following target");
  }
+#ifndef _WIN32
+ // Store constructors must not accept a final directory component that is a symlink.
+ const auto directory_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-directory-links-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto directory_link_target=directory_link_root/"real-store";
+ const auto directory_link_path=directory_link_root/"store-link";
+ std::filesystem::create_directories(directory_link_target);
+ std::error_code directory_link_error;
+ std::filesystem::create_directory_symlink(directory_link_target,directory_link_path,directory_link_error);
+ check(!directory_link_error,"create store directory symlink fixture");
+ if(!directory_link_error) {
+  bool snapshot_rejected=false,checkpoint_rejected=false,segment_rejected=false,manifest_rejected=false;
+  try { RegionStateTransferFileStore store(directory_link_path); } catch(const std::exception&) { snapshot_rejected=true; }
+  try { FileRegionHandoffJournalCheckpointStore store(directory_link_path); } catch(const std::exception&) { checkpoint_rejected=true; }
+  try { FileRegionHandoffJournalLogSegmentStore store(directory_link_path); } catch(const std::exception&) { segment_rejected=true; }
+  try { FileRegionHandoffJournalManifestStore store(directory_link_path); } catch(const std::exception&) { manifest_rejected=true; }
+  check(snapshot_rejected,"reject snapshot store directory symlink");
+  check(checkpoint_rejected,"reject checkpoint store directory symlink");
+  check(segment_rejected,"reject log segment store directory symlink");
+  check(manifest_rejected,"reject manifest store directory symlink");
+ }
+ std::error_code directory_link_cleanup_error;
+ std::filesystem::remove_all(directory_link_root,directory_link_cleanup_error);
+ check(!directory_link_cleanup_error,"remove store directory symlink fixture");
+#endif
  std::error_code store_link_cleanup_error;
  std::filesystem::remove_all(store_link_root,store_link_cleanup_error);
  check(!store_link_cleanup_error,"remove checkpoint and segment symlink test directory");

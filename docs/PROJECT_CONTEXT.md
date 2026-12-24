@@ -3327,3 +3327,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression proving the journal coordination lock constructor rejects a dedicated FIFO path without blocking. The fixture uses a separate path from the regular journal lock file created by the surrounding test.
 - The lock opener already uses nonblocking/no-follow flags and validates the opened descriptor as a regular file; this closes test coverage for special-file input.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject symlinked storage directories (2026-12-24)
+- Snapshot, checkpoint, log-segment, and manifest store constructors now inspect the final directory component with `symlink_status` after directory creation and reject it unless it is an actual directory (not a symlink).
+- Added POSIX regression coverage for all four store constructors using a directory symlink fixture.
+- This protects the configured store directory itself; it does not claim to eliminate races involving replacement of ancestor directories.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

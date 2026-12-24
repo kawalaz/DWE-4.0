@@ -77,7 +77,8 @@ public:
             throw std::invalid_argument("invalid snapshot store configuration");
         std::error_code ec;
         std::filesystem::create_directories(directory_, ec);
-        if (ec || !std::filesystem::is_directory(directory_, ec) || ec)
+        const auto directory_status = std::filesystem::symlink_status(directory_, ec);
+        if (ec || !std::filesystem::is_directory(directory_status))
             throw std::runtime_error("cannot create snapshot store directory");
     }
 

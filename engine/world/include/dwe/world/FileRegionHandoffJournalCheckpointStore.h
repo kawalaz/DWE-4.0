@@ -35,7 +35,8 @@ public:
   : directory_(std::move(directory)), max_bytes_(max_bytes) {
   if(directory_.empty()||max_bytes_<40u) throw std::invalid_argument("invalid checkpoint store configuration");
   std::error_code ec; std::filesystem::create_directories(directory_,ec);
-  if(ec||!std::filesystem::is_directory(directory_,ec)||ec)
+  const auto directory_status=std::filesystem::symlink_status(directory_,ec);
+  if(ec||!std::filesystem::is_directory(directory_status))
    throw std::runtime_error("cannot create checkpoint directory");
  }
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint,
