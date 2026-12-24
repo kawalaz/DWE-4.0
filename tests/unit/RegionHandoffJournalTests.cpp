@@ -124,6 +124,43 @@ int main(){
   std::vector<std::vector<std::uint8_t>> linked_records;
   check(!linked_store.read_all(linked_records),"reject read through journal symlink");
  }
+#ifndef _WIN32
+ // A journal pins its parent directory at construction. Replacing the path
+ // afterwards must not redirect reads or appends into the replacement.
+ const auto pinned_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-pinned-parent-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto pinned_dir=pinned_root/"journal-dir";
+ const auto moved_dir=pinned_root/"journal-dir-moved";
+ std::filesystem::create_directories(pinned_dir);
+ {
+  FileRegionHandoffJournalStore pinned_store(pinned_dir/"journal.log");
+  std::filesystem::rename(pinned_dir,moved_dir);
+  std::filesystem::create_directories(pinned_dir);
+  FileRegionHandoffJournalCoordinationLock pinned_lock(pinned_root/"journal.lock");
+  check(pinned_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for pinned journal parent regression");
+  RegionHandoffJournalRecord pinned_record;
+  pinned_record.sequence=1;pinned_record.transfer_id=9004;pinned_record.region={7};
+  pinned_record.source={10};pinned_record.target={20};pinned_record.source_epoch=12;
+  const auto pinned_bytes=RegionHandoffJournalCodec::encode(pinned_record);
+  check(pinned_bytes.has_value(),"encode pinned journal parent fixture record");
+  if(pinned_bytes) {
+   check(pinned_store.append_and_flush(*pinned_bytes,&pinned_lock)==
+             RegionHandoffJournalAppendResult::Durable,
+         "append remains bound to pinned journal parent after path replacement");
+  }
+  std::vector<std::vector<std::uint8_t>> pinned_records;
+  check(pinned_store.read_all(pinned_records)&&pinned_records.size()==1,
+        "read remains bound to pinned journal parent after path replacement");
+ }
+ check(std::filesystem::exists(moved_dir/"journal.log"),
+       "pinned journal writes into renamed original directory");
+ check(!std::filesystem::exists(pinned_dir/"journal.log"),
+       "pinned journal does not write into replacement directory");
+ std::error_code pinned_cleanup_error;
+ std::filesystem::remove_all(pinned_root,pinned_cleanup_error);
+ check(!pinned_cleanup_error,"remove pinned journal parent fixture");
+#endif
  // The coordination lock itself must never follow a symlink/reparse point.
  const auto lock_target=journal_link_root/"lock-target";
  const auto lock_link=journal_link_root/"lock-linked";

@@ -2,6 +2,10 @@
 #include <filesystem>
 #include <stdexcept>
 #include <system_error>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 namespace dwe::world::file_store_path_detail {
 inline void reject_symlink_components(const std::filesystem::path& input) {
     if (input.empty()) throw std::invalid_argument("empty file-store directory path");
@@ -25,6 +29,30 @@ inline void reject_symlink_components(const std::filesystem::path& input) {
             throw std::runtime_error("file-store directory path contains a symbolic link");
     }
 }
+#ifndef _WIN32
+// Pin a directory by walking from the filesystem root without following links.
+inline int open_directory_without_symlinks(const std::filesystem::path& input) {
+    if (input.empty()) { errno = EINVAL; return -1; }
+    const auto absolute = std::filesystem::absolute(input);
+    int current_fd = ::open(absolute.root_path().c_str(),
+                            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (current_fd < 0) return -1;
+    for (const auto& component : absolute.relative_path()) {
+        if (component == ".") continue;
+        const int next_fd = ::openat(current_fd, component.c_str(),
+                                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (next_fd < 0) {
+            const int error = errno;
+            ::close(current_fd);
+            errno = error;
+            return -1;
+        }
+        ::close(current_fd);
+        current_fd = next_fd;
+    }
+    return current_fd;
+}
+#endif
 inline void ensure_directory_tree_without_symlinks(const std::filesystem::path& directory) {
     reject_symlink_components(directory);
     std::error_code ec;

@@ -1,3 +1,9 @@
+### Pin append-only journal parent directory against path replacement (2026-12-24)
+- On POSIX, the append-only journal now securely opens and pins its parent directory without following symlinks, then uses `openat` for journal reads and appends and the pinned descriptor for directory durability flushes.
+- Added a regression that renames the parent after store construction and verifies operations remain in the original directory rather than following the replacement path.
+- This is incremental POSIX hardening for the append-only journal only. Other stores and the Windows implementation still need equivalent handle-relative operations; path-based checks are not a complete TOCTOU defense.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Preserve symlink checks across parent traversal components (2026-12-24)
 - Fixed `FileStorePathSafety` to inspect path components before applying `..` traversal; lexical normalization previously could erase a symlink component before validation.
 - Added a POSIX regression that supplies a path containing an ancestor symlink followed by `..` and requires the snapshot store constructor to reject it.

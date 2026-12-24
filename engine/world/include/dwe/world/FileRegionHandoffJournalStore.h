@@ -46,7 +46,21 @@ public:
             throw std::invalid_argument("invalid handoff journal store configuration");
         auto parent = file_.parent_path();
         if (parent.empty()) parent = std::filesystem::current_path();
+        if (file_.filename().empty())
+            throw std::invalid_argument("journal path must name a file");
         file_store_path_detail::ensure_directory_tree_without_symlinks(parent);
+#ifndef _WIN32
+        filename_ = file_.filename().string();
+        parent_fd_ = file_store_path_detail::open_directory_without_symlinks(parent);
+        if (parent_fd_ < 0)
+            throw std::runtime_error("cannot securely open journal parent directory");
+#endif
+    }
+
+    ~FileRegionHandoffJournalStore() override {
+#ifndef _WIN32
+        if (parent_fd_ >= 0) ::close(parent_fd_);
+#endif
     }
 
     RegionHandoffJournalAppendResult append_and_flush(
@@ -98,8 +112,9 @@ public:
         return closed ? RegionHandoffJournalAppendResult::Durable
                       : RegionHandoffJournalAppendResult::Indeterminate;
 #else
-        const int fd = ::open(file_.c_str(), O_WRONLY | O_APPEND | O_CREAT |
-                                O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        const int fd = ::openat(parent_fd_, filename_.c_str(),
+                                 O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC |
+                                 O_NOFOLLOW | O_NONBLOCK, 0600);
         if (fd < 0) return RegionHandoffJournalAppendResult::NotWritten;
         struct stat opened{};
         if (::fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode)) {
@@ -128,14 +143,9 @@ public:
         if (!ok) return offset == 0 ? RegionHandoffJournalAppendResult::NotWritten
                                     : RegionHandoffJournalAppendResult::Indeterminate;
         if (!closed) return RegionHandoffJournalAppendResult::Indeterminate;
-        auto parent = file_.parent_path();
-        if (parent.empty()) parent = std::filesystem::current_path();
-        const int dir = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (dir < 0) return RegionHandoffJournalAppendResult::Indeterminate;
-        const bool synced = ::fsync(dir) == 0;
-        ::close(dir);
-        return synced ? RegionHandoffJournalAppendResult::Durable
-                      : RegionHandoffJournalAppendResult::Indeterminate;
+        return ::fsync(parent_fd_) == 0
+            ? RegionHandoffJournalAppendResult::Durable
+            : RegionHandoffJournalAppendResult::Indeterminate;
 #endif
     }
 
@@ -183,7 +193,8 @@ public:
         split_records(bytes, out);
         return true;
 #else
-        const int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        const int fd = ::openat(parent_fd_, filename_.c_str(),
+                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (fd < 0) return errno == ENOENT;
         struct stat opened{};
         if (::fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode)) {
@@ -223,6 +234,10 @@ private:
     }
 
     std::filesystem::path file_;
+#ifndef _WIN32
+    std::string filename_;
+    int parent_fd_{-1};
+#endif
     std::size_t max_bytes_;
     std::mutex mutex_;
 };
