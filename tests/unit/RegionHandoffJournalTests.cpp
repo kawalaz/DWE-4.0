@@ -286,6 +286,25 @@ int main(){
  std::error_code directory_link_cleanup_error;
  std::filesystem::remove_all(directory_link_root,directory_link_cleanup_error);
  check(!directory_link_cleanup_error,"remove store directory symlink fixture");
+
+ // Snapshot store must reject a pre-existing symlink in an ancestor component.
+ const auto ancestor_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-snapshot-ancestor-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto ancestor_target=ancestor_link_root/"real-parent";
+ const auto ancestor_link=ancestor_link_root/"parent-link";
+ std::filesystem::create_directories(ancestor_target);
+ std::error_code ancestor_link_error;
+ std::filesystem::create_directory_symlink(ancestor_target,ancestor_link,ancestor_link_error);
+ check(!ancestor_link_error,"create snapshot ancestor symlink fixture");
+ if(!ancestor_link_error) {
+  bool rejected=false;
+  try { FileRegionStateSnapshotStore store(ancestor_link/"snapshots"); }
+  catch(const std::exception&) { rejected=true; }
+  check(rejected,"reject snapshot store ancestor symlink");
+ }
+ std::error_code ancestor_link_cleanup_error;
+ std::filesystem::remove_all(ancestor_link_root,ancestor_link_cleanup_error);
+ check(!ancestor_link_cleanup_error,"remove snapshot ancestor symlink fixture");
 #endif
  std::error_code store_link_cleanup_error;
  std::filesystem::remove_all(store_link_root,store_link_cleanup_error);

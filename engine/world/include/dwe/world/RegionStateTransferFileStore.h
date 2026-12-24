@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/RegionStateTransfer.h"
+#include "dwe/world/FileStorePathSafety.h"
 
 #include <algorithm>
 #include <chrono>
@@ -75,11 +76,7 @@ public:
             max_record_bytes_ > static_cast<std::size_t>(
                 std::numeric_limits<std::streamoff>::max()))
             throw std::invalid_argument("invalid snapshot store configuration");
-        std::error_code ec;
-        std::filesystem::create_directories(directory_, ec);
-        const auto directory_status = std::filesystem::symlink_status(directory_, ec);
-        if (ec || !std::filesystem::is_directory(directory_status))
-            throw std::runtime_error("cannot create snapshot store directory");
+        file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
     }
 
     RegionStateSnapshotStoreWriteResult write(
