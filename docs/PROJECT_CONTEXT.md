@@ -3314,3 +3314,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added POSIX regression coverage proving checkpoint and log-segment readers reject symlink generation paths rather than following them to regular target files.
 - This complements the existing Windows reparse-point tests and POSIX FIFO nonblocking tests; no production behavior changed.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject checkpoint and segment publication through POSIX symlinks (2026-12-24)
+- Extended the POSIX checkpoint/segment symlink regression beyond reads: publishing a generation whose destination is a symlink must return Indeterminate and must not modify the regular target.
+- The test holds the journal-wide coordination lock and checks the target bytes after both rejected publication attempts.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

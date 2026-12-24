@@ -212,6 +212,27 @@ int main(){
  std::filesystem::create_symlink(store_link_target,store_segment_link,store_segment_link_error);
  check(!store_checkpoint_link_error,"create checkpoint store symlink fixture");
  check(!store_segment_link_error,"create segment store symlink fixture");
+
+ if(!store_checkpoint_link_error&&!store_segment_link_error) {
+  FileRegionHandoffJournalCheckpointStore publish_linked_checkpoints(store_link_checkpoint_dir);
+  FileRegionHandoffJournalLogSegmentStore publish_linked_segments(store_link_segment_dir);
+  FileRegionHandoffJournalCoordinationLock publish_link_lock(store_link_root/"journal.lock");
+  check(publish_link_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for checkpoint and segment symlink publication rejection");
+  const RegionHandoffJournalCheckpoint symlink_checkpoint{77,0,{}};
+  const RegionHandoffJournalLogSegment symlink_segment{77,0,{}};
+  check(publish_linked_checkpoints.publish(symlink_checkpoint,publish_link_lock)==
+            RegionHandoffJournalCheckpointStoreResult::Indeterminate,
+        "refuse checkpoint publication over a symlink generation path");
+  check(publish_linked_segments.publish(symlink_segment,publish_link_lock)==
+            RegionHandoffJournalLogSegmentStoreResult::Indeterminate,
+        "refuse log segment publication over a symlink generation path");
+  std::ifstream target_input(store_link_target,std::ios::binary);
+  const std::string target_contents((std::istreambuf_iterator<char>(target_input)),
+                                    std::istreambuf_iterator<char>());
+  check(target_contents=="regular target",
+        "preserve symlink target bytes after rejected checkpoint and segment publication");
+ }
  if(!store_checkpoint_link_error&&!store_segment_link_error) {
   FileRegionHandoffJournalCheckpointStore linked_checkpoints(store_link_checkpoint_dir);
   FileRegionHandoffJournalLogSegmentStore linked_segments(store_link_segment_dir);
