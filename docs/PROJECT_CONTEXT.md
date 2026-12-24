@@ -3168,3 +3168,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Hardened `WorldRegionDirectory::set_server_availability` to accept only the three declared states: Online, Draining, and Offline.
 - Added a regression proving an out-of-range enum value is rejected without changing the server's existing Online state. This prevents invalid caller input from being interpreted inconsistently by admission and migration checks.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate region authority update wire boundaries (2026-12-24)
+- Added focused DWLU codec coverage to the existing client-dispatcher integration test: exact wire size and magic, valid round-trip, unsupported version, wrong magic, zero region/epoch, truncated input, and trailing bytes.
+- Every malformed decode case verifies failure atomicity: the caller-owned output remains unchanged. This covers the trusted ownership-epoch control message independently of the UDP handoff flow.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

@@ -50,9 +50,67 @@ std::vector<std::uint8_t> make_envelope(RegionID region, std::uint64_t epoch,
         return {};
     return wire;
 }
+
+void test_region_authority_update_codec() {
+    const RegionAuthorityUpdate expected{
+        RegionID{0x0102030405060708ULL}, 0x1112131415161718ULL};
+    std::vector<std::uint8_t> wire;
+    check(RegionAuthorityUpdateCodec::encode(expected, wire),
+          "DWLU encoder accepts a nonzero region and epoch");
+    check(wire.size() == kRegionAuthorityUpdateWireSize &&
+              RegionAuthorityUpdateCodec::has_magic(wire),
+          "DWLU encoding has the exact wire size and recognized magic");
+
+    RegionAuthorityUpdate decoded{RegionID{99}, 99};
+    check(RegionAuthorityUpdateCodec::decode(wire, decoded) &&
+              decoded.region == expected.region &&
+              decoded.ownership_epoch == expected.ownership_epoch,
+          "DWLU round trip preserves region and ownership epoch");
+
+    const auto rejects_without_mutation = [&](std::vector<std::uint8_t> malformed,
+                                               const char* message) {
+        RegionAuthorityUpdate output{RegionID{77}, 88};
+        const bool accepted = RegionAuthorityUpdateCodec::decode(malformed, output);
+        check(!accepted, message);
+        check(output.region == RegionID{77} && output.ownership_epoch == 88,
+              "failed DWLU decode preserves caller-owned output");
+    };
+
+    auto malformed = wire;
+    malformed[0] ^= 0x01;
+    check(!RegionAuthorityUpdateCodec::has_magic(malformed),
+          "DWLU magic probe rejects a different signature");
+    rejects_without_mutation(malformed, "DWLU decoder rejects a different signature");
+
+    malformed = wire;
+    malformed[4] = static_cast<std::uint8_t>(kRegionAuthorityUpdateVersion + 1);
+    rejects_without_mutation(malformed, "DWLU decoder rejects an unsupported version");
+
+    malformed = wire;
+    for (std::size_t i = 5; i < 13; ++i) malformed[i] = 0;
+    rejects_without_mutation(malformed, "DWLU decoder rejects a zero region");
+
+    malformed = wire;
+    for (std::size_t i = 13; i < 21; ++i) malformed[i] = 0;
+    rejects_without_mutation(malformed, "DWLU decoder rejects a zero ownership epoch");
+
+    malformed = wire;
+    malformed.pop_back();
+    rejects_without_mutation(malformed, "DWLU decoder rejects a truncated message");
+
+    malformed = wire;
+    malformed.push_back(0);
+    rejects_without_mutation(malformed, "DWLU decoder rejects trailing bytes");
+
+    check(!RegionAuthorityUpdateCodec::has_magic(
+              std::span<const std::uint8_t>(wire.data(), 3)),
+          "DWLU magic probe rejects an incomplete signature");
+}
+
 }
 
 int main() {
+    test_region_authority_update_codec();
     ServerConfig server_config;
     server_config.port = 0;
     server_config.receive_timeout_ms = 0;
