@@ -194,6 +194,37 @@ int main(){
  std::error_code fifo_cleanup_error;
  std::filesystem::remove_all(fifo_root,fifo_cleanup_error);
  check(!fifo_cleanup_error,"remove FIFO rejection test directory");
+
+ // Checkpoint and segment readers must reject POSIX symlinks without
+ // following them, matching the Windows reparse-point contract.
+ const auto store_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-store-links-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto store_link_checkpoint_dir=store_link_root/"checkpoints";
+ const auto store_link_segment_dir=store_link_root/"segments";
+ std::filesystem::create_directories(store_link_checkpoint_dir);
+ std::filesystem::create_directories(store_link_segment_dir);
+ const auto store_link_target=store_link_root/"regular-target.bin";
+ { std::ofstream output(store_link_target,std::ios::binary); output<<"regular target"; }
+ const auto store_checkpoint_link=store_link_checkpoint_dir/"checkpoint-77.dwhc";
+ const auto store_segment_link=store_link_segment_dir/"log-segment-77.dwhl";
+ std::error_code store_checkpoint_link_error,store_segment_link_error;
+ std::filesystem::create_symlink(store_link_target,store_checkpoint_link,store_checkpoint_link_error);
+ std::filesystem::create_symlink(store_link_target,store_segment_link,store_segment_link_error);
+ check(!store_checkpoint_link_error,"create checkpoint store symlink fixture");
+ check(!store_segment_link_error,"create segment store symlink fixture");
+ if(!store_checkpoint_link_error&&!store_segment_link_error) {
+  FileRegionHandoffJournalCheckpointStore linked_checkpoints(store_link_checkpoint_dir);
+  FileRegionHandoffJournalLogSegmentStore linked_segments(store_link_segment_dir);
+  RegionHandoffJournalCheckpoint linked_checkpoint_out;
+  RegionHandoffJournalLogSegment linked_segment_out;
+  check(linked_checkpoints.load_result(77,linked_checkpoint_out)==FileRegionHandoffJournalLoadResult::IoError,
+        "reject checkpoint store symlink without following target");
+  check(linked_segments.load_result(77,0,0,linked_segment_out)==FileRegionHandoffJournalLoadResult::IoError,
+        "reject log segment store symlink without following target");
+ }
+ std::error_code store_link_cleanup_error;
+ std::filesystem::remove_all(store_link_root,store_link_cleanup_error);
+ check(!store_link_cleanup_error,"remove checkpoint and segment symlink test directory");
 #else
  // Windows reparse points must be rejected after opening the path itself,
  // rather than following the link to an otherwise regular target file.

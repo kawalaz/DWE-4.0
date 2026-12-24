@@ -3308,3 +3308,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Snapshot inventory opens each entry with `FILE_FLAG_OPEN_REPARSE_POINT` to inspect the link itself; request `FILE_READ_ATTRIBUTES` explicitly so `GetFileInformationByHandle` has the documented access right on Windows.
 - Keeps metadata inspection no-follow while avoiding access-denied failures from a zero-access handle.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Cover POSIX checkpoint and segment symlink rejection (2026-12-24)
+- Added POSIX regression coverage proving checkpoint and log-segment readers reject symlink generation paths rather than following them to regular target files.
+- This complements the existing Windows reparse-point tests and POSIX FIFO nonblocking tests; no production behavior changed.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
