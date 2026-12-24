@@ -3236,3 +3236,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - A partially admitted pending Snapshot is retried as the same logical batch; a fully sent Snapshot is left in flight. Added ReplicationAckTracker::snapshot_in_flight to distinguish that state from an unacknowledged Delta.
 - Added unit coverage for snapshot-in-flight tracking and UDP integration coverage proving a duplicate Resync does not allocate or deliver another replacement Snapshot.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve snapshot recovery across delayed duplicate ACKs (2026-12-24)
+- Added a tracker regression for an ACK of the previously acknowledged Delta arriving after a replacement Snapshot has been sent but before that Snapshot is applied.
+- The duplicate ACK remains idempotently acceptable, but must not advance the ACK baseline or clear the replacement snapshot requirement; only the replacement Snapshot's own sequence releases replication.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

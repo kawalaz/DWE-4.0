@@ -90,6 +90,12 @@ int main() {
     check(tracker.note_sent(ClientID{7}, 3, true), "replacement snapshot recorded");
     check(tracker.snapshot_in_flight(ClientID{7}),
           "sent replacement snapshot remains in flight until application ACK");
+    check(tracker.acknowledge(ClientID{7}, 2),
+          "duplicate ACK for the previous delta remains idempotently acceptable");
+    check(tracker.snapshot_required(ClientID{7}) &&
+              tracker.snapshot_in_flight(ClientID{7}) &&
+              tracker.last_acknowledged(ClientID{7}) == 2,
+          "previous delta ACK cannot release the replacement snapshot");
     check(tracker.acknowledge(ClientID{7}, 3), "replacement snapshot acknowledged");
     check(!tracker.snapshot_required(ClientID{7}) &&
               !tracker.snapshot_in_flight(ClientID{7}),
