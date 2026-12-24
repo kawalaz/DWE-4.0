@@ -3392,3 +3392,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression that renames the configured manifest directory and creates a replacement at the original path; publish and recovery must continue using the originally opened directory.
 - Windows remains path-based and requires separate handle-relative hardening. This narrows POSIX pathname-replacement exposure but does not claim all hostile concurrent filesystem races are eliminated.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Pin log segment store operations to directory handle (2026-12-25)
+- POSIX log-segment store construction now opens and retains a no-follow directory descriptor after validating the configured directory tree.
+- Immutable segment reads use openat with O_NOFOLLOW and O_NONBLOCK, then fstat the opened descriptor and enforce the configured byte limit. Temporary creation, hard-link publication, cleanup, and directory fsync use openat, linkat, unlinkat, and the pinned descriptor.
+- Added a POSIX regression that renames the configured segment directory and creates a replacement at its original path; publish and load remain bound to the original directory.
+- Windows operations remain path-based; this change does not claim that every hostile concurrent filesystem race is eliminated.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

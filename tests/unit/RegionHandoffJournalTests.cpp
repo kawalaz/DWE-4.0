@@ -1680,6 +1680,40 @@ int main(){
    check(!cleanup_segment_directory_error,"remove ambiguous segment directory fixture");
   }
  }
+#ifndef _WIN32
+ // Segment publication and recovery remain bound to the opened directory after rename.
+ const auto pinned_segment_parent=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-segment-pinned-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto pinned_segment_directory=pinned_segment_parent/"store";
+ const auto moved_segment_directory=pinned_segment_parent/"moved";
+ {
+  FileRegionHandoffJournalLogSegmentStore pinned_store(pinned_segment_directory);
+  FileRegionHandoffJournalCoordinationLock pinned_lock(pinned_segment_parent/"journal.lock");
+  check(pinned_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for pinned segment directory regression");
+  std::error_code rename_segment_error;
+  std::filesystem::rename(pinned_segment_directory,moved_segment_directory,rename_segment_error);
+  check(!rename_segment_error,"rename pinned segment directory");
+  if(!rename_segment_error) {
+   std::filesystem::create_directory(pinned_segment_directory,rename_segment_error);
+   check(!rename_segment_error,"create replacement segment directory");
+   check(pinned_store.publish(segment,pinned_lock)==RegionHandoffJournalLogSegmentStoreResult::Durable,
+         "publish segment through pinned directory after pathname replacement");
+   RegionHandoffJournalLogSegment pinned_out;
+   check(pinned_store.load(segment.generation,segment.base_sequence,segment_digest,pinned_out)&&
+         pinned_out.records.size()==1&&pinned_out.records.front().transfer_id==9002,
+         "load segment through pinned directory after pathname replacement");
+   check(std::filesystem::exists(moved_segment_directory/
+             ("log-segment-"+std::to_string(segment.generation)+".dwhl"))&&
+         !std::filesystem::exists(pinned_segment_directory/
+             ("log-segment-"+std::to_string(segment.generation)+".dwhl")),
+         "keep segment publication out of replacement directory");
+  }
+ }
+ std::error_code pinned_segment_cleanup_error;
+ std::filesystem::remove_all(pinned_segment_parent,pinned_segment_cleanup_error);
+ check(!pinned_segment_cleanup_error,"remove pinned segment directory test fixture");
+#endif
  // An oversized immutable segment is an occupied generation, not an ambiguous I/O failure.
  const auto oversized_segment_directory=std::filesystem::temp_directory_path()/
   ("dwe-handoff-segment-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
