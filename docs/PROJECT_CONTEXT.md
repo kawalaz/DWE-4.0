@@ -3223,3 +3223,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Expiration sets the receiver's resync flag so the caller can send a `ResyncRequest` instead of silently remaining stuck after buffered fragments are discarded.
 - Added deterministic coverage proving an incomplete initial snapshot expires, releases buffered state, and exposes a sequence-1 resync request.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Request replication resync after invalidated fragment batches (2026-12-24)
+- `ReplicationClientReceiver` now detects when `ReplicationChunkAssembler::accept` removes an existing pending batch because of a conflicting duplicate, inconsistent chunk metadata, or a buffer-capacity rejection. It raises a resync request instead of silently losing the partial batch.
+- Added a receiver regression for a structurally valid conflicting duplicate: the assembler drops the incomplete snapshot and the receiver emits a sequence-1 resync request.
+- Updated the world-replication architecture note to document recovery after both timeout and invalidation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

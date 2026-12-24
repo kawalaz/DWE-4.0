@@ -67,6 +67,26 @@ int main() {
     check(expired_resync && expired_resync->kind == ReplicationControlKind::ResyncRequest &&
               expired_resync->sequence == 1,
           "expired incomplete snapshot emits a resync request");
+    // Conflicting duplicate fragments invalidate an in-progress batch and must trigger recovery.
+    ReplicationClientReceiver conflicting_receiver(44);
+    message.session_id = 44;
+    message.data = chunks.front();
+    check(conflicting_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::PendingOrRejected && conflicting_receiver.pending_batches() == 1,
+          "conflict fixture buffers the first snapshot fragment");
+    auto conflicting_fragment = chunks.front();
+    conflicting_fragment.back() ^= 1;
+    ReplicationBatch conflicting_decoded;
+    check(BinaryReplicationCodec::decode(conflicting_fragment, conflicting_decoded),
+          "conflicting duplicate remains a structurally valid fragment");
+    message.data = conflicting_fragment;
+    check(conflicting_receiver.accept(message, [](const ReplicationBatch&) { return true; }) ==
+              ReplicationReceiveStatus::PendingOrRejected && conflicting_receiver.pending_batches() == 0,
+          "conflicting duplicate invalidates the pending snapshot");
+    const auto conflict_resync = conflicting_receiver.take_resync_request();
+    check(conflict_resync && conflict_resync->kind == ReplicationControlKind::ResyncRequest &&
+              conflict_resync->sequence == 1,
+          "invalidated snapshot fragment emits a resync request");
     message.session_id = 42;
 
     std::size_t applied_entities = 0;

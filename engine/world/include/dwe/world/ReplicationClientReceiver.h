@@ -66,7 +66,10 @@ public:
             return ReplicationReceiveStatus::PendingOrRejected;
         }
 
+        const auto pending_before_accept = assembler_.pending_batches();
         auto complete = assembler_.accept(message.data, now);
+        if (assembler_.pending_batches() < pending_before_accept)
+            resync_requested_ = true;
         if (!complete) return ReplicationReceiveStatus::PendingOrRejected;
         if (complete->sequence <= last_applied_sequence_ ||
             (!initialized_ && complete->kind != ReplicationKind::Snapshot) ||
