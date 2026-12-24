@@ -3,6 +3,9 @@
 #include <stdexcept>
 #include <system_error>
 #ifndef _WIN32
+#include <cerrno>
+#endif
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
 #endif
