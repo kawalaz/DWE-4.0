@@ -286,6 +286,33 @@ int main() {
           rejected_status.rejected_region_samples.front() == RegionID{22},
           "bootstrap reports rejected lease diagnostics");
 
+    // A failed pass can be retried after the host repairs the missing owner.
+    // start() must clear the prior failure and all per-pass diagnostics.
+    check(rejected_directory.register_server({99}),
+          "register previously unknown authority owner");
+    rejected_bootstrap.start();
+    check(rejected_bootstrap.status().state == RegionRoutingBootstrapState::Reconciling &&
+          rejected_bootstrap.status().failure == RegionRoutingBootstrapFailure::None &&
+          rejected_bootstrap.status().next_after == RegionID{} &&
+          rejected_bootstrap.status().pages_processed == 0 &&
+          rejected_bootstrap.status().leases_processed == 0 &&
+          rejected_bootstrap.status().leases_reconciled == 0 &&
+          rejected_bootstrap.status().rejected_leases == 0 &&
+          rejected_bootstrap.status().rejected_region_samples.empty(),
+          "restart clears failed-pass state and diagnostics");
+    const auto& retried_rejected_status = rejected_bootstrap.advance();
+    check(retried_rejected_status.ready() &&
+          retried_rejected_status.failure == RegionRoutingBootstrapFailure::None &&
+          retried_rejected_status.leases_processed == 2 &&
+          retried_rejected_status.leases_reconciled == 2 &&
+          retried_rejected_status.rejected_leases == 0 &&
+          retried_rejected_status.rejected_region_samples.empty(),
+          "restarted bootstrap converges after rejected owner is registered");
+    const auto repaired_route = rejected_migration.lookup({22});
+    check(repaired_route && repaired_route->owner == ServerID{99} &&
+          repaired_route->epoch == 1,
+          "retry publishes lease that failed in the previous pass");
+
     // An empty authority registry is a valid, immediately completed scan.
     RegionAuthority empty_authority;
     WorldRegionDirectory empty_directory;

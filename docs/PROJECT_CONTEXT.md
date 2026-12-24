@@ -3144,3 +3144,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Documented the host responsibility to run a fresh full reconciliation pass after the authority store quiesces (or use a store-specific convergence mechanism).
 - Added regressions that change an already-scanned lease and insert a new lease behind the active keyset cursor while later pages are still being read. The first pass can retain the stale route and miss the insertion; a fresh full pass after quiescence converges the changed owner/epoch and discovers the inserted lease. The regression explicitly advances all three one-record pages introduced by the lower-key insertion.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Retry failed region-routing bootstrap after authority repair (2026-12-24)
+- Added a regression proving that a failed bootstrap pass can be restarted after its missing authority owner is registered.
+- The retry must reset the cursor, failure state, counters, and bounded rejection samples; a fresh pass must then reconcile the previously rejected lease and reach Ready.
+- No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
