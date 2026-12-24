@@ -133,12 +133,14 @@ int main() {
           "matching epoch-1 snapshot ACK accepted");
     check(epoch_tracker.can_set_scope(ClientID{8}, RegionID{71}, 2),
           "successor authority epoch passes scope preflight");
-    check(!epoch_tracker.can_set_scope(ClientID{8}, RegionID{71}, 1),
-          "stale authority epoch fails scope preflight without mutation");
     check(epoch_tracker.scope_matches(ClientID{8}, RegionID{71}, 1),
-          "failed scope preflight preserves the current authority scope");
+          "scope preflight does not mutate the current authority scope");
     check(epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 2),
           "successor authority epoch installed");
+    check(!epoch_tracker.can_set_scope(ClientID{8}, RegionID{71}, 1),
+          "stale authority epoch fails scope preflight without mutation");
+    check(epoch_tracker.scope_matches(ClientID{8}, RegionID{71}, 2),
+          "failed stale scope preflight preserves the successor authority scope");
     check(!epoch_tracker.set_scope(ClientID{8}, RegionID{71}, 1),
           "replication authority scope cannot roll back to an older epoch");
     check(epoch_tracker.snapshot_required(ClientID{8}) &&
