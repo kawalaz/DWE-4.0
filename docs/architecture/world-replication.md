@@ -802,3 +802,6 @@ deterministic test signer/verifier implementations. This is a two-server protoco
 fixture in one process, not a process-to-process TLS test and not yet the final
 gameplay admission/response round trip. The production signer, verifier/key
 registry, world-thread host queue and actual mTLS transport remain host integrations.
+
+
+Repeated Resync requests are idempotent while a replacement Snapshot is in flight. A partially admitted Snapshot is retried using the same logical batch and sequence; once fully sent, duplicate requests do not allocate another Snapshot before the application ACK arrives.

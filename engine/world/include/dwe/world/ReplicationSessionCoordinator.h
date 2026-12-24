@@ -132,6 +132,19 @@ public:
             if (!tracker_.has_unacknowledged(client))
                 last_send_.erase(client.value);
         } else if (status == ReplicationControlStatus::ResyncRequested) {
+            const auto pending = pending_batches_.find(client.value);
+            const bool snapshot_pending =
+                pending != pending_batches_.end() &&
+                pending->second.kind == ReplicationKind::Snapshot;
+            // A repeated request must not replace a snapshot that is already in
+            // flight. If transport admission was partial, retry the same batch.
+            if (snapshot_pending) {
+                if (!send_snapshot(client, now).complete())
+                    return ReplicationControlStatus::Rejected;
+                return status;
+            }
+            if (tracker_.snapshot_in_flight(client)) return status;
+
             last_send_.erase(client.value);
             pending_batches_.erase(client.value);
             auto result = send_snapshot(client, now);

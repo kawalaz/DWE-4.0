@@ -85,9 +85,15 @@ int main() {
           "wrong-kind resync input does not force a replacement snapshot");
     check(tracker.request_resync(ClientID{7}, 3), "client can request next-sequence resync");
     check(tracker.snapshot_required(ClientID{7}), "resync request requires fresh snapshot");
+    check(!tracker.snapshot_in_flight(ClientID{7}),
+          "snapshot is not in flight before a replacement has been sent");
     check(tracker.note_sent(ClientID{7}, 3, true), "replacement snapshot recorded");
+    check(tracker.snapshot_in_flight(ClientID{7}),
+          "sent replacement snapshot remains in flight until application ACK");
     check(tracker.acknowledge(ClientID{7}, 3), "replacement snapshot acknowledged");
-    check(!tracker.snapshot_required(ClientID{7}), "replacement snapshot clears resync state");
+    check(!tracker.snapshot_required(ClientID{7}) &&
+              !tracker.snapshot_in_flight(ClientID{7}),
+          "replacement snapshot ACK clears in-flight recovery state");
     check(!tracker.request_resync(ClientID{999}, 1), "unknown client cannot request resync");
 
     const auto ack_wire = ReplicationControlCodec::encode(

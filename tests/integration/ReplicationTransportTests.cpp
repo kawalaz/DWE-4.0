@@ -198,6 +198,23 @@ int main() {
     // A delayed delta from the pre-resync stream must not roll the receiver back
     // after the replacement snapshot establishes its newer sequence baseline.
     const auto replacement_sequence = receiver.last_applied_sequence();
+
+    // Repeating the same resync while its replacement snapshot is awaiting
+    // application ACK must not allocate or send another snapshot sequence.
+    last_control_status = ReplicationControlStatus::Malformed;
+    check(client.send(ChannelId::Control, resync_wire) == SendStatus::Ok,
+          "client queues duplicate resync while replacement snapshot is in flight");
+    check(pump_until(server, client, [&] {
+        return last_control_status == ReplicationControlStatus::ResyncRequested;
+    }), "server recognizes duplicate resync request");
+    check(!pump_until(server, client, [&] {
+        consume();
+        return applied_batches > 3;
+    }, 150ms),
+          "duplicate resync does not produce a second replacement snapshot");
+    check(applied_batches == 3 && receiver.last_applied_sequence() == replacement_sequence,
+          "duplicate resync preserves the original replacement snapshot baseline");
+
     ReplicationBatch delayed_delta;
     delayed_delta.kind = ReplicationKind::Delta;
     delayed_delta.sequence = delta_sequence + 1;

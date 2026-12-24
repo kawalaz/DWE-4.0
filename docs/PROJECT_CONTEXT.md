@@ -3229,3 +3229,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `ReplicationClientReceiver` now detects when `ReplicationChunkAssembler::accept` removes an existing pending batch because of a conflicting duplicate, inconsistent chunk metadata, or a buffer-capacity rejection. It raises a resync request instead of silently losing the partial batch.
 - Added a receiver regression for a structurally valid conflicting duplicate: the assembler drops the incomplete snapshot and the receiver emits a sequence-1 resync request.
 - Updated the world-replication architecture note to document recovery after both timeout and invalidation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make replication resync requests idempotent while a snapshot is in flight (2026-12-24)
+- ReplicationSessionCoordinator::handle_message no longer replaces an already-sent replacement Snapshot when the same Resync request is delivered again before its application ACK.
+- A partially admitted pending Snapshot is retried as the same logical batch; a fully sent Snapshot is left in flight. Added ReplicationAckTracker::snapshot_in_flight to distinguish that state from an unacknowledged Delta.
+- Added unit coverage for snapshot-in-flight tracking and UDP integration coverage proving a duplicate Resync does not allocate or deliver another replacement Snapshot.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

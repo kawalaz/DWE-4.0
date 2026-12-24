@@ -231,6 +231,15 @@ public:
         return it == clients_.end() || it->second.snapshot_required;
     }
 
+    bool snapshot_in_flight(ClientID client_id) const noexcept {
+        auto it = clients_.find(client_id.value);
+        if (it == clients_.end()) return false;
+        const auto& state = it->second;
+        return state.snapshot_required && state.snapshot_sequence != 0 &&
+               state.highest_sent >= state.snapshot_sequence &&
+               state.last_acknowledged < state.snapshot_sequence;
+    }
+
     std::uint64_t last_acknowledged(ClientID client_id) const noexcept {
         auto it = clients_.find(client_id.value);
         return it == clients_.end() ? 0 : it->second.last_acknowledged;
