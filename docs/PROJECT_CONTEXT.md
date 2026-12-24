@@ -1,3 +1,8 @@
+### Reject invalid replication fragment-assembly timeouts (2026-12-24)
+- `ReplicationChunkAssembler` now rejects zero and negative timeout durations at construction, matching the positive-timeout contract already enforced by the replication ACK coordinator.
+- Added unit regressions for both invalid values; normal positive timeout and deterministic expiration behavior remain unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify partial replication batch retry reuses accepted chunks (2026-12-24)
 - Added a chunk-assembler regression that accepts the first chunk, simulates a transport retry from chunk zero, and verifies the identical duplicate is ignored while the remaining chunks complete the original logical batch.
 - The test also verifies successful completion releases all pending batch and byte accounting. This directly covers the receiver side of `ReplicationSessionCoordinator` retaining and retransmitting the same batch after partial transport admission. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

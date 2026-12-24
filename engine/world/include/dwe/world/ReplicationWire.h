@@ -70,7 +70,7 @@ class ReplicationChunkAssembler {
 public:
  explicit ReplicationChunkAssembler(std::size_t max_pending=8,std::size_t max_bytes=2u<<20,
    std::chrono::milliseconds timeout=std::chrono::milliseconds(1000))
-  :max_pending_(std::max<std::size_t>(1,max_pending)),max_bytes_(std::max<std::size_t>(dwe::core::kMaxChannelDataSize,max_bytes)),timeout_(timeout){}
+  :max_pending_(std::max<std::size_t>(1,max_pending)),max_bytes_(std::max<std::size_t>(dwe::core::kMaxChannelDataSize,max_bytes)),timeout_(timeout){if(timeout_<=std::chrono::milliseconds::zero())throw std::invalid_argument("assembler timeout must be positive");}
  void expire(std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now()){
   for(auto i=pending_.begin();i!=pending_.end();){if(now-i->second.created>=timeout_){pending_bytes_-=i->second.bytes;i=pending_.erase(i);}else ++i;}
  }
