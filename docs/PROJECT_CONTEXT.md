@@ -3323,6 +3323,6 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 
 ### Reject non-regular coordination lock files (2026-12-24)
-- Added a POSIX regression proving the journal coordination lock constructor rejects a FIFO path without blocking.
+- Added a POSIX regression proving the journal coordination lock constructor rejects a dedicated FIFO path without blocking. The fixture uses a separate path from the regular journal lock file created by the surrounding test.
 - The lock opener already uses nonblocking/no-follow flags and validates the opened descriptor as a regular file; this closes test coverage for special-file input.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
