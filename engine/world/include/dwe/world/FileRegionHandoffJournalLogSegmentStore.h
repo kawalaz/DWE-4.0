@@ -47,6 +47,17 @@ public:
             max_bytes_ < RegionHandoffJournalLogSegmentCodec::header_size())
             throw std::invalid_argument("invalid log segment store configuration");
         file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
+#ifndef _WIN32
+        directory_fd_ = file_store_path_detail::open_directory_without_symlinks(directory_);
+        if (directory_fd_ < 0)
+            throw std::runtime_error("cannot securely open log segment directory");
+#endif
+    }
+
+    ~FileRegionHandoffJournalLogSegmentStore() {
+#ifndef _WIN32
+        if (directory_fd_ >= 0) ::close(directory_fd_);
+#endif
     }
 
     RegionHandoffJournalLogSegmentStoreResult publish(
@@ -128,7 +139,8 @@ public:
         int fd = -1;
         for (unsigned attempt = 0; attempt < 32; ++attempt) {
             temporary = temporary_path(segment.generation);
-            fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            fd = ::openat(directory_fd_, temporary.filename().c_str(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
             if (fd >= 0) break;
             if (errno != EEXIST) return RegionHandoffJournalLogSegmentStoreResult::IoError;
         }
@@ -145,19 +157,20 @@ public:
         if (ok && ::fsync(fd) != 0) ok = false;
         const bool closed = ::close(fd) == 0;
         if (!ok || !closed) {
-            ::unlink(temporary.c_str());
+            ::unlinkat(directory_fd_, temporary.filename().c_str(), 0);
             return offset == 0 ? RegionHandoffJournalLogSegmentStoreResult::IoError
                                : RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
         }
 
         std::vector<std::uint8_t> verified;
         if (read_bytes(temporary, verified) != FileRegionHandoffJournalLoadResult::Loaded || verified != *encoded) {
-            ::unlink(temporary.c_str());
+            ::unlinkat(directory_fd_, temporary.filename().c_str(), 0);
             return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
         }
-        if (::link(temporary.c_str(), destination.c_str()) != 0) {
+        if (::linkat(directory_fd_, temporary.filename().c_str(),
+                     directory_fd_, destination.filename().c_str(), 0) != 0) {
             const auto error = errno;
-            ::unlink(temporary.c_str());
+            ::unlinkat(directory_fd_, temporary.filename().c_str(), 0);
             if (error == EEXIST) {
                 if (read_bytes(destination, existing) != FileRegionHandoffJournalLoadResult::Loaded)
                     return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
@@ -167,14 +180,10 @@ public:
             }
             return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
         }
-        if (::unlink(temporary.c_str()) != 0)
+        if (::unlinkat(directory_fd_, temporary.filename().c_str(), 0) != 0)
             return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
-        const int dir = ::open(directory_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (dir < 0) return RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
-        const bool synced = ::fsync(dir) == 0;
-        const bool dir_closed = ::close(dir) == 0;
-        return synced && dir_closed ? RegionHandoffJournalLogSegmentStoreResult::Durable
-                                    : RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
+        return ::fsync(directory_fd_) == 0 ? RegionHandoffJournalLogSegmentStoreResult::Durable
+                                           : RegionHandoffJournalLogSegmentStoreResult::Indeterminate;
 #endif
     }
 
@@ -224,6 +233,7 @@ private:
     FileRegionHandoffJournalLoadResult read_bytes(
         const std::filesystem::path& path,
         std::vector<std::uint8_t>& out) const {
+#ifdef _WIN32
         std::error_code status_error;
         const auto status = std::filesystem::symlink_status(path, status_error);
         if (status_error) {
@@ -241,7 +251,6 @@ private:
         if (size > max_bytes_ || size > out.max_size())
             return FileRegionHandoffJournalLoadResult::InvalidData;
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-#ifdef _WIN32
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file == INVALID_HANDLE_VALUE) return FileRegionHandoffJournalLoadResult::IoError;
@@ -264,13 +273,26 @@ private:
         if (!CloseHandle(file)) ok = false;
         if (!ok) return FileRegionHandoffJournalLoadResult::IoError;
 #else
-        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-        if (fd < 0) return FileRegionHandoffJournalLoadResult::IoError;
+        const auto name = path.filename().string();
+        const int fd = ::openat(directory_fd_, name.c_str(),
+                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0)
+            return errno == ENOENT ? FileRegionHandoffJournalLoadResult::Missing
+                                   : FileRegionHandoffJournalLoadResult::IoError;
         struct stat st{};
-        bool ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0 &&
-                  static_cast<unsigned long long>(st.st_size) == size;
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+            ::close(fd);
+            return FileRegionHandoffJournalLoadResult::IoError;
+        }
+        if (static_cast<unsigned long long>(st.st_size) > max_bytes_ ||
+            static_cast<unsigned long long>(st.st_size) > out.max_size()) {
+            ::close(fd);
+            return FileRegionHandoffJournalLoadResult::InvalidData;
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(st.st_size));
         std::size_t offset = 0;
-        while (ok && offset < bytes.size()) {
+        bool ok = true;
+        while (offset < bytes.size()) {
             const auto received = ::read(fd, bytes.data() + offset, bytes.size() - offset);
             if (received < 0 && errno == EINTR) continue;
             if (received <= 0) { ok = false; break; }
@@ -283,6 +305,9 @@ private:
         return FileRegionHandoffJournalLoadResult::Loaded;
     }
     std::filesystem::path directory_;
+#ifndef _WIN32
+    int directory_fd_{-1};
+#endif
     std::size_t max_bytes_;
 };
 
