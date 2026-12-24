@@ -321,7 +321,7 @@ private:
         regular_file = false;
         size_bytes = 0;
 #ifdef _WIN32
-        HANDLE file = CreateFileW(path.c_str(), 0,
+        HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING,
                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,

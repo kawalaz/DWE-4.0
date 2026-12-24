@@ -3303,3 +3303,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - POSIX uses lstat; Windows opens the reparse point itself and validates the handle attributes/type before accepting regular-file size.
 - This avoids a status-to-size symlink replacement race causing inventory to report metadata from an unrelated target.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Request explicit Windows metadata access for snapshot inventory (2026-12-24)
+- Snapshot inventory opens each entry with `FILE_FLAG_OPEN_REPARSE_POINT` to inspect the link itself; request `FILE_READ_ATTRIBUTES` explicitly so `GetFileInformationByHandle` has the documented access right on Windows.
+- Keeps metadata inspection no-follow while avoiding access-denied failures from a zero-access handle.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
