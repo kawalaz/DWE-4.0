@@ -3,6 +3,7 @@
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include "dwe/world/FileRegionHandoffJournalLoadResult.h"
+#include "dwe/world/FileStorePathSafety.h"
 
 #include <algorithm>
 #include <atomic>
@@ -45,11 +46,7 @@ public:
         if (directory_.empty() ||
             max_bytes_ < RegionHandoffJournalLogSegmentCodec::header_size())
             throw std::invalid_argument("invalid log segment store configuration");
-        std::error_code ec;
-        std::filesystem::create_directories(directory_, ec);
-        const auto directory_status = std::filesystem::symlink_status(directory_, ec);
-        if (ec || !std::filesystem::is_directory(directory_status))
-            throw std::runtime_error("cannot create log segment directory");
+        file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
     }
 
     RegionHandoffJournalLogSegmentStoreResult publish(

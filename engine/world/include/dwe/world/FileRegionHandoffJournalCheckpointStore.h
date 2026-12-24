@@ -1,5 +1,6 @@
 #pragma once
 #include "dwe/world/RegionHandoffJournal.h"
+#include "dwe/world/FileStorePathSafety.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
 #include "dwe/world/FileRegionHandoffJournalLoadResult.h"
 #include <algorithm>
@@ -34,10 +35,7 @@ public:
      std::size_t max_bytes=256u*1024u*1024u)
   : directory_(std::move(directory)), max_bytes_(max_bytes) {
   if(directory_.empty()||max_bytes_<40u) throw std::invalid_argument("invalid checkpoint store configuration");
-  std::error_code ec; std::filesystem::create_directories(directory_,ec);
-  const auto directory_status=std::filesystem::symlink_status(directory_,ec);
-  if(ec||!std::filesystem::is_directory(directory_status))
-   throw std::runtime_error("cannot create checkpoint directory");
+  file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
  }
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint,
      const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {

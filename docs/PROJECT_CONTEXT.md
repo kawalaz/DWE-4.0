@@ -1,3 +1,10 @@
+### Reject symlinked ancestors for all handoff file stores (2026-12-24)
+- Integrated the shared `FileStorePathSafety` path validation helper into the checkpoint, log-segment, manifest, append-only journal, and coordination-lock constructors; snapshot storage already used it.
+- Store-directory constructors validate the full configured directory path before and after directory creation. Journal and lock constructors validate the resolved parent directory, including the current directory when the supplied path has no parent component.
+- Expanded the POSIX ancestor-symlink regression to cover all six file-backed components, not only snapshot storage.
+- This is path-based defense-in-depth and does not close hostile concurrent rename/replacement (TOCTOU) races; handle-relative traversal remains a separate hardening task.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Reject symbolic links in durable region snapshot reads (2026-12-24)
 - Replaced stream-based snapshot reads with handle-based reads that refuse reparse points on Windows and use `O_NOFOLLOW` plus `fstat(S_ISREG)` on POSIX.
 - The reader now bounds the opened regular file's size and reads exactly the size reported by the validated handle, avoiding symlink traversal and special-file blocking.

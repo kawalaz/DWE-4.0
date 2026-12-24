@@ -2,6 +2,7 @@
 
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
+#include "dwe/world/FileStorePathSafety.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -45,10 +46,7 @@ public:
             throw std::invalid_argument("invalid handoff journal store configuration");
         auto parent = file_.parent_path();
         if (parent.empty()) parent = std::filesystem::current_path();
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-        if (ec || !std::filesystem::is_directory(parent, ec) || ec)
-            throw std::runtime_error("cannot create handoff journal directory");
+        file_store_path_detail::ensure_directory_tree_without_symlinks(parent);
     }
 
     RegionHandoffJournalAppendResult append_and_flush(

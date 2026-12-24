@@ -287,24 +287,40 @@ int main(){
  std::filesystem::remove_all(directory_link_root,directory_link_cleanup_error);
  check(!directory_link_cleanup_error,"remove store directory symlink fixture");
 
- // Snapshot store must reject a pre-existing symlink in an ancestor component.
+ // Every file-backed store must reject a pre-existing symlink in an ancestor component.
  const auto ancestor_link_root=std::filesystem::temp_directory_path()/
-  ("dwe-handoff-snapshot-ancestor-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  ("dwe-handoff-store-ancestor-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  const auto ancestor_target=ancestor_link_root/"real-parent";
  const auto ancestor_link=ancestor_link_root/"parent-link";
  std::filesystem::create_directories(ancestor_target);
  std::error_code ancestor_link_error;
  std::filesystem::create_directory_symlink(ancestor_target,ancestor_link,ancestor_link_error);
- check(!ancestor_link_error,"create snapshot ancestor symlink fixture");
+ check(!ancestor_link_error,"create storage ancestor symlink fixture");
  if(!ancestor_link_error) {
-  bool rejected=false;
+  bool snapshot_rejected=false,checkpoint_rejected=false,segment_rejected=false,manifest_rejected=false;
+  bool journal_rejected=false,coordination_lock_rejected=false;
   try { FileRegionStateSnapshotStore store(ancestor_link/"snapshots"); }
-  catch(const std::exception&) { rejected=true; }
-  check(rejected,"reject snapshot store ancestor symlink");
+  catch(const std::exception&) { snapshot_rejected=true; }
+  try { FileRegionHandoffJournalCheckpointStore store(ancestor_link/"checkpoints"); }
+  catch(const std::exception&) { checkpoint_rejected=true; }
+  try { FileRegionHandoffJournalLogSegmentStore store(ancestor_link/"segments"); }
+  catch(const std::exception&) { segment_rejected=true; }
+  try { FileRegionHandoffJournalManifestStore store(ancestor_link/"manifests"); }
+  catch(const std::exception&) { manifest_rejected=true; }
+  try { FileRegionHandoffJournalStore store(ancestor_link/"journal.log"); }
+  catch(const std::exception&) { journal_rejected=true; }
+  try { FileRegionHandoffJournalCoordinationLock store(ancestor_link/"journal.lock"); }
+  catch(const std::exception&) { coordination_lock_rejected=true; }
+  check(snapshot_rejected,"reject snapshot store ancestor symlink");
+  check(checkpoint_rejected,"reject checkpoint store ancestor symlink");
+  check(segment_rejected,"reject log segment store ancestor symlink");
+  check(manifest_rejected,"reject manifest store ancestor symlink");
+  check(journal_rejected,"reject journal store ancestor symlink");
+  check(coordination_lock_rejected,"reject coordination lock ancestor symlink");
  }
  std::error_code ancestor_link_cleanup_error;
  std::filesystem::remove_all(ancestor_link_root,ancestor_link_cleanup_error);
- check(!ancestor_link_cleanup_error,"remove snapshot ancestor symlink fixture");
+ check(!ancestor_link_cleanup_error,"remove storage ancestor symlink fixture");
 #endif
  std::error_code store_link_cleanup_error;
  std::filesystem::remove_all(store_link_root,store_link_cleanup_error);

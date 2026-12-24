@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dwe/world/FileStorePathSafety.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <stdexcept>
@@ -34,10 +36,7 @@ public:
             throw std::invalid_argument("invalid handoff coordination lock path");
         auto parent = file_.parent_path();
         if (parent.empty()) parent = std::filesystem::current_path();
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-        if (ec || !std::filesystem::is_directory(parent, ec) || ec)
-            throw std::runtime_error("cannot create handoff coordination lock directory");
+        file_store_path_detail::ensure_directory_tree_without_symlinks(parent);
 #ifdef _WIN32
         handle_ = CreateFileW(file_.c_str(), GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
