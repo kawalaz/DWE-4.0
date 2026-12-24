@@ -1,3 +1,7 @@
+### Verify partial replication batch retry reuses accepted chunks (2026-12-24)
+- Added a chunk-assembler regression that accepts the first chunk, simulates a transport retry from chunk zero, and verifies the identical duplicate is ignored while the remaining chunks complete the original logical batch.
+- The test also verifies successful completion releases all pending batch and byte accounting. This directly covers the receiver side of `ReplicationSessionCoordinator` retaining and retransmitting the same batch after partial transport admission. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject suffix events after terminal transfer state (2026-12-23)
 - Added a checkpoint-suffix recovery regression for a transfer already marked `Activated`.
 - A subsequent `ActivationIntent` record attempts to resurrect the terminal transfer; recovery must reject it and expose no partial state.
