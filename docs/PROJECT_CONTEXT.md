@@ -3340,3 +3340,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI #1544 failed on Linux because the new directory-symlink regression instantiated `RegionStateTransferFileStore` without including its declaration in `RegionHandoffJournalTests.cpp`.
 - Added the missing `RegionStateTransferFileStore.h` include; the Windows build had passed because that POSIX-only test block is excluded there.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct snapshot store type in directory symlink regression (2026-12-24)
+- CI #1545 confirmed the added header was valid, but the test still used a nonexistent type name. The implementation is `FileRegionStateSnapshotStore`, not `RegionStateTransferFileStore`.
+- Corrected the POSIX regression fixture to instantiate the actual snapshot-store class.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

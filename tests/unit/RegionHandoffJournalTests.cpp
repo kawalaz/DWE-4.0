@@ -274,7 +274,7 @@ int main(){
  check(!directory_link_error,"create store directory symlink fixture");
  if(!directory_link_error) {
   bool snapshot_rejected=false,checkpoint_rejected=false,segment_rejected=false,manifest_rejected=false;
-  try { RegionStateTransferFileStore store(directory_link_path); } catch(const std::exception&) { snapshot_rejected=true; }
+  try { FileRegionStateSnapshotStore store(directory_link_path); } catch(const std::exception&) { snapshot_rejected=true; }
   try { FileRegionHandoffJournalCheckpointStore store(directory_link_path); } catch(const std::exception&) { checkpoint_rejected=true; }
   try { FileRegionHandoffJournalLogSegmentStore store(directory_link_path); } catch(const std::exception&) { segment_rejected=true; }
   try { FileRegionHandoffJournalManifestStore store(directory_link_path); } catch(const std::exception&) { manifest_rejected=true; }
