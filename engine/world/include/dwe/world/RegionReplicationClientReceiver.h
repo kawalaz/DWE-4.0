@@ -48,8 +48,8 @@ public:
     // Ownership changes invalidate all incomplete old-epoch chunks and the old
     // sequence baseline. The new owner must provide a fresh snapshot.
     bool update_authority(RegionID region, std::uint64_t ownership_epoch) {
-        if (!region || ownership_epoch == 0 ||
-            (region == region_ && ownership_epoch < ownership_epoch_)) return false;
+        if (!region || region != region_ || ownership_epoch == 0 ||
+            ownership_epoch < ownership_epoch_) return false;
         if (region == region_ && ownership_epoch == ownership_epoch_) return true;
         region_ = region;
         ownership_epoch_ = ownership_epoch;

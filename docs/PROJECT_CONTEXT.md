@@ -3180,3 +3180,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `RegionReplicationClientReceiver::update_authority` now rejects a lower ownership epoch for its current region before resetting the underlying replication receiver.
 - The transport integration test verifies a stale update leaves the current epoch, initialized state, and applied sequence unchanged, then confirms a newer epoch still resets the sequence baseline.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Keep region replication receivers bound to their construction region (2026-12-24)
+- Tightened `RegionReplicationClientReceiver::update_authority`: a receiver is permanently scoped to its constructor-supplied region and now rejects updates for any other region, even when the supplied epoch is newer.
+- Epoch updates for the same region remain monotonic; stale epochs are rejected and a newer epoch resets the replication baseline.
+- Extended the UDP transport integration test to verify a cross-region update leaves region identity, epoch, initialization, and applied sequence unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

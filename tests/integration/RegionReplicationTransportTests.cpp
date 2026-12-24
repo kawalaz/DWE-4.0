@@ -139,6 +139,12 @@ int main() {
     check(receiver.ownership_epoch() == initial_epoch && receiver.initialized() &&
               receiver.last_applied_sequence() == 1,
           "rejected stale authority update preserves the current receiver state");
+
+    check(!receiver.update_authority(other_region, initial_epoch + 1),
+          "single-region receiver rejects authority updates for a different region");
+    check(receiver.region() == region && receiver.ownership_epoch() == initial_epoch &&
+              receiver.initialized() && receiver.last_applied_sequence() == 1,
+          "rejected cross-region authority update preserves region and replication state");
     check(receiver.update_authority(region, initial_epoch + 1),
           "host can advance the receiver to the newly authorized ownership epoch");
     check(receiver.last_applied_sequence() == 0 && !receiver.initialized(),
