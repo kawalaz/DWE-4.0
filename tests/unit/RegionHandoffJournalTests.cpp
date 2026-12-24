@@ -196,6 +196,18 @@ int main(){
         "reject log segment FIFO without blocking");
   check(fifo_manifests.load_candidates_result(manifest_out)==FileRegionHandoffJournalLoadResult::IoError,
         "reject manifest FIFO without blocking");
+  const RegionHandoffJournalCheckpoint fifo_checkpoint{77,0,{}};
+  const RegionHandoffJournalLogSegment fifo_segment{77,0,{}};
+  const RegionHandoffJournalManifest fifo_manifest{77,77,77,0,0,0};
+  check(fifo_checkpoints.publish(fifo_checkpoint,fifo_journal_lock)==
+            RegionHandoffJournalCheckpointStoreResult::Indeterminate,
+        "refuse checkpoint publication over FIFO without blocking");
+  check(fifo_segments.publish(fifo_segment,fifo_journal_lock)==
+            RegionHandoffJournalLogSegmentStoreResult::Indeterminate,
+        "refuse log segment publication over FIFO without blocking");
+  check(fifo_manifests.publish(fifo_manifest,fifo_journal_lock)==
+            RegionHandoffJournalManifestStoreResult::Indeterminate,
+        "refuse manifest publication over FIFO without blocking");
  }
  std::error_code fifo_cleanup_error;
  std::filesystem::remove_all(fifo_root,fifo_cleanup_error);
