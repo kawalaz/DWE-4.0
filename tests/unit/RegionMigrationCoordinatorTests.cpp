@@ -354,12 +354,23 @@ int main() {
           "take admission owner offline");
     check(!admission_gate.can_serve_region({301}, {31}, 1),
           "offline owner cannot serve region");
-    RegionRoutingBootstrap failed_admission_bootstrap(rejected_migration, rejected_config);
+    RegionAuthority failed_admission_authority;
+    WorldRegionDirectory failed_admission_directory;
+    RegionMigrationCoordinator failed_admission_migration(failed_admission_authority,
+                                                            failed_admission_directory);
+    check(failed_admission_directory.register_server({8}),
+          "register owner for isolated failed admission test");
+    check(failed_admission_authority.assign({21}, {8}),
+          "insert valid lease for isolated failed admission test");
+    check(failed_admission_authority.assign({22}, {99}),
+          "insert unresolved lease for isolated failed admission test");
+    RegionRoutingBootstrap failed_admission_bootstrap(failed_admission_migration,
+                                                        rejected_config);
     failed_admission_bootstrap.start();
     check(failed_admission_bootstrap.advance().state == RegionRoutingBootstrapState::Failed,
           "failed admission bootstrap remains failed");
     RegionRoutingAdmissionGate failed_admission_gate(failed_admission_bootstrap,
-                                                       rejected_migration);
+                                                       failed_admission_migration);
     check(!failed_admission_gate.can_serve_region({21}, {8}, 1),
           "failed bootstrap never opens region admission");
 

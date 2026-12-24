@@ -3150,3 +3150,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a regression proving that a failed bootstrap pass can be restarted after its missing authority owner is registered.
 - The retry must reset the cursor, failure state, counters, and bounded rejection samples; a fresh pass must then reconcile the previously rejected lease and reach Ready.
 - No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
+
+### Isolate failed-admission bootstrap fixture (2026-12-24)
+- Fixed a test-order dependency introduced when the rejected-owner bootstrap test repaired its authority directory and retried successfully.
+- The later admission-gate failure test now owns a separate authority store and directory with an unresolved owner, so it continues to exercise the fail-closed state independently of the repaired fixture.
+- No production behavior changed. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
