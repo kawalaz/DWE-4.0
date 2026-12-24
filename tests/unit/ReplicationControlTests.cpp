@@ -161,6 +161,10 @@ int main() {
         ReplicationControlKind::ResyncRequest, 2, RegionID{71}, 1};
     check(!epoch_tracker.request_resync(ClientID{8}, stale_resync),
           "delayed resync request from prior epoch is rejected");
+    check(epoch_tracker.request_resync(ClientID{8}, 2),
+          "internal resync request inherits the current region authority scope");
+    check(epoch_tracker.snapshot_required(ClientID{8}),
+          "scoped internal resync request requires a replacement snapshot");
 
     ReplicationAckTracker region_move_tracker;
     check(region_move_tracker.add_client(ClientID{9}),

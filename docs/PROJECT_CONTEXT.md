@@ -3207,3 +3207,6 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `ReplicationSessionCoordinator::set_client_scope` now preflights both the tracker transition and the ReplicationManager client before changing the tracker epoch or clearing pending batches. A missing replication client can no longer leave the ACK tracker advanced to an epoch that was not actually rebound.
 - Added unit coverage that a stale-epoch preflight rejects without changing the current scope.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+- ReplicationAckTracker's internal sequence-only resync helper now inherits the client's current region and ownership epoch. This keeps timeout-driven recovery valid for region-scoped clients; regression coverage verifies stale-epoch rejection and scoped internal resync acceptance.

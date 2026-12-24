@@ -218,9 +218,12 @@ public:
     }
 
     bool request_resync(ClientID client_id, std::uint64_t expected_sequence) {
+        auto it = clients_.find(client_id.value);
+        if (it == clients_.end()) return false;
         return request_resync(client_id,
             ReplicationControlMessage{ReplicationControlKind::ResyncRequest,
-                                      expected_sequence});
+                                      expected_sequence, it->second.region,
+                                      it->second.ownership_epoch});
     }
 
     bool snapshot_required(ClientID client_id) const noexcept {
