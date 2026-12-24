@@ -154,6 +154,35 @@ int main() {
     check(!epoch_tracker.request_resync(ClientID{8}, stale_resync),
           "delayed resync request from prior epoch is rejected");
 
+    ReplicationAckTracker region_move_tracker;
+    check(region_move_tracker.add_client(ClientID{9}),
+          "region-move client registered");
+    check(region_move_tracker.set_scope(ClientID{9}, RegionID{71}, 8),
+          "source region scope installed");
+    check(region_move_tracker.note_sent(ClientID{9}, 1, true),
+          "source region snapshot recorded");
+    const ReplicationControlMessage source_region_ack{
+        ReplicationControlKind::Acknowledgement, 1, RegionID{71}, 8};
+    check(region_move_tracker.acknowledge(ClientID{9}, source_region_ack),
+          "source region snapshot ACK accepted");
+    check(region_move_tracker.set_scope(ClientID{9}, RegionID{72}, 1),
+          "client can move to another region with its independent epoch");
+    check(region_move_tracker.scope_matches(ClientID{9}, RegionID{72}, 1) &&
+              !region_move_tracker.scope_matches(ClientID{9}, RegionID{71}, 8),
+          "region move replaces the complete authority scope");
+    check(region_move_tracker.snapshot_required(ClientID{9}) &&
+              region_move_tracker.highest_sent(ClientID{9}) == 0 &&
+              region_move_tracker.last_acknowledged(ClientID{9}) == 0,
+          "region move resets delivery state and requires a fresh snapshot");
+    check(!region_move_tracker.acknowledge(ClientID{9}, source_region_ack),
+          "delayed ACK from the previous region is rejected after migration");
+    check(region_move_tracker.note_sent(ClientID{9}, 1, true),
+          "destination region starts a fresh local delivery baseline");
+    const ReplicationControlMessage destination_region_ack{
+        ReplicationControlKind::Acknowledgement, 1, RegionID{72}, 1};
+    check(region_move_tracker.acknowledge(ClientID{9}, destination_region_ack),
+          "destination region snapshot ACK accepted");
+
     check(tracker.remove_client(ClientID{7}), "client removed");
     check(tracker.snapshot_required(ClientID{7}), "removed client is treated as unknown");
 

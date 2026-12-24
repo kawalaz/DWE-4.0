@@ -3194,3 +3194,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This enforces the control-message contract at the public tracker boundary rather than relying solely on `process_replication_control` to route kinds correctly.
 - Added regressions for both mismatched kinds and verified rejected inputs leave acknowledgement and snapshot-required state unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify region-scoped ownership epochs across client region moves (2026-12-24)
+- Added a regression proving replication delivery scopes can move from one region to another even when the destination region's ownership epoch is numerically lower; epochs are scoped to a region, not globally ordered across regions.
+- The test verifies migration resets ACK/snapshot state, rejects delayed ACKs from the previous region, and accepts the destination region's fresh snapshot ACK.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
