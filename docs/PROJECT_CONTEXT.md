@@ -3597,3 +3597,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a Windows regression proving a valid secret cannot be loaded through a directory symlink/reparse point.
 - This improves fail-closed path validation but does not provide handle-relative traversal; hostile concurrent replacement of a parent component can still create a pathname TOCTOU race.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Validate Windows secret parent directories through handles (2026-12-25)
+- Parent-directory validation now opens each component with FILE_FLAG_OPEN_REPARSE_POINT and FILE_FLAG_BACKUP_SEMANTICS, then inspects FileAttributeTagInfo on that handle. This avoids relying on a separate GetFileAttributesW pathname query for the component being inspected.
+- Reparse points and non-directory components are rejected based on the opened handle. The final secret file is still opened and validated separately.
+- This does not close the race between parent validation and the later final-path open; handle-relative traversal remains outstanding.
+- No local build/test was run; exact-SHA CI is required.

@@ -36,10 +36,20 @@ bool parent_path_has_no_reparse_points(const std::filesystem::path& input) {
         if (component == "." || component.empty()) continue;
         if (component == "..") { current = current.parent_path(); continue; }
         current /= component;
-        const DWORD attributes = ::GetFileAttributesW(current.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES ||
-            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-            (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return false;
+        HANDLE directory = ::CreateFileW(current.c_str(), FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING,
+                                         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                         nullptr);
+        if (directory == INVALID_HANDLE_VALUE) return false;
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        const bool valid =
+            ::GetFileInformationByHandleEx(directory, FileAttributeTagInfo, &attributes, sizeof(attributes)) &&
+            ::GetFileType(directory) == FILE_TYPE_DISK &&
+            (attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+            (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+        ::CloseHandle(directory);
+        if (!valid) return false;
     }
     return true;
 }
