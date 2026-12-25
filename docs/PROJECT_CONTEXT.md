@@ -3407,3 +3407,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The lock remains bound to the originally opened parent if its pathname is renamed and replaced. A POSIX regression verifies that the pinned lock and a lock opened through the replacement path are independent and can both be acquired.
 - Windows continues to use its existing CreateFileW handle validation; this change does not claim full Windows handle-relative hardening or eliminate all hostile filesystem races.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Pin POSIX region snapshot store operations to directory handle (2026-12-25)
+- Snapshot-store construction now pins the validated directory with the no-follow directory traversal helper.
+- POSIX snapshot reads, temporary creation, no-replace publication, cleanup, directory durability, and startup inventory are all relative to that retained descriptor (openat, linkat, unlinkat, fstatat, and fdopendir). Renaming and replacing the configured pathname no longer redirects operations or inventory to the replacement directory.
+- Added a POSIX regression covering read, write, and inventory after pathname replacement. Windows remains path-based and still needs separate handle-relative hardening; this does not claim all hostile concurrent filesystem races are eliminated.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

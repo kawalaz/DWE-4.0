@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <stdexcept>
@@ -21,6 +22,9 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -77,6 +81,18 @@ public:
                 std::numeric_limits<std::streamoff>::max()))
             throw std::invalid_argument("invalid snapshot store configuration");
         file_store_path_detail::ensure_directory_tree_without_symlinks(directory_);
+#ifndef _WIN32
+        directory_fd_ = file_store_path_detail::open_directory_without_symlinks(directory_);
+        if (directory_fd_ < 0)
+            throw std::system_error(errno, std::generic_category(),
+                                    "cannot pin snapshot store directory");
+#endif
+    }
+
+    ~FileRegionStateSnapshotStore() override {
+#ifndef _WIN32
+        if (directory_fd_ >= 0) ::close(directory_fd_);
+#endif
     }
 
     RegionStateSnapshotStoreWriteResult write(
@@ -87,16 +103,28 @@ public:
             region_transfer_detail::checksum(payload) != manifest.checksum)
             return RegionStateSnapshotStoreWriteResult::NotWritten;
         const auto bytes = encode(transfer_id, manifest, payload);
+#ifdef _WIN32
         const auto destination = record_path(transfer_id);
+#else
+        const auto filename = record_filename(transfer_id);
+#endif
         std::lock_guard lock(mutex_);
         StoredRegionStateSnapshot existing;
         if (read_unlocked(transfer_id, existing))
             return identical(existing, manifest, payload)
                 ? RegionStateSnapshotStoreWriteResult::Durable
                 : RegionStateSnapshotStoreWriteResult::NotWritten;
+#ifdef _WIN32
         std::error_code exists_error;
         const bool destination_exists = std::filesystem::exists(destination, exists_error);
         if (exists_error) return RegionStateSnapshotStoreWriteResult::Indeterminate;
+#else
+        struct stat destination_info{};
+        const bool destination_exists =
+            ::fstatat(directory_fd_, filename.c_str(), &destination_info, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!destination_exists && errno != ENOENT)
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+#endif
         if (destination_exists) {
             // Another store instance may have published the immutable record
             // between our initial read and this existence check. Retry the
@@ -117,7 +145,11 @@ public:
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
 
+#ifdef _WIN32
         const auto temporary = temporary_path(transfer_id);
+#else
+        const auto temporary_name = temporary_filename(transfer_id);
+#endif
 #ifdef _WIN32
         HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
                                   CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -167,7 +199,8 @@ public:
                 : RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
 #else
-        const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        const int fd = ::openat(directory_fd_, temporary_name.c_str(),
+                                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0) return RegionStateSnapshotStoreWriteResult::NotWritten;
         bool ok = true;
         std::size_t offset = 0;
@@ -180,12 +213,13 @@ public:
         if (ok && ::fsync(fd) != 0) ok = false;
         if (::close(fd) != 0) ok = false;
         if (!ok) {
-            ::unlink(temporary.c_str());
+            ::unlinkat(directory_fd_, temporary_name.c_str(), 0);
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
-        if (::link(temporary.c_str(), destination.c_str()) != 0) {
+        if (::linkat(directory_fd_, temporary_name.c_str(),
+                     directory_fd_, filename.c_str(), 0) != 0) {
             const int error = errno;
-            ::unlink(temporary.c_str());
+            ::unlinkat(directory_fd_, temporary_name.c_str(), 0);
             if (error == EEXIST) {
                 // link() lost the no-replace race. The winner's record is
                 // immutable and fully written before link(), but allow a
@@ -202,12 +236,9 @@ public:
             }
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
-        if (::unlink(temporary.c_str()) != 0)
+        if (::unlinkat(directory_fd_, temporary_name.c_str(), 0) != 0)
             return RegionStateSnapshotStoreWriteResult::Indeterminate;
-        const int dir = ::open(directory_.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (dir < 0) return RegionStateSnapshotStoreWriteResult::Indeterminate;
-        const bool directory_synced = ::fsync(dir) == 0;
-        ::close(dir);
+        const bool directory_synced = ::fsync(directory_fd_) == 0;
         if (!directory_synced) return RegionStateSnapshotStoreWriteResult::Indeterminate;
 #endif
         return RegionStateSnapshotStoreWriteResult::Durable;
@@ -225,20 +256,43 @@ public:
     std::vector<RegionSnapshotStoreFileInfo> scan_files() const {
         std::lock_guard lock(mutex_);
         std::vector<RegionSnapshotStoreFileInfo> entries;
+#ifdef _WIN32
         std::error_code ec;
         std::filesystem::directory_iterator it(directory_, ec), end;
         if (ec) throw std::system_error(ec, "cannot scan snapshot store directory");
         while (it != end) {
             RegionSnapshotStoreFileInfo info;
             info.filename = it->path().filename().string();
-            inspect_entry_metadata(it->path(), info.regular_file, info.size_bytes);
+            inspect_entry_metadata(info.filename, info.regular_file, info.size_bytes);
+#else
+        const int scan_fd = ::openat(directory_fd_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (scan_fd < 0)
+            throw std::system_error(errno, std::generic_category(), "cannot duplicate snapshot store directory");
+        std::unique_ptr<DIR, int(*)(DIR*)> directory(::fdopendir(scan_fd), &::closedir);
+        if (!directory) {
+            const int error = errno;
+            ::close(scan_fd);
+            throw std::system_error(error, std::generic_category(), "cannot scan snapshot store directory");
+        }
+        errno = 0;
+        while (dirent* entry = ::readdir(directory.get())) {
+            const std::string_view entry_name(entry->d_name);
+            if (entry_name == "." || entry_name == "..") { errno = 0; continue; }
+            RegionSnapshotStoreFileInfo info;
+            info.filename.assign(entry_name);
+            inspect_entry_metadata(info.filename, info.regular_file, info.size_bytes);
+#endif
             if (!info.regular_file) {
                 entries.push_back(std::move(info));
                 // Even non-regular entries must advance the iterator. Continuing
                 // without incrementing would repeatedly report the same directory
                 // or symlink and prevent startup inspection from completing.
+#ifdef _WIN32
                 it.increment(ec);
                 if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
+#else
+                errno = 0;
+#endif
                 continue;
             }
 
@@ -279,9 +333,21 @@ public:
 
             // increment(ec) may set the iterator to end on failure. Check the
             // error immediately, before the loop condition can hide a partial scan.
+#ifdef _WIN32
             it.increment(ec);
             if (ec) throw std::system_error(ec, "cannot continue snapshot store scan");
+#else
+            errno = 0;
+#endif
         }
+#ifndef _WIN32
+        const int scan_error = errno;
+        const int close_result = ::closedir(directory.release());
+        if (close_result != 0 && scan_error == 0)
+            throw std::system_error(errno, std::generic_category(), "cannot close snapshot store scan");
+        if (scan_error != 0)
+            throw std::system_error(scan_error, std::generic_category(), "cannot continue snapshot store scan");
+#endif
         return entries;
     }
 
@@ -314,11 +380,12 @@ private:
     // Obtain type and size from one no-follow filesystem object observation.
     // A symlink swap between separate status() and file_size() calls could
     // otherwise make inventory report metadata from an unrelated target.
-    static void inspect_entry_metadata(const std::filesystem::path& path,
-                                       bool& regular_file, std::uintmax_t& size_bytes) {
+    void inspect_entry_metadata(std::string_view filename,
+                                bool& regular_file, std::uintmax_t& size_bytes) const {
         regular_file = false;
         size_bytes = 0;
 #ifdef _WIN32
+        const auto path = directory_ / std::filesystem::path(filename);
         HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING,
@@ -348,7 +415,8 @@ private:
                                     "cannot close snapshot store entry");
 #else
         struct stat info{};
-        if (::lstat(path.c_str(), &info) != 0)
+        const std::string name(filename);
+        if (::fstatat(directory_fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
             throw std::system_error(errno, std::generic_category(),
                                     "cannot inspect snapshot store entry");
         regular_file = S_ISREG(info.st_mode);
@@ -398,22 +466,32 @@ private:
             old.payload.size() == payload.size() &&
             std::equal(old.payload.begin(), old.payload.end(), payload.begin());
     }
-    std::filesystem::path record_path(std::uint64_t id) const {
-        return directory_ / (std::to_string(id) + ".dwss");
+    std::string record_filename(std::uint64_t id) const {
+        return std::to_string(id) + ".dwss";
     }
-    std::filesystem::path temporary_path(std::uint64_t id) const {
+    std::filesystem::path record_path(std::uint64_t id) const {
+        return directory_ / record_filename(id);
+    }
+    std::string temporary_filename(std::uint64_t id) const {
         static std::atomic<std::uint64_t> counter{0};
 #ifdef _WIN32
         const auto process = static_cast<std::uint64_t>(GetCurrentProcessId());
 #else
         const auto process = static_cast<std::uint64_t>(::getpid());
 #endif
-        return directory_ / (std::to_string(id) + "." + std::to_string(process) + "." +
-                             std::to_string(counter.fetch_add(1)) + ".tmp");
+        return std::to_string(id) + "." + std::to_string(process) + "." +
+               std::to_string(counter.fetch_add(1)) + ".tmp";
+    }
+    std::filesystem::path temporary_path(std::uint64_t id) const {
+        return directory_ / temporary_filename(id);
     }
     bool read_unlocked(std::uint64_t id, StoredRegionStateSnapshot& out) const {
         if (id == 0) return false;
+#ifdef _WIN32
         const auto path = record_path(id);
+#else
+        const auto filename = record_filename(id);
+#endif
         std::vector<std::uint8_t> bytes;
 #ifdef _WIN32
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -447,8 +525,8 @@ private:
         if (!CloseHandle(file)) ok = false;
         if (!ok || offset != bytes.size()) return false;
 #else
-        const int file = ::open(path.c_str(),
-                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        const int file = ::openat(directory_fd_, filename.c_str(),
+                                  O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
         if (file < 0) return false;
         struct stat info{};
         bool ok = ::fstat(file, &info) == 0 && S_ISREG(info.st_mode) &&
@@ -506,6 +584,9 @@ private:
     std::filesystem::path directory_;
     std::size_t max_record_bytes_;
     mutable std::mutex mutex_;
+#ifndef _WIN32
+    int directory_fd_{-1};
+#endif
 };
 
 } // namespace dwe::world

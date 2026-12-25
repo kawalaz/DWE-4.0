@@ -556,6 +556,47 @@ int main() {
         }
 #endif
     }
+#ifndef _WIN32
+    // Snapshot I/O and inventory stay attached to the directory descriptor even
+    // if the configured pathname is renamed and replaced after construction.
+    const auto pinned_snapshot_parent = std::filesystem::temp_directory_path() /
+        ("dwe-region-snapshot-pinned-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto pinned_snapshot_dir = pinned_snapshot_parent / "store";
+    const auto moved_snapshot_dir = pinned_snapshot_parent / "moved";
+    {
+        FileRegionStateSnapshotStore pinned_store(pinned_snapshot_dir, 1024 * 1024);
+        const auto& durable_payload = snapshot_store.records.at(9001).payload;
+        check(pinned_store.write(9200, next_package->manifest, durable_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "write initial snapshot before directory rename");
+        std::filesystem::rename(pinned_snapshot_dir, moved_snapshot_dir);
+        std::filesystem::create_directory(pinned_snapshot_dir);
+        StoredRegionStateSnapshot pinned_read;
+        check(pinned_store.read(9200, pinned_read) &&
+                  pinned_read.payload == durable_payload,
+              "read snapshot through pinned directory after pathname replacement");
+        check(pinned_store.write(9201, next_package->manifest, durable_payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "publish snapshot through pinned directory after pathname replacement");
+        const auto inventory = pinned_store.scan_files();
+        check(std::any_of(inventory.begin(), inventory.end(), [](const auto& entry) {
+                  return entry.filename == "9200.dwss" && entry.verified_snapshot;
+              }) &&
+              std::any_of(inventory.begin(), inventory.end(), [](const auto& entry) {
+                  return entry.filename == "9201.dwss" && entry.verified_snapshot;
+              }),
+              "scan inventory through pinned directory after pathname replacement");
+    }
+    check(std::filesystem::exists(moved_snapshot_dir / "9200.dwss") &&
+          std::filesystem::exists(moved_snapshot_dir / "9201.dwss") &&
+          !std::filesystem::exists(pinned_snapshot_dir / "9200.dwss") &&
+          !std::filesystem::exists(pinned_snapshot_dir / "9201.dwss"),
+          "snapshot writes remain in renamed original directory");
+    std::error_code pinned_snapshot_cleanup_error;
+    std::filesystem::remove_all(pinned_snapshot_parent, pinned_snapshot_cleanup_error);
+    check(!pinned_snapshot_cleanup_error, "remove pinned snapshot directory fixture");
+#endif
     std::error_code cleanup_error;
     std::filesystem::remove_all(store_dir, cleanup_error);
     check(!cleanup_error, "filesystem store test directory cleanup");
