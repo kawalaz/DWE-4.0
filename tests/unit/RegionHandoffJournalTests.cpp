@@ -177,7 +177,7 @@ int main(){
   check(replacement_directory_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
         "replacement path has an independent coordination lock");
   check(std::filesystem::exists(moved_lock_root/"journal.lock")&&
-        !std::filesystem::exists(pinned_lock_root/"journal.lock") == false,
+        std::filesystem::exists(pinned_lock_root/"journal.lock"),
         "pinned and replacement lock paths are distinct");
  }
  std::error_code pinned_lock_cleanup_error;

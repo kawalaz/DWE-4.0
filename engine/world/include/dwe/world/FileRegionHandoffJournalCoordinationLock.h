@@ -62,12 +62,17 @@ public:
 #else
         fd_ = ::openat(parent_fd_, file_.filename().c_str(),
                        O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-        if (fd_ < 0)
+        if (fd_ < 0) {
+            ::close(parent_fd_);
+            parent_fd_ = -1;
             throw std::runtime_error("cannot open handoff coordination lock");
+        }
         struct stat opened{};
         if (::fstat(fd_, &opened) != 0 || !S_ISREG(opened.st_mode)) {
             ::close(fd_);
             fd_ = -1;
+            ::close(parent_fd_);
+            parent_fd_ = -1;
             throw std::runtime_error("handoff coordination lock must be a regular file");
         }
 #endif
