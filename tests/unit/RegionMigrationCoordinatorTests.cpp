@@ -1,0 +1,481 @@
+#include "dwe/world/RegionMigrationCoordinator.h"
+#include "dwe/world/RegionRoutingBootstrap.h"
+#include "dwe/world/RegionRoutingAdmissionGate.h"
+
+#include <iostream>
+
+using namespace dwe::world;
+
+namespace {
+class FixedPageAuthorityStore final : public IRegionAuthorityStore {
+public:
+    RegionAuthorityPage page;
+    bool assign(RegionID, ServerID) override { return false; }
+    bool can_transfer(RegionID, ServerID, std::uint64_t, ServerID) const override { return false; }
+    bool transfer(RegionID, ServerID, std::uint64_t, ServerID) override { return false; }
+    std::optional<RegionLease> lease(RegionID) const override { return std::nullopt; }
+    std::optional<RegionAuthorityPage> list_leases_after(RegionID, std::size_t) const override {
+        return page;
+    }
+};
+} // namespace
+
+int main() {
+    int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) {
+            std::cerr << "FAIL: " << message << '\n';
+            ++failures;
+        }
+    };
+
+    RegionAuthority authority;
+    WorldRegionDirectory directory;
+    RegionMigrationCoordinator migration(authority, directory);
+
+    check(directory.register_server({1}), "register source");
+    check(directory.register_server({2}), "register target");
+    check(!migration.assign_region({0}, {1}), "reject zero region");
+    check(!migration.assign_region({5}, {99}), "reject unknown server");
+    check(migration.assign_region({5}, {1}), "assign region through coordinator");
+
+    auto lease = authority.lease({5});
+    auto route = migration.lookup({5});
+    check(lease && lease->owner == ServerID{1} && lease->epoch == 1,
+          "authority lease initialized");
+    check(route && route->owner == ServerID{1} && route->epoch == 1,
+          "directory mirrors authority lease");
+    check(migration.is_authority({5}, {1}, 1), "source authority accepted");
+    check(!migration.is_authority({5}, {2}, 1), "non-owner rejected");
+
+    check(!migration.begin_migration({5}, {2}, {1}, 1), "wrong source rejected");
+    check(!migration.begin_migration({5}, {1}, {2}, 2), "stale epoch rejected");
+    check(migration.begin_migration({5}, {1}, {2}, 1), "begin migration");
+    check(migration.is_authority({5}, {1}, 1),
+          "source remains authority while route is migrating");
+    check(!migration.is_authority({5}, {2}, 2), "target not authority before commit");
+
+    check(directory.set_server_availability({2}, ServerAvailability::Offline),
+          "target goes offline during handoff");
+    check(!migration.commit_migration({5}, {1}, {2}, 1),
+          "commit blocked when reserved target goes offline");
+    lease = authority.lease({5});
+    route = migration.lookup({5});
+    check(lease && lease->owner == ServerID{1} && lease->epoch == 1,
+          "failed preflight does not transfer authority");
+    check(route && route->owner == ServerID{1} &&
+          route->status == RegionRouteStatus::Migrating,
+          "failed preflight keeps route staged");
+
+    check(directory.set_server_availability({2}, ServerAvailability::Online),
+          "target returns online");
+    check(migration.commit_migration({5}, {1}, {2}, 1), "commit migration");
+    lease = authority.lease({5});
+    route = migration.lookup({5});
+    check(lease && lease->owner == ServerID{2} && lease->epoch == 2,
+          "authority transferred with next epoch");
+    check(route && route->owner == ServerID{2} && route->epoch == 2 &&
+          route->status == RegionRouteStatus::Active,
+          "directory published matching new owner and epoch");
+    check(!migration.is_authority({5}, {1}, 1), "old owner fenced");
+    check(migration.is_authority({5}, {2}, 2), "new owner accepted");
+    check(!migration.commit_migration({5}, {1}, {2}, 1),
+          "duplicate stale commit rejected");
+
+    check(migration.begin_migration({5}, {2}, {1}, 2), "begin second migration");
+    check(migration.abort_migration({5}, {2}, 2), "abort second migration");
+    check(migration.is_authority({5}, {2}, 2),
+          "abort preserves current authority and epoch");
+
+    check(migration.begin_migration({5}, {2}, {1}, 2),
+          "begin migration while target is online");
+    check(directory.set_server_availability({1}, ServerAvailability::Draining),
+          "reserved target enters draining state");
+    check(migration.commit_migration({5}, {2}, {1}, 2),
+          "reserved draining target can complete migration");
+    check(migration.is_authority({5}, {1}, 3), "draining target becomes authority");
+
+    // The previous scenario intentionally left server 1 draining. Restore it before
+    // using it as a new region owner and migration source in this independent recovery test.
+    check(directory.set_server_availability({1}, ServerAvailability::Online),
+          "restore source availability for recovery test");
+
+    // Simulate a process crash after the shared authority CAS succeeds but before
+    // this process publishes its local route. Recovery must trust the newer lease.
+    check(migration.assign_region({6}, {1}), "assign recovery test region");
+    check(migration.begin_migration({6}, {1}, {2}, 1),
+          "begin recovery test migration");
+    check(authority.transfer({6}, {1}, 1, {2}),
+          "simulate authority CAS before local route publication");
+    route = migration.lookup({6});
+    check(route && route->owner == ServerID{1} &&
+          route->status == RegionRouteStatus::Migrating,
+          "local route remains stale before reconciliation");
+    check(migration.reconcile_region({6}), "reconcile route from authority lease");
+    route = migration.lookup({6});
+    check(route && route->owner == ServerID{2} && route->epoch == 2 &&
+          route->status == RegionRouteStatus::Active,
+          "reconciliation publishes authoritative owner and epoch");
+    check(!directory.reconcile_authority({6}, {1}, 1),
+          "stale route update cannot roll back authority epoch");
+    check(!directory.reconcile_authority({6}, {1}, 2),
+          "same-epoch conflicting owner is rejected");
+    check(migration.is_authority({6}, {2}, 2),
+          "reconciled target is authoritative");
+
+    // A restarted process may reconcile a valid lease before its owner reconnects.
+    // Preserve the lease but keep routing unavailable until that server is online.
+    WorldRegionDirectory restarted_directory;
+    RegionMigrationCoordinator restarted_migration(authority, restarted_directory);
+    check(restarted_directory.register_server({1}), "register offline lease owner");
+    check(restarted_directory.register_server({2}), "register other server in restarted directory");
+    check(restarted_directory.set_server_availability({1}, ServerAvailability::Offline),
+          "mark lease owner offline during startup recovery");
+    check(restarted_migration.reconcile_region({5}),
+          "reconcile authoritative lease with offline owner");
+    route = restarted_migration.lookup({5});
+    check(route && route->owner == ServerID{1} && route->epoch == 3 &&
+          route->status == RegionRouteStatus::Unavailable,
+          "offline lease owner is preserved but route is unavailable");
+    check(!restarted_migration.is_authority({5}, {1}, 3),
+          "offline owner cannot serve as active authority");
+    check(restarted_directory.set_server_availability({1}, ServerAvailability::Online),
+          "lease owner reconnects");
+    route = restarted_migration.lookup({5});
+    check(route && route->owner == ServerID{1} && route->epoch == 3 &&
+          route->status == RegionRouteStatus::Active,
+          "route becomes active when preserved lease owner returns");
+    check(restarted_migration.is_authority({5}, {1}, 3),
+          "recovered lease owner regains serving authority");
+
+    // Keyset pagination is bounded, ordered, and reports invalid leases without
+    // stalling the cursor for the remainder of the registry.
+    RegionAuthority paged_authority;
+    WorldRegionDirectory paged_directory;
+    RegionMigrationCoordinator paged_migration(paged_authority, paged_directory);
+    check(paged_directory.register_server({1}), "register paged lease owner");
+    check(paged_directory.set_server_availability({1}, ServerAvailability::Offline),
+          "paged lease owner starts offline");
+    check(paged_authority.assign({50}, {1}), "insert paged lease 50");
+    check(paged_authority.assign({10}, {1}), "insert paged lease 10");
+    check(paged_authority.assign({40}, {99}), "insert paged lease with unknown owner");
+    check(paged_authority.assign({20}, {1}), "insert paged lease 20");
+    check(paged_authority.assign({30}, {1}), "insert paged lease 30");
+    check(!paged_authority.list_leases_after({}, 0), "reject zero page limit");
+    check(!paged_authority.list_leases_after({}, kMaxRegionAuthorityPageSize + 1),
+          "reject page limit above hard cap");
+    auto first_page = paged_migration.reconcile_page({}, 2);
+    check(first_page && first_page->processed == 2 && first_page->reconciled == 2 &&
+          first_page->has_more && first_page->next_after == RegionID{20},
+          "first page reconciles two ordered leases");
+    auto second_page = paged_migration.reconcile_page(first_page->next_after, 2);
+    check(second_page && second_page->processed == 2 && second_page->reconciled == 1 &&
+          second_page->rejected_regions.size() == 1 &&
+          second_page->rejected_regions.front() == RegionID{40} &&
+          second_page->has_more && second_page->next_after == RegionID{40},
+          "second page reports unknown owner and advances cursor");
+    auto third_page = paged_migration.reconcile_page(second_page->next_after, 2);
+    check(third_page && third_page->processed == 1 && third_page->reconciled == 1 &&
+          !third_page->has_more && third_page->next_after == RegionID{50},
+          "final page completes ordered reconciliation");
+    route = paged_migration.lookup({10});
+    check(route && route->owner == ServerID{1} && route->status == RegionRouteStatus::Unavailable,
+          "paged reconciliation preserves offline owner as unavailable");
+    check(paged_migration.lookup({40}) == std::nullopt,
+          "unknown-owner lease is not published to local routing");
+
+    // Startup routing admission remains closed until every bounded page is reconciled.
+    RegionAuthority bootstrap_authority;
+    WorldRegionDirectory bootstrap_directory;
+    RegionMigrationCoordinator bootstrap_migration(bootstrap_authority, bootstrap_directory);
+    check(bootstrap_directory.register_server({7}), "register bootstrap owner");
+    check(bootstrap_authority.assign({11}, {7}), "insert bootstrap lease 11");
+    check(bootstrap_authority.assign({12}, {7}), "insert bootstrap lease 12");
+    check(bootstrap_authority.assign({13}, {7}), "insert bootstrap lease 13");
+    RegionRoutingBootstrapConfig bootstrap_config;
+    bootstrap_config.page_size = 1;
+    bootstrap_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap bootstrap(bootstrap_migration, bootstrap_config);
+    check(!bootstrap.status().ready(), "bootstrap is not ready before start");
+    bootstrap.start();
+    check(bootstrap.status().state == RegionRoutingBootstrapState::Reconciling,
+          "bootstrap enters reconciling state");
+    const auto& bootstrap_first = bootstrap.advance();
+    check(!bootstrap_first.ready() && bootstrap_first.leases_processed == 1 &&
+          bootstrap_first.pages_processed == 1,
+          "one advance processes only its configured page budget");
+    const auto& bootstrap_second = bootstrap.advance();
+    check(!bootstrap_second.ready() && bootstrap_second.leases_processed == 2,
+          "bootstrap remains closed while pages remain");
+    const auto& bootstrap_final = bootstrap.advance();
+    check(bootstrap_final.ready() &&
+          bootstrap_final.state == RegionRoutingBootstrapState::Ready &&
+          bootstrap_final.leases_processed == 3 &&
+          bootstrap_final.leases_reconciled == 3 &&
+          bootstrap_final.rejected_leases == 0,
+          "bootstrap opens readiness only after full successful scan");
+    check(bootstrap.advance().ready(), "ready bootstrap remains ready");
+
+    // Keyset pages are not a global snapshot. A lease changed after its page was
+    // scanned can leave a stale route at Ready; a fresh full scan after the
+    // authority store quiesces converges the local directory.
+    RegionAuthority changing_authority;
+    WorldRegionDirectory changing_directory;
+    RegionMigrationCoordinator changing_migration(changing_authority, changing_directory);
+    check(changing_directory.register_server({17}), "register initial changing-scan owner");
+    check(changing_directory.register_server({18}), "register replacement changing-scan owner");
+    check(changing_authority.assign({41}, {17}), "insert changing-scan lease 41");
+    check(changing_authority.assign({42}, {17}), "insert changing-scan lease 42");
+    RegionRoutingBootstrapConfig changing_config;
+    changing_config.page_size = 1;
+    changing_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap changing_bootstrap(changing_migration, changing_config);
+    changing_bootstrap.start();
+    check(!changing_bootstrap.advance().ready(),
+          "first changing-scan page leaves bootstrap reconciling");
+    check(changing_authority.transfer({41}, {17}, 1, {18}),
+          "change an already-scanned lease during pagination");
+    check(changing_authority.assign({40}, {17}),
+          "insert a new lease behind the active pagination cursor");
+    check(changing_bootstrap.advance().ready(),
+          "non-snapshot scan completes after later page");
+    auto changing_route = changing_migration.lookup({41});
+    check(changing_route && changing_route->owner == ServerID{17} &&
+          changing_route->epoch == 1,
+          "completed non-snapshot scan may retain an earlier stale route");
+    check(changing_migration.lookup({40}) == std::nullopt,
+          "non-snapshot scan may miss a newly inserted lease behind its cursor");
+    changing_bootstrap.start();
+    check(!changing_bootstrap.advance().ready(),
+          "restart begins a fresh reconciliation pass");
+    check(!changing_bootstrap.advance().ready(),
+          "fresh pass remains active while the final page is pending");
+    check(changing_bootstrap.advance().ready(),
+          "fresh pass completes after authority store quiesces");
+    changing_route = changing_migration.lookup({41});
+    check(changing_route && changing_route->owner == ServerID{18} &&
+          changing_route->epoch == 2,
+          "fresh full pass converges route to latest authority lease");
+    const auto inserted_route = changing_migration.lookup({40});
+    check(inserted_route && inserted_route->owner == ServerID{17} &&
+          inserted_route->epoch == 1,
+          "fresh full pass discovers a lease inserted behind the prior cursor");
+
+    // Unknown owners fail the gate after the scan and are exposed in a bounded sample.
+    RegionAuthority rejected_authority;
+    WorldRegionDirectory rejected_directory;
+    RegionMigrationCoordinator rejected_migration(rejected_authority, rejected_directory);
+    check(rejected_directory.register_server({8}), "register valid bootstrap owner");
+    check(rejected_authority.assign({21}, {8}), "insert valid lease before invalid owner");
+    check(rejected_authority.assign({22}, {99}), "insert lease with unknown owner");
+    RegionRoutingBootstrapConfig rejected_config;
+    rejected_config.page_size = 2;
+    rejected_config.max_pages_per_advance = 2;
+    rejected_config.max_rejected_region_samples = 1;
+    RegionRoutingBootstrap rejected_bootstrap(rejected_migration, rejected_config);
+    rejected_bootstrap.start();
+    const auto& rejected_status = rejected_bootstrap.advance();
+    check(rejected_status.state == RegionRoutingBootstrapState::Failed &&
+          rejected_status.failure == RegionRoutingBootstrapFailure::RejectedLease &&
+          !rejected_status.ready(),
+          "unknown owner keeps startup readiness fail-closed");
+    check(rejected_status.leases_processed == 2 &&
+          rejected_status.leases_reconciled == 1 &&
+          rejected_status.rejected_leases == 1 &&
+          rejected_status.rejected_region_samples.size() == 1 &&
+          rejected_status.rejected_region_samples.front() == RegionID{22},
+          "bootstrap reports rejected lease diagnostics");
+
+    // A failed pass can be retried after the host repairs the missing owner.
+    // start() must clear the prior failure and all per-pass diagnostics.
+    check(rejected_directory.register_server({99}),
+          "register previously unknown authority owner");
+    rejected_bootstrap.start();
+    check(rejected_bootstrap.status().state == RegionRoutingBootstrapState::Reconciling &&
+          rejected_bootstrap.status().failure == RegionRoutingBootstrapFailure::None &&
+          rejected_bootstrap.status().next_after == RegionID{} &&
+          rejected_bootstrap.status().pages_processed == 0 &&
+          rejected_bootstrap.status().leases_processed == 0 &&
+          rejected_bootstrap.status().leases_reconciled == 0 &&
+          rejected_bootstrap.status().rejected_leases == 0 &&
+          rejected_bootstrap.status().rejected_region_samples.empty(),
+          "restart clears failed-pass state and diagnostics");
+    const auto& retried_rejected_status = rejected_bootstrap.advance();
+    check(retried_rejected_status.ready() &&
+          retried_rejected_status.failure == RegionRoutingBootstrapFailure::None &&
+          retried_rejected_status.leases_processed == 2 &&
+          retried_rejected_status.leases_reconciled == 2 &&
+          retried_rejected_status.rejected_leases == 0 &&
+          retried_rejected_status.rejected_region_samples.empty(),
+          "restarted bootstrap converges after rejected owner is registered");
+    const auto repaired_route = rejected_migration.lookup({22});
+    check(repaired_route && repaired_route->owner == ServerID{99} &&
+          repaired_route->epoch == 1,
+          "retry publishes lease that failed in the previous pass");
+
+    // An empty authority registry is a valid, immediately completed scan.
+    RegionAuthority empty_authority;
+    WorldRegionDirectory empty_directory;
+    RegionMigrationCoordinator empty_migration(empty_authority, empty_directory);
+    RegionRoutingBootstrap empty_bootstrap(empty_migration);
+    empty_bootstrap.start();
+    check(empty_bootstrap.advance().ready(),
+          "empty authority registry completes bootstrap successfully");
+
+    // The host-facing admission helper fails closed until bootstrap completes,
+    // and rejects stale epochs, non-owners, migrating routes and offline owners.
+    RegionAuthority admission_authority;
+    WorldRegionDirectory admission_directory;
+    RegionMigrationCoordinator admission_migration(admission_authority, admission_directory);
+    check(admission_directory.register_server({31}), "register admission owner");
+    check(admission_directory.register_server({32}), "register admission peer");
+    check(admission_migration.assign_region({301}, {31}), "assign admission test region");
+    check(admission_migration.assign_region({302}, {31}),
+          "assign second admission region for bounded rescan");
+    RegionRoutingBootstrapConfig admission_config;
+    admission_config.page_size = 1;
+    admission_config.max_pages_per_advance = 1;
+    RegionRoutingBootstrap admission_bootstrap(admission_migration, admission_config);
+    RegionRoutingAdmissionGate admission_gate(admission_bootstrap, admission_migration);
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed before bootstrap starts");
+    admission_bootstrap.start();
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed while bootstrap is reconciling");
+    check(!admission_bootstrap.advance().ready(),
+          "initial bootstrap remains bounded after its first page");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "admission remains closed between initial bootstrap pages");
+    check(admission_bootstrap.advance().ready(), "admission bootstrap completes");
+    check(admission_gate.can_serve_region({301}, {31}, 1),
+          "ready owner with current epoch may serve region");
+    admission_bootstrap.start();
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "restarting reconciliation immediately closes previously ready admission");
+    check(!admission_bootstrap.advance().ready(),
+          "rescan remains bounded after its first page");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "previously admitted route stays closed between rescan pages");
+    check(admission_bootstrap.advance().ready(),
+          "rescan reopens readiness only after its complete successful pass");
+    check(admission_gate.can_serve_region({301}, {31}, 1),
+          "current owner is admitted again after successful rescan");
+    check(!admission_gate.can_serve_region({301}, {32}, 1),
+          "non-owner cannot serve region");
+    check(!admission_gate.can_serve_region({301}, {31}, 2),
+          "stale or future epoch cannot serve region");
+    check(admission_migration.begin_migration({301}, {31}, {32}, 1),
+          "begin migration for admission gate test");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "migrating route is not admitted for serving");
+    check(admission_migration.abort_migration({301}, {31}, 1),
+          "abort admission gate migration");
+    check(admission_directory.set_server_availability({31}, ServerAvailability::Offline),
+          "take admission owner offline");
+    check(!admission_gate.can_serve_region({301}, {31}, 1),
+          "offline owner cannot serve region");
+    RegionAuthority failed_admission_authority;
+    WorldRegionDirectory failed_admission_directory;
+    RegionMigrationCoordinator failed_admission_migration(failed_admission_authority,
+                                                            failed_admission_directory);
+    check(failed_admission_directory.register_server({8}),
+          "register owner for isolated failed admission test");
+    check(failed_admission_authority.assign({21}, {8}),
+          "insert valid lease for isolated failed admission test");
+    check(failed_admission_authority.assign({22}, {99}),
+          "insert unresolved lease for isolated failed admission test");
+    RegionRoutingBootstrap failed_admission_bootstrap(failed_admission_migration,
+                                                        rejected_config);
+    failed_admission_bootstrap.start();
+    check(failed_admission_bootstrap.advance().state == RegionRoutingBootstrapState::Failed,
+          "failed admission bootstrap remains failed");
+    RegionRoutingAdmissionGate failed_admission_gate(failed_admission_bootstrap,
+                                                       failed_admission_migration);
+    check(!failed_admission_gate.can_serve_region({21}, {8}, 1),
+          "failed bootstrap never opens region admission");
+
+    // Mutation commits re-check the authoritative lease immediately before the
+    // synchronous callback and pass the exact epoch to the storage commit boundary.
+    RegionAuthority mutation_authority;
+    WorldRegionDirectory mutation_directory;
+    RegionMigrationCoordinator mutation_migration(mutation_authority, mutation_directory);
+    check(mutation_directory.register_server({41}), "register mutation owner");
+    check(mutation_directory.register_server({42}), "register mutation successor");
+    check(mutation_migration.assign_region({401}, {41}), "assign mutation test region");
+    RegionRoutingBootstrap mutation_bootstrap(mutation_migration);
+    mutation_bootstrap.start();
+    check(mutation_bootstrap.advance().ready(), "mutation bootstrap completes");
+    RegionRoutingAdmissionGate mutation_gate(mutation_bootstrap, mutation_migration);
+    std::uint64_t committed_epoch = 0;
+    check(mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID region, ServerID owner, std::uint64_t epoch) {
+              committed_epoch = epoch;
+              return region == RegionID{401} && owner == ServerID{41};
+          }), "current owner may enter synchronous mutation commit");
+    check(committed_epoch == 1, "mutation callback receives ownership epoch");
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 2,
+          [](RegionID, ServerID, std::uint64_t) { return true; }),
+          "stale or future epoch never reaches mutation callback");
+    bool mutation_called = false;
+    check(mutation_migration.begin_migration({401}, {41}, {42}, 1),
+          "begin mutation test migration");
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID, ServerID, std::uint64_t) {
+              mutation_called = true;
+              return true;
+          }), "migration staging closes new mutation commits");
+    check(!mutation_called, "rejected mutation callback is not invoked");
+    check(mutation_migration.abort_migration({401}, {41}, 1),
+          "abort mutation test migration");
+    check(mutation_authority.transfer({401}, {41}, 1, {42}),
+          "simulate authority CAS before local route reconciliation");
+    mutation_called = false;
+    check(!mutation_gate.commit_if_authoritative({401}, {41}, 1,
+          [&](RegionID, ServerID, std::uint64_t) {
+              mutation_called = true;
+              return true;
+          }), "authority lease change fences stale local owner");
+    check(!mutation_called, "stale owner callback is not invoked after authority CAS");
+
+
+    // Malformed keyset pages must be rejected before any route is applied. A
+    // non-advancing cursor with has_more=true loops startup forever; unordered
+    // keys can skip regions when the caller resumes from the returned cursor.
+    FixedPageAuthorityStore malformed_page_store;
+    WorldRegionDirectory malformed_page_directory;
+    RegionMigrationCoordinator malformed_page_migration(malformed_page_store,
+                                                           malformed_page_directory);
+    check(malformed_page_directory.register_server({1}), "register malformed-page owner");
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{1}, 1}},
+        {RegionID{9}, RegionLease{ServerID{1}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{9};
+    malformed_page_store.page.has_more = true;
+    check(!malformed_page_migration.reconcile_page({}, 2), "out-of-order keyset page rejected");
+    check(malformed_page_directory.region_count() == 0, "malformed page applies no partial routes");
+
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{1}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{9};
+    check(!malformed_page_migration.reconcile_page({}, 2), "non-advancing keyset cursor rejected");
+    check(malformed_page_directory.region_count() == 0, "cursor mismatch applies no route");
+
+    malformed_page_store.page.leases.clear();
+    malformed_page_store.page.next_after = {};
+    malformed_page_store.page.has_more = true;
+    check(!malformed_page_migration.reconcile_page({}, 2), "empty page claiming more records rejected");
+
+    malformed_page_store.page.has_more = false;
+    malformed_page_store.page.leases = {
+        {RegionID{10}, RegionLease{ServerID{0}, 1}}
+    };
+    malformed_page_store.page.next_after = RegionID{10};
+    check(!malformed_page_migration.reconcile_page({}, 2), "zero-owner lease rejected as malformed page");
+    check(malformed_page_directory.region_count() == 0, "invalid lease page applies no routes");
+
+    if (failures) std::cerr << failures << " failure(s)\n";
+    else std::cout << "Region migration coordinator tests: PASS\n";
+    return failures ? 1 : 0;
+}
