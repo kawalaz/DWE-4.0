@@ -3547,3 +3547,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Secret parsing now rejects embedded NUL bytes after trimming and before calling the C-string-based hexadecimal parser. This prevents a binary file line from being silently truncated at NUL and accepted as a valid shorter secret.
 - The original input and trimmed copy are securely zeroized on this rejection path, and a regression verifies valid hexadecimal text followed by NUL and a suffix is rejected.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Avoid uncleared hexadecimal parser copies for loaded secrets (2026-12-25)
+- The secret-file/environment parser no longer calls the generic C-string `parse_hex` helper, which made an additional internal string copy that was not zeroized.
+- Secret hex decoding is now performed directly from the trimmed buffer; malformed partial output is securely cleared, and the trimmed input is cleared before returning. Existing length, hex syntax, and embedded-NUL checks are preserved.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

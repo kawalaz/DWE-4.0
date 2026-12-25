@@ -38,7 +38,29 @@ std::optional<std::vector<std::uint8_t>> parse_secret(std::string text, std::siz
     std::string cleaned = trimmed(text);
     secure_zero(text.data(), text.size());
     const bool contains_null = cleaned.find('\0') != std::string::npos;
-    const auto bytes = contains_null ? std::nullopt : parse_hex(cleaned.c_str(), min_bytes, 4096);
+    std::optional<std::vector<std::uint8_t>> bytes;
+    if (!contains_null && cleaned.size() % 2 == 0 && cleaned.size() / 2 >= min_bytes && cleaned.size() / 2 <= 4096) {
+        const auto digit = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        std::vector<std::uint8_t> parsed;
+        parsed.reserve(cleaned.size() / 2);
+        bool valid = true;
+        for (std::size_t i = 0; i < cleaned.size(); i += 2) {
+            const int high = digit(cleaned[i]);
+            const int low = digit(cleaned[i + 1]);
+            if (high < 0 || low < 0) {
+                valid = false;
+                break;
+            }
+            parsed.push_back(static_cast<std::uint8_t>(high * 16 + low));
+        }
+        if (valid) bytes = std::move(parsed);
+        else secure_zero(parsed.data(), parsed.size());
+    }
     secure_zero(cleaned.data(), cleaned.size());
     if (contains_null) {
         if (error) *error = origin + " contains an embedded null byte";
