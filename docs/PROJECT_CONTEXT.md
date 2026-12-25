@@ -3525,3 +3525,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The bounded secret-file reader now securely clears its fixed 512-byte stack buffer after the read/close phase on both POSIX and Windows, including over-limit and read-error paths, before parsing or returning.
 - This complements zeroization of the accumulated line and parser temporaries; it does not change file validation or parsing behavior.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Clear stale secret-file diagnostics on entry (2026-12-25)
+- `load_secret_file` now clears the caller-provided error string before attempting I/O, matching `secret_from_environment` and ensuring a successful load cannot leave an earlier failure message behind.
+- Added a regression that performs a successful load immediately after a rejected short secret and verifies the diagnostic is empty.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

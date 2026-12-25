@@ -259,6 +259,8 @@ int main() {
         check(ok && ok->size() == 32 && (*ok)[0] == 0x00 && (*ok)[31] == 0xff, "a hex secret with a trailing newline loads");
         check(load_secret_file(write("crlf", "  " + good_hex + "\r\n"), 16, &err).has_value(), "surrounding whitespace and CRLF are ignored");
         check(!load_secret_file(write("short", "0011223344"), 16, &err) && !err.empty(), "a secret shorter than the minimum is refused");
+        check(load_secret_file(write("good_after_error", good_hex), 16, &err).has_value() && err.empty(),
+              "a successful secret-file load clears a previous error");
         check(!load_secret_file(write("nothex", "zz11223344556677889900112233445566"), 16, &err), "a non-hex secret is refused");
         check(!load_secret_file(write("empty", ""), 16, &err), "an empty file is refused");
         check(!load_secret_file((dir / "missing").string(), 16, &err) && err.find("cannot read") != std::string::npos, "a missing file is reported");
