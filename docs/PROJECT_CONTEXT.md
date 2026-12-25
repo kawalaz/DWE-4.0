@@ -1,3 +1,8 @@
+### Preserve valid parent traversal in Windows secret-file paths (2026-12-25)
+- Added a Windows regression proving secret loading accepts a real child-directory component followed by `..`, while the existing adjacent reparse-point-parent regression continues to reject symlink traversal.
+- This is test-only coverage for the handle-inspected parent walker; it does not change production behavior or close the separate parent-validation/final-file-open TOCTOU gap.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Test POSIX no-follow directory traversal across symlink and parent components (2026-12-25)
 - Added direct regression coverage for `open_directory_without_symlinks`: a path that encounters an ancestor directory symlink before a subsequent `..` component must fail to open.
 - The existing store-constructor regression exercises the higher-level validator; this new assertion independently covers the descriptor-relative `openat(O_NOFOLLOW)` walker itself.
