@@ -3502,3 +3502,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Bound POSIX secret-file line length (2026-12-25)
 - Added a regression proving the POSIX secret loader rejects a first line larger than its 16 KiB input bound instead of allocating without limit.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Correct oversized secret test newline fixture (2026-12-25)
+- Corrected the oversized-line regression fixture to contain an actual newline after the oversized first line, rather than a literal backslash-n sequence.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
