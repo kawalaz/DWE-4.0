@@ -1,3 +1,8 @@
+### Hold Windows secret parent handles through final file open (2026-12-25)
+- Reworked Windows secret-file opening so each validated parent directory handle remains open until the final file handle is acquired. Ancestor handles omit `FILE_SHARE_DELETE`, preventing a concurrent rename/replacement of an already-validated directory during the path-based final open.
+- The final file is still opened with `FILE_FLAG_OPEN_REPARSE_POINT` and validated from its own handle. This narrows the parent-path TOCTOU window but is not a fully handle-relative traversal; Windows native handle-relative opening remains a possible future hardening step.
+- Existing parent reparse-point regressions cover rejection behavior. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Test POSIX no-follow directory traversal across symlink and parent components (2026-12-25)
 - Added direct regression coverage for `open_directory_without_symlinks`: a path that encounters an ancestor directory symlink before a subsequent `..` component must fail to open.
 - The existing store-constructor regression exercises the higher-level validator; this new assertion independently covers the descriptor-relative `openat(O_NOFOLLOW)` walker itself.

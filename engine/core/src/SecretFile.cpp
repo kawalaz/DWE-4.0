@@ -9,6 +9,7 @@
 #include <fstream>
 #include <filesystem>
 #include <iterator>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -27,31 +28,70 @@ namespace dwe::core {
 
 namespace {
 #ifdef _WIN32
-bool parent_path_has_no_reparse_points(const std::filesystem::path& input) {
+HANDLE open_secret_file_without_reparse_parents(const std::filesystem::path& input) {
     std::error_code ec;
     const auto absolute = std::filesystem::absolute(input, ec);
-    if (ec) return false;
+    if (ec) return INVALID_HANDLE_VALUE;
+
+    std::vector<HANDLE> directories;
+    const auto parent_components = absolute.parent_path().relative_path();
+    directories.reserve(static_cast<std::size_t>(std::distance(parent_components.begin(), parent_components.end())) + 1);
+    const auto close_directories = [&] {
+        for (const HANDLE directory : directories) ::CloseHandle(directory);
+        directories.clear();
+    };
+
     auto current = absolute.root_path();
-    for (const auto& component : absolute.relative_path()) {
+    HANDLE root = ::CreateFileW(current.c_str(), FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                nullptr);
+    if (root == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+    directories.push_back(root);
+
+    for (const auto& component : parent_components) {
         if (component == "." || component.empty()) continue;
-        if (component == "..") { current = current.parent_path(); continue; }
+        if (component == "..") {
+            current = current.parent_path();
+            if (directories.size() > 1) {
+                ::CloseHandle(directories.back());
+                directories.pop_back();
+            }
+            continue;
+        }
+
         current /= component;
         HANDLE directory = ::CreateFileW(current.c_str(), FILE_READ_ATTRIBUTES,
-                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE,
                                          nullptr, OPEN_EXISTING,
                                          FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
                                          nullptr);
-        if (directory == INVALID_HANDLE_VALUE) return false;
+        if (directory == INVALID_HANDLE_VALUE) {
+            close_directories();
+            return INVALID_HANDLE_VALUE;
+        }
         FILE_ATTRIBUTE_TAG_INFO attributes{};
         const bool valid =
             ::GetFileInformationByHandleEx(directory, FileAttributeTagInfo, &attributes, sizeof(attributes)) &&
             ::GetFileType(directory) == FILE_TYPE_DISK &&
             (attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
             (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
-        ::CloseHandle(directory);
-        if (!valid) return false;
+        if (!valid) {
+            ::CloseHandle(directory);
+            close_directories();
+            return INVALID_HANDLE_VALUE;
+        }
+        directories.push_back(directory);
     }
-    return true;
+
+    // Keep every validated ancestor open without FILE_SHARE_DELETE until the
+    // final file handle is acquired, preventing concurrent parent renames
+    // from redirecting this path-based open between validation and use.
+    HANDLE file = ::CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    close_directories();
+    return file;
 }
 #else
 int open_directory_without_symlinks(const std::filesystem::path& input) {
@@ -186,12 +226,7 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
 #else
     const std::filesystem::path native_path(path);
     const auto parent_path = native_path.parent_path().empty() ? std::filesystem::path(L".") : native_path.parent_path();
-    if (!parent_path_has_no_reparse_points(parent_path)) {
-        if (error) *error = "cannot read secret file '" + path + "'";
-        return std::nullopt;
-    }
-    HANDLE file = ::CreateFileW(native_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    HANDLE file = open_secret_file_without_reparse_parents(native_path);
     if (file == INVALID_HANDLE_VALUE) {
         if (error) *error = "cannot read secret file '" + path + "'";
         return std::nullopt;
