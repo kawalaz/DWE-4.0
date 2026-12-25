@@ -3584,3 +3584,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI #1594 exposed that the empty-name guard compared against a multi-character escaped literal (`'\\0'`) instead of the NUL character (`'\0'`). As a result, the empty string was not rejected on Windows or Linux.
 - Corrected the comparison to use the actual NUL character literal. The existing null-name and empty-name regressions now exercise the intended contract.
 - The failing exact-SHA CI was caused by this production-code typo; no test was weakened or removed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject invalid environment variable names containing equals (2026-12-25)
+- `secret_from_environment` now rejects names containing `=` before calling the C runtime. Such names cannot identify a valid environment entry and may trigger platform-specific invalid-parameter behavior.
+- Added a regression proving an equals-containing name is rejected with a diagnostic; null/empty-name checks and the unset-valid-name behavior remain intact.
+- Updated the public API comment. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

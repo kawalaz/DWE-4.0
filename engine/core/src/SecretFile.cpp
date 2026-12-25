@@ -197,6 +197,12 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
 std::optional<std::vector<std::uint8_t>> secret_from_environment(const char* variable, std::size_t min_bytes, std::string* error) {
     if (error) error->clear();
     if (variable == nullptr || variable[0] == '\0') {
+    for (const char* character = variable; *character != '\0'; ++character) {
+        if (*character == '=') {
+            if (error) *error = "environment variable name contains '='";
+            return std::nullopt;
+        }
+    }
         if (error) *error = "environment variable name is empty";
         return std::nullopt;
     }
