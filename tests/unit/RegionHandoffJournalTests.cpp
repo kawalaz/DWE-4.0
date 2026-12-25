@@ -2200,6 +2200,35 @@ int main(){
   check(manifest_store.publish(invalid_manifest,manifest_lock)==RegionHandoffJournalManifestStoreResult::InvalidManifest,
         "reject invalid manifest before filesystem publication");
  }
+#ifndef _WIN32
+ // Manifest publication and recovery must reject a detached pinned directory.
+ const auto unlinked_manifest_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-unlinked-manifests-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto unlinked_manifest_dir=unlinked_manifest_root/"store";
+ std::filesystem::create_directories(unlinked_manifest_dir);
+ {
+  FileRegionHandoffJournalManifestStore unlinked_manifest_store(unlinked_manifest_dir);
+  FileRegionHandoffJournalCoordinationLock unlinked_manifest_lock(unlinked_manifest_root/"journal.lock");
+  check(unlinked_manifest_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for unlinked manifest directory regression");
+  std::error_code remove_unlinked_manifest_error;
+  std::filesystem::remove(unlinked_manifest_dir,remove_unlinked_manifest_error);
+  check(!remove_unlinked_manifest_error,"unlink empty pinned manifest directory fixture");
+  check(unlinked_manifest_store.publish(manifest,unlinked_manifest_lock)==
+        RegionHandoffJournalManifestStoreResult::IoError,
+        "refuse manifest publication into unlinked parent directory");
+  std::vector<RegionHandoffJournalManifest> unlinked_manifest_candidates;
+  std::size_t unlinked_active_count=7;
+  check(unlinked_manifest_store.load_candidates_result(unlinked_manifest_candidates,&unlinked_active_count)==
+        FileRegionHandoffJournalLoadResult::IoError&&unlinked_manifest_candidates.empty()&&
+        unlinked_active_count==0,
+        "refuse manifest recovery from unlinked parent directory");
+ }
+ std::error_code unlinked_manifest_cleanup_error;
+ std::filesystem::remove_all(unlinked_manifest_root,unlinked_manifest_cleanup_error);
+ check(!unlinked_manifest_cleanup_error,"remove unlinked manifest directory fixture");
+#endif
+
  // A corrupt first active manifest can be repaired even when no previous
  // generation exists; absence of a fallback is not itself an I/O failure.
  const auto no_previous_directory=std::filesystem::temp_directory_path()/

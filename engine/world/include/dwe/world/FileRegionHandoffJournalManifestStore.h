@@ -65,6 +65,10 @@ public:
         const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
         if (!coordination_lock.owns_lock())
             return RegionHandoffJournalManifestStoreResult::LockNotHeld;
+#ifndef _WIN32
+        if (!directory_is_linked())
+            return RegionHandoffJournalManifestStoreResult::IoError;
+#endif
         auto encoded = RegionHandoffJournalManifestCodec::encode(manifest);
         if (!encoded) return RegionHandoffJournalManifestStoreResult::InvalidManifest;
 
@@ -143,6 +147,13 @@ public:
     FileRegionHandoffJournalLoadResult load_candidates_result(
         std::vector<RegionHandoffJournalManifest>& out,
         std::size_t* active_candidate_count = nullptr) const {
+#ifndef _WIN32
+        if (!directory_is_linked()) {
+            out.clear();
+            if (active_candidate_count) *active_candidate_count = 0;
+            return FileRegionHandoffJournalLoadResult::IoError;
+        }
+#endif
         std::lock_guard lock(mutex_);
         std::vector<RegionHandoffJournalManifest> candidates;
         std::size_t valid_active_candidates = 0;
@@ -181,6 +192,13 @@ public:
     }
 
 private:
+#ifndef _WIN32
+    bool directory_is_linked() const noexcept {
+        struct stat directory_info{};
+        return directory_fd_ >= 0 && ::fstat(directory_fd_, &directory_info) == 0 &&
+               S_ISDIR(directory_info.st_mode) && directory_info.st_nlink != 0;
+    }
+#endif
     enum class WriteResult : std::uint8_t { Durable, IoError, Indeterminate };
 
     std::filesystem::path active_path() const { return directory_ / "manifest.active.dwhm"; }

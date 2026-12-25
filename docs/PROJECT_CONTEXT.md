@@ -3473,3 +3473,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - POSIX coordination-lock ownership now requires the retained parent directory descriptor to still identify a linked directory. Both blocking and nonblocking acquisition return an I/O error after the parent is unlinked, and `owns_lock()` no longer reports a detached lock as valid.
 - Added a regression that unlinks the open lock file and its parent directory, then verifies ownership and both acquisition APIs reject the detached location.
 - Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject manifest operations on an unlinked POSIX directory (2026-12-25)
+- Manifest publication and candidate recovery now validate the pinned directory descriptor and report I/O failure when its directory has been unlinked.
+- Added a POSIX regression with the coordination lock held outside the removed store directory; publication is rejected and candidate output/count are reset on failed recovery.
+- Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
