@@ -50,6 +50,10 @@ std::optional<std::vector<std::uint8_t>> parse_secret(std::string text, std::siz
 
 std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& path, std::size_t min_bytes, std::string* error) {
     if (error) error->clear();
+    if (path.find('\0') != std::string::npos) {
+        if (error) *error = "secret file path contains an embedded null byte";
+        return std::nullopt;
+    }
     constexpr std::size_t max_line_bytes = 16 * 1024;
     std::string line;
     char buffer[512];

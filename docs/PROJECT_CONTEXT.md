@@ -3531,3 +3531,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `load_secret_file` now clears the caller-provided error string before attempting I/O, matching `secret_from_environment` and ensuring a successful load cannot leave an earlier failure message behind.
 - Added a regression that performs a successful load immediately after a rejected short secret and verifies the diagnostic is empty.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Reject embedded NUL bytes in secret-file paths (2026-12-25)
+- `load_secret_file` now rejects `std::string` paths containing an embedded NUL before passing them to OS path APIs, which would otherwise silently truncate the path and potentially open a different file than the caller specified.
+- Added a cross-platform regression using a valid secret-file path with an appended NUL and suffix; the loader must reject it rather than load the truncated prefix.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
