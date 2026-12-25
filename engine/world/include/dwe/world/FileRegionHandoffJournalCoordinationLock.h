@@ -94,6 +94,9 @@ public:
         const FileRegionHandoffJournalCoordinationLock&) = delete;
 
     FileRegionHandoffJournalLockResult try_lock_result() noexcept {
+#ifndef _WIN32
+        if (!parent_directory_is_linked()) return FileRegionHandoffJournalLockResult::IoError;
+#endif
         if (locked_) return FileRegionHandoffJournalLockResult::AlreadyOwned;
 #ifdef _WIN32
         OVERLAPPED overlap{};
@@ -116,6 +119,9 @@ public:
     }
 
     FileRegionHandoffJournalLockResult lock() noexcept {
+#ifndef _WIN32
+        if (!parent_directory_is_linked()) return FileRegionHandoffJournalLockResult::IoError;
+#endif
         if (locked_) return FileRegionHandoffJournalLockResult::AlreadyOwned;
 #ifdef _WIN32
         OVERLAPPED overlap{};
@@ -149,9 +155,22 @@ public:
         locked_ = false;
     }
 
-    bool owns_lock() const noexcept { return locked_; }
+    bool owns_lock() const noexcept {
+#ifndef _WIN32
+        return locked_ && parent_directory_is_linked();
+#else
+        return locked_;
+#endif
+    }
 
 private:
+#ifndef _WIN32
+    bool parent_directory_is_linked() const noexcept {
+        struct stat directory_info{};
+        return parent_fd_ >= 0 && ::fstat(parent_fd_, &directory_info) == 0 &&
+               S_ISDIR(directory_info.st_mode) && directory_info.st_nlink != 0;
+    }
+#endif
     std::filesystem::path file_;
 #ifdef _WIN32
     HANDLE handle_{INVALID_HANDLE_VALUE};

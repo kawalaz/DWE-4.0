@@ -217,6 +217,26 @@ int main(){
  check(!pinned_lock_cleanup_error,"remove renamed pinned lock directory");
  std::filesystem::remove_all(pinned_lock_root,pinned_lock_cleanup_error);
  check(!pinned_lock_cleanup_error,"remove replacement pinned lock directory");
+
+ // An open lock descriptor must not claim coordination after its parent is unlinked.
+ const auto unlinked_lock_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-unlinked-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  const auto unlinked_lock_path=unlinked_lock_root/"journal.lock";
+  FileRegionHandoffJournalCoordinationLock unlinked_parent_lock(unlinked_lock_path);
+  std::error_code remove_lock_file_error;
+  std::filesystem::remove(unlinked_lock_path,remove_lock_file_error);
+  check(!remove_lock_file_error,"unlink open coordination lock file fixture");
+  std::error_code remove_lock_parent_error;
+  std::filesystem::remove(unlinked_lock_root,remove_lock_parent_error);
+  check(!remove_lock_parent_error,"unlink pinned coordination lock parent fixture");
+  check(!unlinked_parent_lock.owns_lock(),
+        "unlinked coordination lock parent is not reported as owned");
+  check(unlinked_parent_lock.try_lock_result()==FileRegionHandoffJournalLockResult::IoError,
+        "refuse try-lock through unlinked coordination lock parent");
+  check(unlinked_parent_lock.lock()==FileRegionHandoffJournalLockResult::IoError,
+        "refuse blocking lock through unlinked coordination lock parent");
+ }
 #endif
  // The coordination lock itself must never follow a symlink/reparse point.
  const auto lock_target=journal_link_root/"lock-target";

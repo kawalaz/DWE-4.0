@@ -3467,3 +3467,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This prevents a write into an unreachable directory from being reported as durable and prevents recovery from misreporting an unlinked journal as an empty history.
 - Added a POSIX regression that acquires the required coordination lock, removes the empty directory after store construction, and verifies append/read rejection.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject coordination locks whose pinned parent directory is unlinked (2026-12-25)
+- POSIX coordination-lock ownership now requires the retained parent directory descriptor to still identify a linked directory. Both blocking and nonblocking acquisition return an I/O error after the parent is unlinked, and `owns_lock()` no longer reports a detached lock as valid.
+- Added a regression that unlinks the open lock file and its parent directory, then verifies ownership and both acquisition APIs reject the detached location.
+- Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
