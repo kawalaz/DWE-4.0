@@ -37,6 +37,11 @@ public:
         auto parent = file_.parent_path();
         if (parent.empty()) parent = std::filesystem::current_path();
         file_store_path_detail::ensure_directory_tree_without_symlinks(parent);
+#ifndef _WIN32
+        parent_fd_ = file_store_path_detail::open_directory_without_symlinks(parent);
+        if (parent_fd_ < 0)
+            throw std::runtime_error("cannot securely open handoff coordination lock directory");
+#endif
 #ifdef _WIN32
         handle_ = CreateFileW(file_.c_str(), GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
@@ -55,7 +60,8 @@ public:
             throw std::runtime_error("handoff coordination lock must be a regular file");
         }
 #else
-        fd_ = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        fd_ = ::openat(parent_fd_, file_.filename().c_str(),
+                       O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
         if (fd_ < 0)
             throw std::runtime_error("cannot open handoff coordination lock");
         struct stat opened{};
@@ -73,6 +79,7 @@ public:
         if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
 #else
         if (fd_ >= 0) ::close(fd_);
+        if (parent_fd_ >= 0) ::close(parent_fd_);
 #endif
     }
 
@@ -145,6 +152,7 @@ private:
     HANDLE handle_{INVALID_HANDLE_VALUE};
     OVERLAPPED overlap_{};
 #else
+    int parent_fd_{-1};
     int fd_{-1};
 #endif
     bool locked_{false};

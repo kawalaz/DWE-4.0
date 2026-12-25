@@ -3400,3 +3400,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression that renames the configured segment directory and creates a replacement at its original path; publish and load remain bound to the original directory.
 - Windows operations remain path-based; this change does not claim that every hostile concurrent filesystem race is eliminated.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Pin coordination lock access to its parent directory (2026-12-25)
+- POSIX coordination-lock construction now opens and retains the parent directory through the no-follow directory traversal helper, then creates/opens the lock file with openat and O_NOFOLLOW relative to that pinned descriptor.
+- The lock remains bound to the originally opened parent if its pathname is renamed and replaced. A POSIX regression verifies that the pinned lock and a lock opened through the replacement path are independent and can both be acquired.
+- Windows continues to use its existing CreateFileW handle validation; this change does not claim full Windows handle-relative hardening or eliminate all hostile filesystem races.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

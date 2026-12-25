@@ -161,6 +161,31 @@ int main(){
  std::filesystem::remove_all(pinned_root,pinned_cleanup_error);
  check(!pinned_cleanup_error,"remove pinned journal parent fixture");
 #endif
+#ifndef _WIN32
+ // The lock file is opened relative to its pinned parent directory. Renaming
+ // that parent after construction must not redirect the lock to a replacement.
+ const auto pinned_lock_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-pinned-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto moved_lock_root=pinned_lock_root.string()+"-moved";
+ {
+  FileRegionHandoffJournalCoordinationLock pinned_directory_lock(pinned_lock_root/"journal.lock");
+  std::filesystem::rename(pinned_lock_root,moved_lock_root);
+  std::filesystem::create_directories(pinned_lock_root);
+  check(pinned_directory_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock through pinned parent after path replacement");
+  FileRegionHandoffJournalCoordinationLock replacement_directory_lock(pinned_lock_root/"journal.lock");
+  check(replacement_directory_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "replacement path has an independent coordination lock");
+  check(std::filesystem::exists(moved_lock_root/"journal.lock")&&
+        !std::filesystem::exists(pinned_lock_root/"journal.lock") == false,
+        "pinned and replacement lock paths are distinct");
+ }
+ std::error_code pinned_lock_cleanup_error;
+ std::filesystem::remove_all(moved_lock_root,pinned_lock_cleanup_error);
+ check(!pinned_lock_cleanup_error,"remove renamed pinned lock directory");
+ std::filesystem::remove_all(pinned_lock_root,pinned_lock_cleanup_error);
+ check(!pinned_lock_cleanup_error,"remove replacement pinned lock directory");
+#endif
  // The coordination lock itself must never follow a symlink/reparse point.
  const auto lock_target=journal_link_root/"lock-target";
  const auto lock_link=journal_link_root/"lock-linked";
