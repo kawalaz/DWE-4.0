@@ -3497,3 +3497,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - POSIX secret loading now opens with O_NOFOLLOW and validates regular-file type and restrictive permissions using fstat on the opened descriptor, removing the stat/open race.
 - Reads only the first line with a fixed size bound; Windows loading behavior is unchanged.
 - Added a POSIX regression proving an owner-only target cannot be loaded through a symlink. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Bound POSIX secret-file line length (2026-12-25)
+- Added a regression proving the POSIX secret loader rejects a first line larger than its 16 KiB input bound instead of allocating without limit.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
