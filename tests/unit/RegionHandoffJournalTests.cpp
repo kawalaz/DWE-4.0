@@ -166,7 +166,7 @@ int main(){
  // that parent after construction must not redirect the lock to a replacement.
  const auto pinned_lock_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-pinned-lock-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
- const auto moved_lock_root=pinned_lock_root.string()+"-moved";
+ const auto moved_lock_root=std::filesystem::path(pinned_lock_root.string()+"-moved");
  {
   FileRegionHandoffJournalCoordinationLock pinned_directory_lock(pinned_lock_root/"journal.lock");
   std::filesystem::rename(pinned_lock_root,moved_lock_root);
