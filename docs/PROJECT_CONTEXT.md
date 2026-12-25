@@ -1,3 +1,7 @@
+### Reject secret-file paths with non-directory parent components (2026-12-26)
+- Added a cross-platform regression that places a valid secret file at an intermediate path component, then attempts to load a child beneath it. The loader must fail closed rather than treating a regular file as a directory.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Hold Windows secret parent handles through final file open (2026-12-25)
 - Reworked Windows secret-file opening so each validated parent directory handle remains open until the final file handle is acquired. Ancestor handles omit `FILE_SHARE_DELETE`, preventing a concurrent rename/replacement of an already-validated directory during the path-based final open.
 - The final file is still opened with `FILE_FLAG_OPEN_REPARSE_POINT` and validated from its own handle. This narrows the parent-path TOCTOU window but is not a fully handle-relative traversal; Windows native handle-relative opening remains a possible future hardening step.

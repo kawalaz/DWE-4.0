@@ -282,6 +282,9 @@ int main() {
         check(!load_secret_file(write("empty", ""), 16, &err), "an empty file is refused");
         check(!load_secret_file((dir / "missing").string(), 16, &err) && err.find("cannot read") != std::string::npos, "a missing file is reported");
         check(!load_secret_file(dir.string(), 16, &err), "a directory is refused");
+        const std::string regular_file_parent = write("secret_parent_file", good_hex);
+        check(!load_secret_file((fs::path(regular_file_parent) / "child").string(), 16, &err),
+              "a secret file path beneath a regular-file parent component is refused");
         const std::string oversized_line(16 * 1024 + 1, 'a');
         check(!load_secret_file(write("oversized", oversized_line + "\n" + good_hex), 16, &err) &&
                   err.find("cannot read") != std::string::npos,
