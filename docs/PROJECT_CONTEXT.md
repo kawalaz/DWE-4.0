@@ -3438,3 +3438,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a positive regression alongside the ancestor-symlink rejection case: a real child directory followed by `..` must still be accepted by `open_directory_without_symlinks` and resolve to the original parent directory (verified by device/inode).
 - This guards against a future overcorrection that rejects every parent component instead of rejecting symlinks before traversal.
 - Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover valid Windows parent traversal in store paths (2026-12-25)
+- Added a Windows regression proving a snapshot store can be constructed through a real `child/..` path while the adjacent ancestor-reparse test still rejects `link/..`.
+- This distinguishes safe parent traversal from traversal through a reparse point on Windows.
+- Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

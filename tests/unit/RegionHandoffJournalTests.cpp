@@ -520,6 +520,16 @@ int main(){
   check(journal_rejected,"reject journal store ancestor reparse point");
   check(coordination_lock_rejected,"reject coordination lock ancestor reparse point");
   check(traversal_rejected,"reject reparse point before parent traversal in store path");
+  // A real directory followed by `..` is valid and must not be rejected as a reparse point.
+  const auto ordinary_parent_child=ancestor_target/"child";
+  std::filesystem::create_directories(ordinary_parent_child);
+  bool ordinary_parent_accepted=false;
+  try {
+   FileRegionStateSnapshotStore store(ordinary_parent_child/".."/"snapshots");
+   ordinary_parent_accepted=true;
+  } catch(const std::exception&) {}
+  check(ordinary_parent_accepted,
+        "allow ordinary parent traversal in Windows store path");
  }
  std::error_code ancestor_link_cleanup_error;
  std::filesystem::remove_all(ancestor_link_root,ancestor_link_cleanup_error);
