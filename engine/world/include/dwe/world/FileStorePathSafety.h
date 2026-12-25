@@ -15,7 +15,9 @@ inline void reject_symlink_components(const std::filesystem::path& input) {
     // Do not lexically normalize before checking: a symlink followed by ".."
     // is resolved by the filesystem before the parent traversal, so early
     // normalization could erase the symlink component from the inspected path.
-    const auto absolute = std::filesystem::absolute(input);
+    // std::filesystem::absolute may lexically collapse `link/..` on Windows.
+    // Preserve the caller's components so the link is inspected before `..`.
+    const auto absolute = input.is_absolute() ? input : std::filesystem::current_path() / input;
     auto current = absolute.root_path();
     for (const auto& component : absolute.relative_path()) {
         if (component == ".") continue;
