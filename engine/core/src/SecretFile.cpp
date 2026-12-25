@@ -48,6 +48,16 @@ HANDLE open_secret_file_without_reparse_parents(const std::filesystem::path& inp
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
                                 nullptr);
     if (root == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+    FILE_ATTRIBUTE_TAG_INFO root_attributes{};
+    const bool valid_root =
+        ::GetFileInformationByHandleEx(root, FileAttributeTagInfo, &root_attributes, sizeof(root_attributes)) &&
+        ::GetFileType(root) == FILE_TYPE_DISK &&
+        (root_attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+        (root_attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    if (!valid_root) {
+        ::CloseHandle(root);
+        return INVALID_HANDLE_VALUE;
+    }
     directories.push_back(root);
 
     for (const auto& component : parent_components) {

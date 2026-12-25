@@ -3615,3 +3615,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended secret-file regression coverage so the immediate parent is a real directory while an ancestor component is a directory reparse point.
 - This exercises the full parent-component walk rather than only a reparse point used as the direct parent. It is test-only and does not close the pathname TOCTOU gap between validation and final-file open.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate the Windows secret-path root handle (2026-12-25)
+- The Windows secret-file parent walk now validates the opened filesystem root handle as disk-backed, directory, and non-reparse before using it as the traversal anchor.
+- This makes root validation consistent with the checks already applied to subsequent parent components and fails closed if the root handle does not identify an ordinary directory.
+- Parent handles remain held until the final path-based file open, reducing but not eliminating pathname TOCTOU exposure; this is not full handle-relative traversal.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
