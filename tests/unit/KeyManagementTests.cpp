@@ -264,7 +264,7 @@ int main() {
         check(!load_secret_file((dir / "missing").string(), 16, &err) && err.find("cannot read") != std::string::npos, "a missing file is reported");
         check(!load_secret_file(dir.string(), 16, &err), "a directory is refused");
         const std::string oversized_line(16 * 1024 + 1, 'a');
-        check(!load_secret_file(write("oversized", oversized_line + "\\n" + good_hex), 16, &err) &&
+        check(!load_secret_file(write("oversized", oversized_line + "\n" + good_hex), 16, &err) &&
                   err.find("cannot read") != std::string::npos,
               "a secret file with an oversized first line is refused");
 #ifndef _WIN32
