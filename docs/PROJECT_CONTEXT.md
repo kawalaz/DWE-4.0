@@ -1,3 +1,8 @@
+### Test POSIX no-follow directory traversal across symlink and parent components (2026-12-25)
+- Added direct regression coverage for `open_directory_without_symlinks`: a path that encounters an ancestor directory symlink before a subsequent `..` component must fail to open.
+- The existing store-constructor regression exercises the higher-level validator; this new assertion independently covers the descriptor-relative `openat(O_NOFOLLOW)` walker itself.
+- Test-only change. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Preserve parent traversal components in POSIX directory-handle traversal (2026-12-25)
 - Updated the POSIX no-follow directory walker to build relative paths from the current directory without calling `std::filesystem::absolute`, preserving caller-supplied components such as a symlink followed by `..` until each component is opened with `openat(O_NOFOLLOW)`.
 - This aligns handle-relative traversal with the constructor-time path validator and prevents path conversion from hiding a component before the no-follow walk. It remains defense-in-depth and does not claim to eliminate all concurrent filesystem races.

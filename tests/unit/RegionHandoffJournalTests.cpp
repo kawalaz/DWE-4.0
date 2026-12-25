@@ -7,6 +7,7 @@
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
+#include "dwe/world/FileStorePathSafety.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 using namespace dwe::world;
 class MemoryStore final:public IRegionHandoffJournalStore{
@@ -378,6 +380,12 @@ int main(){
   try { FileRegionStateSnapshotStore store(ancestor_link/".."/"snapshots"); }
   catch(const std::exception&) { traversal_rejected=true; }
   check(traversal_rejected,"reject symlink before parent traversal in store path");
+  const int traversal_directory_fd =
+      file_store_path_detail::open_directory_without_symlinks(ancestor_link/".."/"real-parent");
+  const bool traversal_handle_rejected = traversal_directory_fd < 0;
+  if (traversal_directory_fd >= 0) ::close(traversal_directory_fd);
+  check(traversal_handle_rejected,
+        "reject symlink before parent traversal in no-follow directory walker");
   check(checkpoint_rejected,"reject checkpoint store ancestor symlink");
   check(segment_rejected,"reject log segment store ancestor symlink");
   check(manifest_rejected,"reject manifest store ancestor symlink");
