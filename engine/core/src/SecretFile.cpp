@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <iterator>
 
 #ifdef _WIN32
@@ -14,7 +15,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <filesystem>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -26,6 +26,31 @@
 namespace dwe::core {
 
 namespace {
+#ifndef _WIN32
+int open_directory_without_symlinks(const std::filesystem::path& input) {
+    if (input.empty()) { errno = EINVAL; return -1; }
+    std::error_code ec;
+    const auto absolute = std::filesystem::absolute(input, ec);
+    if (ec) { errno = ec.value(); return -1; }
+    int current_fd = ::open(absolute.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (current_fd < 0) return -1;
+    for (const auto& component : absolute.relative_path()) {
+        if (component == ".") continue;
+        const int next_fd = ::openat(current_fd, component.c_str(),
+                                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (next_fd < 0) {
+            const int saved_errno = errno;
+            ::close(current_fd);
+            errno = saved_errno;
+            return -1;
+        }
+        ::close(current_fd);
+        current_fd = next_fd;
+    }
+    return current_fd;
+}
+#endif
+
 std::string trimmed(const std::string& text) {
     std::size_t begin = 0, end = text.size();
     while (begin < end && std::isspace(static_cast<unsigned char>(text[begin]))) ++begin;
@@ -91,7 +116,18 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
     char buffer[512];
     bool ok = true, complete = false;
 #ifndef _WIN32
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const std::filesystem::path native_path(path);
+    const auto parent_path = native_path.parent_path().empty() ? std::filesystem::path(".") : native_path.parent_path();
+    const auto file_name = native_path.filename().empty() ? std::filesystem::path(".") : native_path.filename();
+    const int directory_fd = open_directory_without_symlinks(parent_path);
+    if (directory_fd < 0) {
+        if (error) *error = "cannot read secret file '" + path + "'";
+        return std::nullopt;
+    }
+    const int fd = ::openat(directory_fd, file_name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int open_errno = errno;
+    ::close(directory_fd);
+    errno = open_errno;
     if (fd < 0) {
         if (error) *error = "cannot read secret file '" + path + "'";
         return std::nullopt;

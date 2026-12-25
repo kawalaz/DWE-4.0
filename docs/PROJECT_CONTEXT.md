@@ -3565,3 +3565,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The first regression attempted to parse an unset environment variable, which correctly returns `nullopt` without error and therefore never reaches secret-length validation.
 - Moved the extreme-minimum assertion after setting a valid environment secret, so it exercises the intended parser validation rather than the documented unset-variable behavior.
 - Exact-SHA CI for the initial test exposed this fixture mistake on Linux, Windows and ASan; no production defect was indicated.
+
+
+### Reject symlinked parent directories for POSIX secret files (2026-12-25)
+- POSIX secret-file loading now walks and pins the parent directory path one component at a time with openat, O_DIRECTORY, and O_NOFOLLOW, then opens the final filename relative to that descriptor. A symlink in any parent component can no longer redirect secret loading.
+- Added a regression proving that an otherwise valid owner-only secret cannot be loaded through a symlinked parent directory. Final-component symlink rejection remains enforced on the opened file descriptor.
+- Windows secret-file loading remains based on its existing CreateFileW reparse-point validation; this change does not claim Windows handle-relative traversal or eliminate all pathname races there.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

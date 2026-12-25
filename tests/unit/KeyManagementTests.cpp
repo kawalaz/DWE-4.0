@@ -300,6 +300,13 @@ int main() {
         if (!symlink_error)
             check(!load_secret_file(symlink_file, 16, &err),
                   "a symlink secret file is refused even when its target is owner-only");
+        const std::string symlink_directory = (dir / "secret_directory_symlink").string();
+        std::error_code directory_symlink_error;
+        fs::create_directory_symlink(dir, symlink_directory, directory_symlink_error);
+        check(!directory_symlink_error, "create secret-file parent-directory symlink fixture");
+        if (!directory_symlink_error)
+            check(!load_secret_file((fs::path(symlink_directory) / "owner_only").string(), 16, &err),
+                  "a secret file beneath a symlinked parent directory is refused");
         const std::string fifo_file = (dir / "secret_fifo").string();
         const int fifo_result = ::mkfifo(fifo_file.c_str(), 0600);
         check(fifo_result == 0, "create secret-file FIFO fixture");
