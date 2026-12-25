@@ -171,6 +171,9 @@ int main(){
  std::filesystem::create_directories(unlinked_journal_dir);
  {
   FileRegionHandoffJournalStore unlinked_store(unlinked_journal_dir/"journal.log");
+  FileRegionHandoffJournalCoordinationLock unlinked_lock(unlinked_journal_root/"journal.lock");
+  check(unlinked_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire coordination lock for unlinked journal parent regression");
   std::error_code remove_parent_error;
   std::filesystem::remove(unlinked_journal_dir,remove_parent_error);
   check(!remove_parent_error,"unlink empty pinned journal parent fixture");
@@ -180,7 +183,7 @@ int main(){
   const auto unlinked_bytes=RegionHandoffJournalCodec::encode(unlinked_record);
   check(unlinked_bytes.has_value(),"encode unlinked journal parent fixture record");
   if(unlinked_bytes)
-   check(unlinked_store.append_and_flush(*unlinked_bytes)==RegionHandoffJournalAppendResult::NotWritten,
+   check(unlinked_store.append_and_flush(*unlinked_bytes,&unlinked_lock)==RegionHandoffJournalAppendResult::NotWritten,
          "refuse append into unlinked journal parent");
   std::vector<std::vector<std::uint8_t>> unlinked_records;
   check(!unlinked_store.read_all(unlinked_records),
