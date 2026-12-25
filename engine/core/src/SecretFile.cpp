@@ -35,6 +35,11 @@ std::string trimmed(const std::string& text) {
 
 std::optional<std::vector<std::uint8_t>> parse_secret(std::string text, std::size_t min_bytes, const std::string& origin,
                                                       std::string* error) {
+    if (min_bytes > 4096) {
+        secure_zero(text.data(), text.size());
+        if (error) *error = origin + " minimum secret length exceeds the 4096-byte maximum";
+        return std::nullopt;
+    }
     std::string cleaned = trimmed(text);
     secure_zero(text.data(), text.size());
     const bool contains_null = cleaned.find('\0') != std::string::npos;

@@ -3553,3 +3553,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The secret-file/environment parser no longer calls the generic C-string `parse_hex` helper, which made an additional internal string copy that was not zeroized.
 - Secret hex decoding is now performed directly from the trimmed buffer; malformed partial output is securely cleared, and the trimmed input is cleared before returning. Existing length, hex syntax, and embedded-NUL checks are preserved.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject impossible secret minimum lengths (2026-12-25)
+- Secret parsing now rejects requested minimum lengths above the 4096-byte maximum before constructing the usual diagnostic. This avoids overflow in the byte-to-hex-digit diagnostic calculation for extreme `size_t` values.
+- Added file and environment regressions using `std::numeric_limits<std::size_t>::max()`; both require a clear maximum-length error.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

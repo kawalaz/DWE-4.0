@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <limits>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -259,7 +260,14 @@ int main() {
         };
         const std::string good_hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         std::string err;
+        const auto impossible_minimum = std::numeric_limits<std::size_t>::max();
+        check(!secret_from_environment("DWE_TEST_SECRET", impossible_minimum, &err) &&
+                  err.find("4096-byte maximum") != std::string::npos,
+              "an impossible environment-secret minimum is rejected without diagnostic overflow");
         auto ok = load_secret_file(write("good", good_hex + "\n"), 16, &err);
+        check(!load_secret_file(write("too_large_minimum", good_hex), impossible_minimum, &err) &&
+                  err.find("4096-byte maximum") != std::string::npos,
+              "an impossible file-secret minimum is rejected without diagnostic overflow");
         const std::string good_path = write("nul_path", good_hex);
         const std::string nul_path = good_path + static_cast<char>(0) + "ignored";
         check(!load_secret_file(nul_path, 16, &err) && err.find("null byte") != std::string::npos,
