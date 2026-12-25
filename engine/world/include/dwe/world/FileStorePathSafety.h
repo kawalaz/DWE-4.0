@@ -38,7 +38,8 @@ inline void reject_symlink_components(const std::filesystem::path& input) {
 // Pin a directory by walking from the filesystem root without following links.
 inline int open_directory_without_symlinks(const std::filesystem::path& input) {
     if (input.empty()) { errno = EINVAL; return -1; }
-    const auto absolute = std::filesystem::absolute(input);
+    // Keep `..` components intact so each preceding component is opened and checked first.
+    const auto absolute = input.is_absolute() ? input : std::filesystem::current_path() / input;
     int current_fd = ::open(absolute.root_path().c_str(),
                             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (current_fd < 0) return -1;

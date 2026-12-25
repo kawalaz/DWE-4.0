@@ -1,3 +1,8 @@
+### Preserve parent traversal components in POSIX directory-handle traversal (2026-12-25)
+- Updated the POSIX no-follow directory walker to build relative paths from the current directory without calling `std::filesystem::absolute`, preserving caller-supplied components such as a symlink followed by `..` until each component is opened with `openat(O_NOFOLLOW)`.
+- This aligns handle-relative traversal with the constructor-time path validator and prevents path conversion from hiding a component before the no-follow walk. It remains defense-in-depth and does not claim to eliminate all concurrent filesystem races.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Pin checkpoint generation operations to directory handles (2026-12-24)
 - On POSIX, the checkpoint store now opens and pins its configured directory without following symlinks. Temporary creation, immutable publication (linkat), cleanup (unlinkat), reads (openat), and directory fsync are all relative to that descriptor.
 - POSIX checkpoint reads now validate file type and size from the opened descriptor rather than performing path-based metadata checks before opening.
