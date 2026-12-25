@@ -37,8 +37,13 @@ std::optional<std::vector<std::uint8_t>> parse_secret(std::string text, std::siz
                                                       std::string* error) {
     std::string cleaned = trimmed(text);
     secure_zero(text.data(), text.size());
-    const auto bytes = parse_hex(cleaned.c_str(), min_bytes, 4096);
+    const bool contains_null = cleaned.find('\0') != std::string::npos;
+    const auto bytes = contains_null ? std::nullopt : parse_hex(cleaned.c_str(), min_bytes, 4096);
     secure_zero(cleaned.data(), cleaned.size());
+    if (contains_null) {
+        if (error) *error = origin + " contains an embedded null byte";
+        return std::nullopt;
+    }
     if (!bytes) {
         if (error) *error = origin + " must contain a hexadecimal secret of at least " + std::to_string(min_bytes) + " bytes (" +
                             std::to_string(min_bytes * 2) + " hex digits)";

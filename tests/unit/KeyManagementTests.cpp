@@ -264,6 +264,10 @@ int main() {
         const std::string nul_path = good_path + static_cast<char>(0) + "ignored";
         check(!load_secret_file(nul_path, 16, &err) && err.find("null byte") != std::string::npos,
               "a secret-file path with an embedded null byte is refused");
+        const std::string nul_content = good_hex + std::string(1, '\0') + "ignored";
+        check(!load_secret_file(write("nul_content", nul_content), 16, &err) &&
+                  err.find("null byte") != std::string::npos,
+              "a secret file with an embedded null byte is refused rather than truncated");
         check(ok && ok->size() == 32 && (*ok)[0] == 0x00 && (*ok)[31] == 0xff, "a hex secret with a trailing newline loads");
         check(load_secret_file(write("crlf", "  " + good_hex + "\r\n"), 16, &err).has_value(), "surrounding whitespace and CRLF are ignored");
         check(!load_secret_file(write("short", "0011223344"), 16, &err) && !err.empty(), "a secret shorter than the minimum is refused");

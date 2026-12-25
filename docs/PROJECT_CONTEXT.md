@@ -3541,3 +3541,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added POSIX regression coverage that creates a FIFO at the configured secret-file path and verifies the loader rejects it as non-regular.
 - The test exercises the existing nonblocking open plus descriptor-type validation, guarding against a server startup hang when a secret path is accidentally configured as a pipe.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject embedded NUL bytes in secret contents (2026-12-25)
+- Secret parsing now rejects embedded NUL bytes after trimming and before calling the C-string-based hexadecimal parser. This prevents a binary file line from being silently truncated at NUL and accepted as a valid shorter secret.
+- The original input and trimmed copy are securely zeroized on this rejection path, and a regression verifies valid hexadecimal text followed by NUL and a suffix is rejected.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
