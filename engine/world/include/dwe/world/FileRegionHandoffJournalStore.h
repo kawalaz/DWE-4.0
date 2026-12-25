@@ -71,6 +71,10 @@ public:
         if (record.size() != region_handoff_journal_detail::encoded_bytes)
             return RegionHandoffJournalAppendResult::NotWritten;
         std::lock_guard lock(mutex_);
+#ifndef _WIN32
+        if (!parent_directory_is_linked())
+            return RegionHandoffJournalAppendResult::NotWritten;
+#endif
 #ifdef _WIN32
         HANDLE file = CreateFileW(file_.c_str(), FILE_APPEND_DATA | GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
@@ -152,6 +156,9 @@ public:
     bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
         std::lock_guard lock(mutex_);
         out.clear();
+#ifndef _WIN32
+        if (!parent_directory_is_linked()) return false;
+#endif
 #ifdef _WIN32
         HANDLE file = CreateFileW(file_.c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
@@ -223,6 +230,14 @@ public:
     }
 
 private:
+#ifndef _WIN32
+    bool parent_directory_is_linked() const noexcept {
+        struct stat directory_info{};
+        return parent_fd_ >= 0 && ::fstat(parent_fd_, &directory_info) == 0 &&
+               S_ISDIR(directory_info.st_mode) && directory_info.st_nlink != 0;
+    }
+#endif
+
     static void split_records(const std::vector<std::uint8_t>& bytes,
                               std::vector<std::vector<std::uint8_t>>& out) {
         constexpr auto record_bytes = region_handoff_journal_detail::encoded_bytes;

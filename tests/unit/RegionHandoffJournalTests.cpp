@@ -164,6 +164,33 @@ int main(){
  check(!pinned_cleanup_error,"remove pinned journal parent fixture");
 #endif
 #ifndef _WIN32
+ // An unlinked pinned parent cannot safely accept writes or appear as an empty journal.
+ const auto unlinked_journal_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-unlinked-journal-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto unlinked_journal_dir=unlinked_journal_root/"store";
+ std::filesystem::create_directories(unlinked_journal_dir);
+ {
+  FileRegionHandoffJournalStore unlinked_store(unlinked_journal_dir/"journal.log");
+  std::error_code remove_parent_error;
+  std::filesystem::remove(unlinked_journal_dir,remove_parent_error);
+  check(!remove_parent_error,"unlink empty pinned journal parent fixture");
+  RegionHandoffJournalRecord unlinked_record;
+  unlinked_record.sequence=1;unlinked_record.transfer_id=9005;unlinked_record.region={7};
+  unlinked_record.source={10};unlinked_record.target={20};unlinked_record.source_epoch=12;
+  const auto unlinked_bytes=RegionHandoffJournalCodec::encode(unlinked_record);
+  check(unlinked_bytes.has_value(),"encode unlinked journal parent fixture record");
+  if(unlinked_bytes)
+   check(unlinked_store.append_and_flush(*unlinked_bytes)==RegionHandoffJournalAppendResult::NotWritten,
+         "refuse append into unlinked journal parent");
+  std::vector<std::vector<std::uint8_t>> unlinked_records;
+  check(!unlinked_store.read_all(unlinked_records),
+        "refuse journal read from unlinked parent instead of reporting empty history");
+ }
+ std::error_code unlinked_journal_cleanup_error;
+ std::filesystem::remove_all(unlinked_journal_root,unlinked_journal_cleanup_error);
+ check(!unlinked_journal_cleanup_error,"remove unlinked journal parent fixture");
+#endif
+#ifndef _WIN32
  // The lock file is opened relative to its pinned parent directory. Renaming
  // that parent after construction must not redirect the lock to a replacement.
  const auto pinned_lock_root=std::filesystem::temp_directory_path()/

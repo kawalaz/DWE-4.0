@@ -3456,3 +3456,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Each constructor now has an independent assertion, so a regression in one store cannot be masked by another store's rejection.
 - This verifies constructor-time path validation only; Windows operations remain path-based and still require separate handle-relative hardening.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Reject operations on an unlinked POSIX journal parent (2026-12-25)
+- The append-only journal now checks its pinned parent descriptor before reads and appends and refuses operations if the directory has been unlinked.
+- This prevents a write into an unreachable directory from being reported as durable and prevents recovery from misreporting an unlinked journal as an empty history.
+- Added a POSIX regression that removes the empty directory after store construction and verifies append/read rejection.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
