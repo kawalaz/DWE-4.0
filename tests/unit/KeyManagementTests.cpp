@@ -329,6 +329,17 @@ int main() {
         if (!directory_symlink_error)
             check(!load_secret_file((fs::path(symlink_directory) / "symlink_target").string(), 16, &err),
                   "a Windows secret file beneath a reparse-point parent directory is refused");
+        const fs::path nested_parent = dir / "secret_real_parent";
+        std::error_code nested_directory_error;
+        fs::create_directory(nested_parent, nested_directory_error);
+        check(!nested_directory_error, "create real nested parent for Windows ancestor-reparse fixture");
+        if (!nested_directory_error) {
+            const fs::path nested_target = nested_parent / "nested_target";
+            std::ofstream(nested_target, std::ios::binary) << good_hex;
+            check(!directory_symlink_error &&
+                      !load_secret_file((fs::path(symlink_directory) / nested_parent.filename() / nested_target.filename()).string(), 16, &err),
+                  "a Windows secret file is refused when a reparse point is above its real immediate parent");
+        }
 #endif
         // environment
         auto set_env = [](const char* name, const char* value) {

@@ -3604,3 +3604,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Reparse points and non-directory components are rejected based on the opened handle. The final secret file is still opened and validated separately.
 - This does not close the race between parent validation and the later final-path open; handle-relative traversal remains outstanding.
 - No local build/test was run; exact-SHA CI is required.
+
+
+### Reject Windows secret paths with a reparse-point ancestor (2026-12-25)
+- Extended secret-file regression coverage so the immediate parent is a real directory while an ancestor component is a directory reparse point.
+- This exercises the full parent-component walk rather than only a reparse point used as the direct parent. It is test-only and does not close the pathname TOCTOU gap between validation and final-file open.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
