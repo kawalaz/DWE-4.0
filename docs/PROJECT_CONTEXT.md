@@ -3519,3 +3519,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Remove duplicate platform-specific oversized secret fixture (2026-12-25)
 - The shared 16 KiB first-line regression also covered POSIX, so its earlier POSIX-only duplicate declaration was removed after CI exposed a same-scope redeclaration error.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Zeroize secret-file read scratch buffer (2026-12-25)
+- The bounded secret-file reader now securely clears its fixed 512-byte stack buffer after the read/close phase on both POSIX and Windows, including over-limit and read-error paths, before parsing or returning.
+- This complements zeroization of the accumulated line and parser temporaries; it does not change file validation or parsing behavior.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

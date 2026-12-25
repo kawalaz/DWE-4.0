@@ -112,6 +112,7 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
     }
     const bool closed = ::CloseHandle(file) != 0;
 #endif
+    secure_zero(buffer, sizeof(buffer));
     if (!ok || !closed) {
         secure_zero(line.data(), line.size());
         if (error) *error = "cannot read secret file '" + path + "'";
