@@ -109,6 +109,10 @@ public:
         const auto filename = record_filename(transfer_id);
 #endif
         std::lock_guard lock(mutex_);
+#ifndef _WIN32
+        if (!directory_is_linked())
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
+#endif
         StoredRegionStateSnapshot existing;
         if (read_unlocked(transfer_id, existing))
             return identical(existing, manifest, payload)
@@ -247,6 +251,9 @@ public:
     bool read(std::uint64_t transfer_id, StoredRegionStateSnapshot& out) const override {
         if (!transfer_id) return false;
         std::lock_guard lock(mutex_);
+#ifndef _WIN32
+        if (!directory_is_linked()) return false;
+#endif
         return read_unlocked(transfer_id, out);
     }
 
@@ -386,6 +393,13 @@ public:
     }
 
 private:
+#ifndef _WIN32
+    bool directory_is_linked() const noexcept {
+        struct stat directory_info{};
+        return directory_fd_ >= 0 && ::fstat(directory_fd_, &directory_info) == 0 &&
+               S_ISDIR(directory_info.st_mode) && directory_info.st_nlink != 0;
+    }
+#endif
     // Obtain type and size from one no-follow filesystem object observation.
     // A symlink swap between separate status() and file_size() calls could
     // otherwise make inventory report metadata from an unrelated target.

@@ -597,6 +597,35 @@ int main() {
     std::filesystem::remove_all(pinned_snapshot_parent, pinned_snapshot_cleanup_error);
     check(!pinned_snapshot_cleanup_error, "remove pinned snapshot directory fixture");
 #endif
+#ifndef _WIN32
+    // A detached pinned snapshot directory must not accept new records or
+    // masquerade as an empty readable store.
+    const auto unlinked_snapshot_root = std::filesystem::temp_directory_path() /
+        ("dwe-region-snapshot-unlinked-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto unlinked_snapshot_dir = unlinked_snapshot_root / "store";
+    std::filesystem::create_directories(unlinked_snapshot_dir);
+    {
+        FileRegionStateSnapshotStore unlinked_store(unlinked_snapshot_dir, 1024 * 1024);
+        const auto& unlinked_payload = snapshot_store.records.at(9001).payload;
+        std::error_code remove_unlinked_error;
+        std::filesystem::remove(unlinked_snapshot_dir, remove_unlinked_error);
+        check(!remove_unlinked_error, "unlink empty pinned snapshot directory fixture");
+        check(unlinked_store.write(9202, next_package->manifest, unlinked_payload) ==
+                  RegionStateSnapshotStoreWriteResult::NotWritten,
+              "refuse snapshot publication into unlinked parent directory");
+        StoredRegionStateSnapshot unlinked_out;
+        check(!unlinked_store.read(9202, unlinked_out),
+              "refuse snapshot read from unlinked parent directory");
+        const auto unlinked_health = unlinked_store.inspect();
+        check(unlinked_health.health == RegionSnapshotStoreHealth::Unreadable &&
+                  static_cast<bool>(unlinked_health.error),
+              "report unlinked snapshot directory as unreadable");
+    }
+    std::error_code cleanup_unlinked_root_error;
+    std::filesystem::remove_all(unlinked_snapshot_root, cleanup_unlinked_root_error);
+    check(!cleanup_unlinked_root_error, "remove unlinked snapshot directory fixture");
+#endif
     std::error_code cleanup_error;
     std::filesystem::remove_all(store_dir, cleanup_error);
     check(!cleanup_error, "filesystem store test directory cleanup");

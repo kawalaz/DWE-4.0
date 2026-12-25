@@ -3485,3 +3485,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Log-segment publication and loading now validate the pinned directory descriptor and report I/O failure if the directory has been unlinked.
 - Added a POSIX regression with the journal coordination lock held outside the removed store directory; publication is rejected and failed loading leaves caller output unchanged.
 - Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Reject snapshot operations in unlinked POSIX directories (2026-12-25)
+- Snapshot writes and reads now validate the pinned directory descriptor; writes return NotWritten and reads fail when the directory has been unlinked.
+- Added a POSIX regression covering write, read and startup inspection against a detached directory.
+- Existing inventory behavior remains Unreadable for an unlinked directory. Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
