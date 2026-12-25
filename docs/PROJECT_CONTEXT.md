@@ -3415,3 +3415,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression covering read, write, and inventory after pathname replacement. Windows remains path-based and still needs separate handle-relative hardening; this does not claim all hostile concurrent filesystem races are eliminated.
 - Startup inventory also checks the pinned directory's link count: an unlinked directory descriptor must report `Unreadable`, not be misclassified as a healthy empty store.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Cover Windows storage ancestor reparse points (2026-12-25)
+- Added Windows regression coverage for all six file-backed storage components: snapshot, checkpoint, log-segment, manifest, append-only journal, and coordination lock constructors reject a directory reparse point in an ancestor path component.
+- Added the link/.. traversal case to ensure lexical parent traversal does not hide a reparse point before validation.
+- This verifies constructor-time path validation; Windows operations remain path-based and still require separate handle-relative hardening.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

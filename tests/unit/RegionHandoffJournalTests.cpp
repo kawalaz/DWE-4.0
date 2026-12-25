@@ -461,6 +461,46 @@ int main(){
   check(segment_rejected,"reject log segment store directory reparse point");
   check(manifest_rejected,"reject manifest store directory reparse point");
  }
+
+ // Ancestor reparse points must be rejected before creating/opening a store.
+ const auto ancestor_link_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-store-ancestor-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto ancestor_target=ancestor_link_root/"real-parent";
+ const auto ancestor_link=ancestor_link_root/"parent-link";
+ std::filesystem::create_directories(ancestor_target);
+ const bool ancestor_link_created=CreateSymbolicLinkW(
+  ancestor_link.c_str(),ancestor_target.c_str(),
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE|SYMBOLIC_LINK_FLAG_DIRECTORY)!=0;
+ check(ancestor_link_created,"create storage ancestor reparse fixture");
+ if(ancestor_link_created) {
+  bool snapshot_rejected=false,checkpoint_rejected=false,segment_rejected=false,manifest_rejected=false;
+  bool journal_rejected=false,coordination_lock_rejected=false;
+  try { FileRegionStateSnapshotStore store(ancestor_link/"snapshots"); }
+  catch(const std::exception&) { snapshot_rejected=true; }
+  try { FileRegionHandoffJournalCheckpointStore store(ancestor_link/"checkpoints"); }
+  catch(const std::exception&) { checkpoint_rejected=true; }
+  try { FileRegionHandoffJournalLogSegmentStore store(ancestor_link/"segments"); }
+  catch(const std::exception&) { segment_rejected=true; }
+  try { FileRegionHandoffJournalManifestStore store(ancestor_link/"manifests"); }
+  catch(const std::exception&) { manifest_rejected=true; }
+  try { FileRegionHandoffJournalStore store(ancestor_link/"journal.log"); }
+  catch(const std::exception&) { journal_rejected=true; }
+  try { FileRegionHandoffJournalCoordinationLock store(ancestor_link/"journal.lock"); }
+  catch(const std::exception&) { coordination_lock_rejected=true; }
+  bool traversal_rejected=false;
+  try { FileRegionStateSnapshotStore store(ancestor_link/".."/"snapshots"); }
+  catch(const std::exception&) { traversal_rejected=true; }
+  check(snapshot_rejected,"reject snapshot store ancestor reparse point");
+  check(checkpoint_rejected,"reject checkpoint store ancestor reparse point");
+  check(segment_rejected,"reject log segment store ancestor reparse point");
+  check(manifest_rejected,"reject manifest store ancestor reparse point");
+  check(journal_rejected,"reject journal store ancestor reparse point");
+  check(coordination_lock_rejected,"reject coordination lock ancestor reparse point");
+  check(traversal_rejected,"reject reparse point before parent traversal in store path");
+ }
+ std::error_code ancestor_link_cleanup_error;
+ std::filesystem::remove_all(ancestor_link_root,ancestor_link_cleanup_error);
+ check(!ancestor_link_cleanup_error,"remove storage ancestor reparse fixture");
  std::error_code directory_link_cleanup_error;
  std::filesystem::remove_all(directory_link_root,directory_link_cleanup_error);
  check(!directory_link_cleanup_error,"remove store directory reparse fixture");
