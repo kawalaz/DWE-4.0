@@ -26,7 +26,24 @@
 namespace dwe::core {
 
 namespace {
-#ifndef _WIN32
+#ifdef _WIN32
+bool parent_path_has_no_reparse_points(const std::filesystem::path& input) {
+    std::error_code ec;
+    const auto absolute = std::filesystem::absolute(input, ec);
+    if (ec) return false;
+    auto current = absolute.root_path();
+    for (const auto& component : absolute.relative_path()) {
+        if (component == "." || component.empty()) continue;
+        if (component == "..") { current = current.parent_path(); continue; }
+        current /= component;
+        const DWORD attributes = ::GetFileAttributesW(current.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return false;
+    }
+    return true;
+}
+#else
 int open_directory_without_symlinks(const std::filesystem::path& input) {
     if (input.empty()) { errno = EINVAL; return -1; }
     std::error_code ec;
@@ -158,6 +175,11 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
     const bool closed = ::close(fd) == 0;
 #else
     const std::filesystem::path native_path(path);
+    const auto parent_path = native_path.parent_path().empty() ? std::filesystem::path(L".") : native_path.parent_path();
+    if (!parent_path_has_no_reparse_points(parent_path)) {
+        if (error) *error = "cannot read secret file '" + path + "'";
+        return std::nullopt;
+    }
     HANDLE file = ::CreateFileW(native_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file == INVALID_HANDLE_VALUE) {

@@ -322,6 +322,13 @@ int main() {
         if (!symlink_error)
             check(!load_secret_file(symlink_file, 16, &err),
                   "a Windows reparse-point secret file is refused");
+        const std::string symlink_directory = (dir / "secret_directory_symlink").string();
+        std::error_code directory_symlink_error;
+        fs::create_directory_symlink(dir, symlink_directory, directory_symlink_error);
+        check(!directory_symlink_error, "create Windows secret-file parent-directory symlink fixture");
+        if (!directory_symlink_error)
+            check(!load_secret_file((fs::path(symlink_directory) / "symlink_target").string(), 16, &err),
+                  "a Windows secret file beneath a reparse-point parent directory is refused");
 #endif
         // environment
         auto set_env = [](const char* name, const char* value) {

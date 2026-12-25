@@ -3590,3 +3590,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `secret_from_environment` now rejects names containing `=` before calling the C runtime. Such names cannot identify a valid environment entry and may trigger platform-specific invalid-parameter behavior.
 - Added a regression proving an equals-containing name is rejected with a diagnostic; null/empty-name checks and the unset-valid-name behavior remain intact.
 - Updated the public API comment. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject Windows reparse-point parent paths for secret files (2026-12-25)
+- Windows secret loading now checks each parent-directory component with GetFileAttributesW and rejects reparse points before opening the final file. The final file remains independently opened with FILE_FLAG_OPEN_REPARSE_POINT and validated through its handle.
+- Added a Windows regression proving a valid secret cannot be loaded through a directory symlink/reparse point.
+- This improves fail-closed path validation but does not provide handle-relative traversal; hostile concurrent replacement of a parent component can still create a pathname TOCTOU race.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
