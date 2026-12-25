@@ -3507,3 +3507,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Correct oversized secret test newline fixture (2026-12-25)
 - Corrected the oversized-line regression fixture to contain an actual newline after the oversized first line, rather than a literal backslash-n sequence.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Bound and reject reparse-point secret files on Windows (2026-12-25)
+- Windows secret loading now opens the path through its native filesystem path with CreateFileW and FILE_FLAG_OPEN_REPARSE_POINT, then validates the opened handle as a disk-backed, non-directory, non-reparse file.
+- The first-line reader now applies the same 16 KiB bound and bounded 512-byte reads on Windows as on POSIX; failed reads and close errors zero the buffered line before returning.
+- Added cross-platform oversized-first-line coverage and a Windows file-symlink regression. Windows ACL inspection remains out of scope; NTFS permissions must still restrict access.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

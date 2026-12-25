@@ -263,6 +263,10 @@ int main() {
         check(!load_secret_file(write("empty", ""), 16, &err), "an empty file is refused");
         check(!load_secret_file((dir / "missing").string(), 16, &err) && err.find("cannot read") != std::string::npos, "a missing file is reported");
         check(!load_secret_file(dir.string(), 16, &err), "a directory is refused");
+        const std::string oversized_line(16 * 1024 + 1, 'a');
+        check(!load_secret_file(write("oversized", oversized_line + "\\n" + good_hex), 16, &err) &&
+                  err.find("cannot read") != std::string::npos,
+              "a secret file with an oversized first line is refused");
 #ifndef _WIN32
         const std::string open_file = write("open", good_hex, /*restrict_access=*/false);
         fs::permissions(open_file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
@@ -281,6 +285,15 @@ int main() {
         if (!symlink_error)
             check(!load_secret_file(symlink_file, 16, &err),
                   "a symlink secret file is refused even when its target is owner-only");
+#else
+        const std::string symlink_target = write("symlink_target", good_hex);
+        const std::string symlink_file = (dir / "secret_symlink").string();
+        std::error_code symlink_error;
+        fs::create_symlink(symlink_target, symlink_file, symlink_error);
+        check(!symlink_error, "create Windows secret-file symlink fixture");
+        if (!symlink_error)
+            check(!load_secret_file(symlink_file, 16, &err),
+                  "a Windows reparse-point secret file is refused");
 #endif
         // environment
         auto set_env = [](const char* name, const char* value) {

@@ -9,7 +9,13 @@
 #include <fstream>
 #include <iterator>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <filesystem>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -43,6 +49,10 @@ std::optional<std::vector<std::uint8_t>> parse_secret(std::string text, std::siz
 } // namespace
 
 std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& path, std::size_t min_bytes, std::string* error) {
+    constexpr std::size_t max_line_bytes = 16 * 1024;
+    std::string line;
+    char buffer[512];
+    bool ok = true, complete = false;
 #ifndef _WIN32
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
@@ -60,10 +70,6 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
         if (error) *error = "secret file '" + path + "' is accessible by group or others; restrict it (chmod 600)";
         return std::nullopt;
     }
-    constexpr std::size_t max_line_bytes = 16 * 1024;
-    std::string line;
-    char buffer[512];
-    bool ok = true, complete = false;
     while (!complete && ok) {
         const auto count = ::read(fd, buffer, sizeof(buffer));
         if (count < 0 && errno == EINTR) continue;
@@ -77,22 +83,41 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
         complete = newline != buffer + amount;
     }
     const bool closed = ::close(fd) == 0;
+#else
+    const std::filesystem::path native_path(path);
+    HANDLE file = ::CreateFileW(native_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        if (error) *error = "cannot read secret file '" + path + "'";
+        return std::nullopt;
+    }
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    if (!::GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+        ::GetFileType(file) != FILE_TYPE_DISK ||
+        (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+        ::CloseHandle(file);
+        if (error) *error = "'" + path + "' is not a regular file";
+        return std::nullopt;
+    }
+    while (!complete && ok) {
+        DWORD count = 0;
+        if (!::ReadFile(file, buffer, static_cast<DWORD>(sizeof(buffer)), &count, nullptr)) { ok = false; break; }
+        if (count == 0) break;
+        const auto amount = static_cast<std::size_t>(count);
+        const auto newline = std::find(buffer, buffer + amount, '\n');
+        const auto take = static_cast<std::size_t>(newline - buffer);
+        if (take > max_line_bytes - line.size()) { ok = false; break; }
+        line.append(buffer, take);
+        complete = newline != buffer + amount;
+    }
+    const bool closed = ::CloseHandle(file) != 0;
+#endif
     if (!ok || !closed) {
         secure_zero(line.data(), line.size());
         if (error) *error = "cannot read secret file '" + path + "'";
         return std::nullopt;
     }
     return parse_secret(std::move(line), min_bytes, "secret file '" + path + "'", error);
-#else
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        if (error) *error = "cannot read secret file '" + path + "'";
-        return std::nullopt;
-    }
-    std::string line;
-    std::getline(file, line);
-    return parse_secret(std::move(line), min_bytes, "secret file '" + path + "'", error);
-#endif
 }
 
 std::optional<std::vector<std::uint8_t>> secret_from_environment(const char* variable, std::size_t min_bytes, std::string* error) {
