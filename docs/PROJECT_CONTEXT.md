@@ -3432,3 +3432,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added the link/.. traversal case to ensure lexical parent traversal does not hide a reparse point before validation.
 - This verifies constructor-time path validation; Windows operations remain path-based and still require separate handle-relative hardening.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve safe POSIX parent traversal in no-follow directory walker (2026-12-25)
+- Added a positive regression alongside the ancestor-symlink rejection case: a real child directory followed by `..` must still be accepted by `open_directory_without_symlinks` and resolve to the original parent directory (verified by device/inode).
+- This guards against a future overcorrection that rejects every parent component instead of rejecting symlinks before traversal.
+- Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

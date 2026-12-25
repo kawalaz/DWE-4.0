@@ -386,6 +386,21 @@ int main(){
   if (traversal_directory_fd >= 0) ::close(traversal_directory_fd);
   check(traversal_handle_rejected,
         "reject symlink before parent traversal in no-follow directory walker");
+  // Ordinary parent traversal remains valid when every traversed component is a real directory.
+  const auto ordinary_parent_child = ancestor_target/"child";
+  std::filesystem::create_directories(ordinary_parent_child);
+  const int ordinary_parent_fd =
+      file_store_path_detail::open_directory_without_symlinks(ordinary_parent_child/"..");
+  struct stat expected_parent_info{}, opened_parent_info{};
+  const bool ordinary_parent_accepted =
+      ordinary_parent_fd >= 0 &&
+      ::stat(ancestor_target.c_str(), &expected_parent_info) == 0 &&
+      ::fstat(ordinary_parent_fd, &opened_parent_info) == 0 &&
+      expected_parent_info.st_dev == opened_parent_info.st_dev &&
+      expected_parent_info.st_ino == opened_parent_info.st_ino;
+  if (ordinary_parent_fd >= 0) ::close(ordinary_parent_fd);
+  check(ordinary_parent_accepted,
+        "allow ordinary parent traversal in no-follow directory walker");
   check(checkpoint_rejected,"reject checkpoint store ancestor symlink");
   check(segment_rejected,"reject log segment store ancestor symlink");
   check(manifest_rejected,"reject manifest store ancestor symlink");
