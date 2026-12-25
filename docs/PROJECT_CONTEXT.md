@@ -3536,3 +3536,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `load_secret_file` now rejects `std::string` paths containing an embedded NUL before passing them to OS path APIs, which would otherwise silently truncate the path and potentially open a different file than the caller specified.
 - Added a cross-platform regression using a valid secret-file path with an appended NUL and suffix; the loader must reject it rather than load the truncated prefix.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Reject FIFO secret-file inputs without blocking (2026-12-25)
+- Added POSIX regression coverage that creates a FIFO at the configured secret-file path and verifies the loader rejects it as non-regular.
+- The test exercises the existing nonblocking open plus descriptor-type validation, guarding against a server startup hang when a secret path is accidentally configured as a pipe.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

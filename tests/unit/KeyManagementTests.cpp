@@ -19,6 +19,10 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 using namespace std::chrono;
 using namespace dwe::core;
 using namespace dwe::network;
@@ -287,6 +291,12 @@ int main() {
         if (!symlink_error)
             check(!load_secret_file(symlink_file, 16, &err),
                   "a symlink secret file is refused even when its target is owner-only");
+        const std::string fifo_file = (dir / "secret_fifo").string();
+        const int fifo_result = ::mkfifo(fifo_file.c_str(), 0600);
+        check(fifo_result == 0, "create secret-file FIFO fixture");
+        if (fifo_result == 0)
+            check(!load_secret_file(fifo_file, 16, &err) && err.find("not a regular file") != std::string::npos,
+                  "a FIFO secret file is rejected without waiting for a writer");
 #else
         const std::string symlink_target = write("symlink_target", good_hex);
         const std::string symlink_file = (dir / "secret_symlink").string();
