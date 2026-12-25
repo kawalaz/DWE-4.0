@@ -3622,3 +3622,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This makes root validation consistent with the checks already applied to subsequent parent components and fails closed if the root handle does not identify an ordinary directory.
 - Parent handles remain held until the final path-based file open, reducing but not eliminating pathname TOCTOU exposure; this is not full handle-relative traversal.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Accept Windows secret files beneath ordinary nested parents (2026-12-26)
+- Added a positive Windows regression proving the secret loader accepts a valid secret located beneath a real nested parent directory.
+- The adjacent negative regression still verifies rejection when a reparse-point ancestor appears above that real immediate parent. This distinguishes ordinary nested traversal from traversal through a reparse point.
+- Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

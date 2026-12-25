@@ -336,6 +336,8 @@ int main() {
         if (!nested_directory_error) {
             const fs::path nested_target = nested_parent / "nested_target";
             std::ofstream(nested_target, std::ios::binary) << good_hex;
+            check(load_secret_file(nested_target.string(), 16, &err).has_value(),
+                  "a Windows secret file beneath a real nested parent directory is accepted");
             check(!directory_symlink_error &&
                       !load_secret_file((fs::path(symlink_directory) / nested_parent.filename() / nested_target.filename()).string(), 16, &err),
                   "a Windows secret file is refused when a reparse point is above its real immediate parent");
