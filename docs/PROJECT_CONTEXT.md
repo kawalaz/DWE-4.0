@@ -3514,3 +3514,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The first-line reader now applies the same 16 KiB bound and bounded 512-byte reads on Windows as on POSIX; failed reads and close errors zero the buffered line before returning.
 - Added cross-platform oversized-first-line coverage and a Windows file-symlink regression. Windows ACL inspection remains out of scope; NTFS permissions must still restrict access.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Remove duplicate platform-specific oversized secret fixture (2026-12-25)
+- The shared 16 KiB first-line regression also covered POSIX, so its earlier POSIX-only duplicate declaration was removed after CI exposed a same-scope redeclaration error.
+- No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

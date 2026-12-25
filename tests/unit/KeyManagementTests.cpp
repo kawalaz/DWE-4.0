@@ -274,10 +274,6 @@ int main() {
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
-        const std::string oversized_line(16 * 1024 + 1, 'a');
-        check(!load_secret_file(write("oversized", oversized_line + "\n" + good_hex), 16, &err) &&
-                  err.find("cannot read") != std::string::npos,
-              "a secret file with an oversized first line is refused");
         const std::string symlink_file = (dir / "secret_symlink").string();
         std::error_code symlink_error;
         fs::create_symlink(owner_only, symlink_file, symlink_error);
