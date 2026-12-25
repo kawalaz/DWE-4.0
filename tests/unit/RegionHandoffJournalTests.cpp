@@ -2046,6 +2046,33 @@ int main(){
  std::filesystem::remove_all(pinned_checkpoint_root,pinned_checkpoint_cleanup_error);
  check(!pinned_checkpoint_cleanup_error,"remove pinned checkpoint directory fixture");
 #endif
+#ifndef _WIN32
+ // A checkpoint store must not publish into or read from an unlinked pinned directory.
+ const auto unlinked_checkpoint_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-unlinked-checkpoints-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto unlinked_checkpoint_dir=unlinked_checkpoint_root/"store";
+ std::filesystem::create_directories(unlinked_checkpoint_dir);
+ {
+  FileRegionHandoffJournalCheckpointStore unlinked_checkpoint_store(unlinked_checkpoint_dir);
+  FileRegionHandoffJournalCoordinationLock unlinked_checkpoint_lock(unlinked_checkpoint_root/"journal.lock");
+  check(unlinked_checkpoint_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for unlinked checkpoint directory regression");
+  std::error_code remove_unlinked_checkpoint_error;
+  std::filesystem::remove(unlinked_checkpoint_dir,remove_unlinked_checkpoint_error);
+  check(!remove_unlinked_checkpoint_error,"unlink empty pinned checkpoint directory fixture");
+  check(unlinked_checkpoint_store.publish(checkpoint,unlinked_checkpoint_lock)==
+        RegionHandoffJournalCheckpointStoreResult::IoError,
+        "refuse checkpoint publication into unlinked parent directory");
+  RegionHandoffJournalCheckpoint unlinked_checkpoint_loaded;
+  check(unlinked_checkpoint_store.load_result(checkpoint.generation,unlinked_checkpoint_loaded)==
+        FileRegionHandoffJournalLoadResult::IoError,
+        "refuse checkpoint read from unlinked parent directory");
+ }
+ std::error_code unlinked_checkpoint_cleanup_error;
+ std::filesystem::remove_all(unlinked_checkpoint_root,unlinked_checkpoint_cleanup_error);
+ check(!unlinked_checkpoint_cleanup_error,"remove unlinked checkpoint directory fixture");
+#endif
+
  // An oversized immutable generation is occupied data, not an I/O failure.
  const auto oversized_checkpoint_directory=std::filesystem::temp_directory_path()/
   ("dwe-handoff-checkpoint-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

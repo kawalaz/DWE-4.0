@@ -49,6 +49,9 @@ public:
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& checkpoint,
      const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
   if(!coordination_lock.owns_lock()) return RegionHandoffJournalCheckpointStoreResult::LockNotHeld;
+#ifndef _WIN32
+  if(!directory_is_linked()) return RegionHandoffJournalCheckpointStoreResult::IoError;
+#endif
   auto encoded=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
   if(!encoded||encoded->size()>max_bytes_) return RegionHandoffJournalCheckpointStoreResult::InvalidCheckpoint;
   const auto destination=checkpoint_path(checkpoint.generation);
@@ -146,6 +149,9 @@ public:
  FileRegionHandoffJournalLoadResult load_result(
      std::uint64_t generation,RegionHandoffJournalCheckpoint& out) const {
   if(!generation)return FileRegionHandoffJournalLoadResult::InvalidData;
+#ifndef _WIN32
+  if(!directory_is_linked()) return FileRegionHandoffJournalLoadResult::IoError;
+#endif
   std::vector<std::uint8_t> bytes;
   const auto read_result=read_bytes(checkpoint_path(generation),bytes);
   if(read_result!=FileRegionHandoffJournalLoadResult::Loaded)return read_result;
@@ -158,6 +164,13 @@ public:
   return load_result(generation,out)==FileRegionHandoffJournalLoadResult::Loaded;
  }
 private:
+#ifndef _WIN32
+ bool directory_is_linked() const noexcept {
+  struct stat directory_info{};
+  return directory_fd_>=0&&::fstat(directory_fd_,&directory_info)==0&&
+         S_ISDIR(directory_info.st_mode)&&directory_info.st_nlink!=0;
+ }
+#endif
  std::filesystem::path checkpoint_path(std::uint64_t generation) const {
   return directory_/("checkpoint-"+std::to_string(generation)+".dwhc");
  }

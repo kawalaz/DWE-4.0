@@ -3457,6 +3457,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This verifies constructor-time path validation only; Windows operations remain path-based and still require separate handle-relative hardening.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
 
+### Reject operations on an unlinked POSIX checkpoint directory (2026-12-25)
+- Checkpoint publication and loading now validate the pinned directory descriptor and return an I/O failure when its directory has been unlinked.
+- Added a POSIX regression that holds the journal coordination lock outside the store directory, unlinks the directory, and verifies both operations are rejected.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject operations on an unlinked POSIX journal parent (2026-12-25)
 - The append-only journal now checks its pinned parent descriptor before reads and appends and refuses operations if the directory has been unlinked.
 - This prevents a write into an unreachable directory from being reported as durable and prevents recovery from misreporting an unlinked journal as an empty history.
