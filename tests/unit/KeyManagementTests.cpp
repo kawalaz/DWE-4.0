@@ -331,6 +331,12 @@ int main() {
             if (value) setenv(name, value, 1); else unsetenv(name);
 #endif
         };
+        check(!secret_from_environment(nullptr, 16, &err).has_value() &&
+                  err.find("name is empty") != std::string::npos,
+              "a null environment-variable name is rejected");
+        check(!secret_from_environment("", 16, &err).has_value() &&
+                  err.find("name is empty") != std::string::npos,
+              "an empty environment-variable name is rejected");
         set_env("DWE_TEST_SECRET", nullptr);
         check(!secret_from_environment("DWE_TEST_SECRET", 16, &err).has_value() && err.empty(), "an unset variable is not an error");
         set_env("DWE_TEST_SECRET", good_hex.c_str());

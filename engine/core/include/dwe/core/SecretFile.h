@@ -17,7 +17,7 @@ namespace dwe::core {
 std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& path, std::size_t min_bytes, std::string* error);
 
 // Reads a hex-encoded secret from an environment variable. An unset variable is not an error (returns
-// nullopt with an empty `error`); a set but malformed or too short one is.
+// nullopt with an empty `error`); a null or empty variable name is rejected.
 std::optional<std::vector<std::uint8_t>> secret_from_environment(const char* variable, std::size_t min_bytes, std::string* error);
 
 } // namespace dwe::core

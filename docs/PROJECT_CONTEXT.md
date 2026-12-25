@@ -3572,3 +3572,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a regression proving that an otherwise valid owner-only secret cannot be loaded through a symlinked parent directory. Final-component symlink rejection remains enforced on the opened file descriptor.
 - Windows secret-file loading remains based on its existing CreateFileW reparse-point validation; this change does not claim Windows handle-relative traversal or eliminate all pathname races there.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Validate environment-secret variable names (2026-12-25)
+- `secret_from_environment` now rejects a null or empty variable name before calling `std::getenv`, returning `nullopt` with a clear error instead of invoking the C runtime with an invalid argument.
+- Added regression coverage for both null and empty names and updated the public API comment. An unset, valid variable name remains a non-error `nullopt`.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
