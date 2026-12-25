@@ -3578,3 +3578,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `secret_from_environment` now rejects a null or empty variable name before calling `std::getenv`, returning `nullopt` with a clear error instead of invoking the C runtime with an invalid argument.
 - Added regression coverage for both null and empty names and updated the public API comment. An unset, valid variable name remains a non-error `nullopt`.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Correct empty environment-variable name check (2026-12-25)
+- CI #1594 exposed that the empty-name guard compared against a multi-character escaped literal (`'\\0'`) instead of the NUL character (`'\0'`). As a result, the empty string was not rejected on Windows or Linux.
+- Corrected the comparison to use the actual NUL character literal. The existing null-name and empty-name regressions now exercise the intended contract.
+- The failing exact-SHA CI was caused by this production-code typo; no test was weakened or removed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
