@@ -525,11 +525,16 @@ int main(){
   std::filesystem::create_directories(ordinary_parent_child);
   bool ordinary_parent_accepted=false;
   try {
-   FileRegionStateSnapshotStore store(ordinary_parent_child/".."/"snapshots");
+   FileRegionStateSnapshotStore snapshots(ordinary_parent_child/".."/"snapshots");
+   FileRegionHandoffJournalCheckpointStore checkpoints(ordinary_parent_child/".."/"checkpoints");
+   FileRegionHandoffJournalLogSegmentStore segments(ordinary_parent_child/".."/"segments");
+   FileRegionHandoffJournalManifestStore manifests(ordinary_parent_child/".."/"manifests");
+   FileRegionHandoffJournalStore journal_store(ordinary_parent_child/".."/"journal.log");
+   FileRegionHandoffJournalCoordinationLock coordination_lock(ordinary_parent_child/".."/"journal.lock");
    ordinary_parent_accepted=true;
   } catch(const std::exception&) {}
   check(ordinary_parent_accepted,
-        "allow ordinary parent traversal in Windows store path");
+        "allow ordinary parent traversal in all Windows store paths");
  }
  std::error_code ancestor_link_cleanup_error;
  std::filesystem::remove_all(ancestor_link_root,ancestor_link_cleanup_error);
