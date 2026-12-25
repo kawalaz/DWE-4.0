@@ -224,6 +224,8 @@ int main(){
  {
   const auto unlinked_lock_path=unlinked_lock_root/"journal.lock";
   FileRegionHandoffJournalCoordinationLock unlinked_parent_lock(unlinked_lock_path);
+  check(unlinked_parent_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire coordination lock before unlinking its parent");
   std::error_code remove_lock_file_error;
   std::filesystem::remove(unlinked_lock_path,remove_lock_file_error);
   check(!remove_lock_file_error,"unlink open coordination lock file fixture");
