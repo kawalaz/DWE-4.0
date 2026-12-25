@@ -3450,3 +3450,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Expanded the positive `child/..` path regression from the snapshot store to all six Windows file-backed stores: snapshot, checkpoint, log segment, manifest, journal, and coordination lock.
 - This verifies consistent constructor behavior across every store while the adjacent ancestor-reparse test continues to reject `link/..`.
 - Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Cover Windows ancestor reparse traversal across all stores (2026-12-25)
+- Expanded the negative `link/..` regression to all six Windows file-backed stores: snapshot, checkpoint, log segment, manifest, append-only journal, and coordination lock.
+- Each constructor now has an independent assertion, so a regression in one store cannot be masked by another store's rejection.
+- This verifies constructor-time path validation only; Windows operations remain path-based and still require separate handle-relative hardening.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

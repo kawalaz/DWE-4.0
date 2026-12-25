@@ -510,16 +510,33 @@ int main(){
   catch(const std::exception&) { journal_rejected=true; }
   try { FileRegionHandoffJournalCoordinationLock store(ancestor_link/"journal.lock"); }
   catch(const std::exception&) { coordination_lock_rejected=true; }
-  bool traversal_rejected=false;
+  bool snapshot_traversal_rejected=false,checkpoint_traversal_rejected=false;
+  bool segment_traversal_rejected=false,manifest_traversal_rejected=false;
+  bool journal_traversal_rejected=false,coordination_lock_traversal_rejected=false;
   try { FileRegionStateSnapshotStore store(ancestor_link/".."/"snapshots"); }
-  catch(const std::exception&) { traversal_rejected=true; }
+  catch(const std::exception&) { snapshot_traversal_rejected=true; }
+  try { FileRegionHandoffJournalCheckpointStore store(ancestor_link/".."/"checkpoints"); }
+  catch(const std::exception&) { checkpoint_traversal_rejected=true; }
+  try { FileRegionHandoffJournalLogSegmentStore store(ancestor_link/".."/"segments"); }
+  catch(const std::exception&) { segment_traversal_rejected=true; }
+  try { FileRegionHandoffJournalManifestStore store(ancestor_link/".."/"manifests"); }
+  catch(const std::exception&) { manifest_traversal_rejected=true; }
+  try { FileRegionHandoffJournalStore store(ancestor_link/".."/"journal.log"); }
+  catch(const std::exception&) { journal_traversal_rejected=true; }
+  try { FileRegionHandoffJournalCoordinationLock store(ancestor_link/".."/"journal.lock"); }
+  catch(const std::exception&) { coordination_lock_traversal_rejected=true; }
   check(snapshot_rejected,"reject snapshot store ancestor reparse point");
   check(checkpoint_rejected,"reject checkpoint store ancestor reparse point");
   check(segment_rejected,"reject log segment store ancestor reparse point");
   check(manifest_rejected,"reject manifest store ancestor reparse point");
   check(journal_rejected,"reject journal store ancestor reparse point");
   check(coordination_lock_rejected,"reject coordination lock ancestor reparse point");
-  check(traversal_rejected,"reject reparse point before parent traversal in store path");
+  check(snapshot_traversal_rejected,"reject snapshot reparse point before parent traversal");
+  check(checkpoint_traversal_rejected,"reject checkpoint reparse point before parent traversal");
+  check(segment_traversal_rejected,"reject log segment reparse point before parent traversal");
+  check(manifest_traversal_rejected,"reject manifest reparse point before parent traversal");
+  check(journal_traversal_rejected,"reject journal reparse point before parent traversal");
+  check(coordination_lock_traversal_rejected,"reject coordination lock reparse point before parent traversal");
   // A real directory followed by `..` is valid and must not be rejected as a reparse point.
   const auto ordinary_parent_child=ancestor_target/"child";
   std::filesystem::create_directories(ordinary_parent_child);
