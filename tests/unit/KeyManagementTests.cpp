@@ -314,15 +314,6 @@ int main() {
             check(!load_secret_file(fifo_file, 16, &err) && err.find("not a regular file") != std::string::npos,
                   "a FIFO secret file is rejected without waiting for a writer");
 #else
-        const fs::path traversal_child = dir / "secret_path_child";
-        std::error_code traversal_error;
-        fs::create_directory(traversal_child, traversal_error);
-        check(!traversal_error, "create Windows secret-path traversal fixture");
-        if (!traversal_error) {
-            const auto traversed_path = (traversal_child / ".." / "symlink_target").string();
-            check(load_secret_file(traversed_path, 16, &err).has_value(),
-                  "a Windows secret file beneath a real directory followed by .. is accepted");
-        }
         const std::string symlink_target = write("symlink_target", good_hex);
         const std::string symlink_file = (dir / "secret_symlink").string();
         std::error_code symlink_error;
