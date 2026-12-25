@@ -270,6 +270,13 @@ int main() {
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
+        const std::string symlink_file = (dir / "secret_symlink").string();
+        std::error_code symlink_error;
+        fs::create_symlink(owner_only, symlink_file, symlink_error);
+        check(!symlink_error, "create secret-file symlink fixture");
+        if (!symlink_error)
+            check(!load_secret_file(symlink_file, 16, &err),
+                  "a symlink secret file is refused even when its target is owner-only");
 #endif
         // environment
         auto set_env = [](const char* name, const char* value) {

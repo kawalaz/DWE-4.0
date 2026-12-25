@@ -3491,3 +3491,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Snapshot writes and reads now validate the pinned directory descriptor; writes return NotWritten and reads fail when the directory has been unlinked.
 - Added a POSIX regression covering write, read and startup inspection against a detached directory.
 - Existing inventory behavior remains Unreadable for an unlinked directory. Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Open secret files without following POSIX symlinks (2026-12-25)
+- POSIX secret loading now opens with O_NOFOLLOW and validates regular-file type and restrictive permissions using fstat on the opened descriptor, removing the stat/open race.
+- Reads only the first line with a fixed size bound; Windows loading behavior is unchanged.
+- Added a POSIX regression proving an owner-only target cannot be loaded through a symlink. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
