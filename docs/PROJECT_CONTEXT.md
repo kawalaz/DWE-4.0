@@ -3479,3 +3479,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Manifest publication and candidate recovery now validate the pinned directory descriptor and report I/O failure when its directory has been unlinked.
 - Added a POSIX regression with the coordination lock held outside the removed store directory; publication is rejected and candidate output/count are reset on failed recovery.
 - Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject operations on an unlinked POSIX log-segment directory (2026-12-25)
+- Log-segment publication and loading now validate the pinned directory descriptor and report I/O failure if the directory has been unlinked.
+- Added a POSIX regression with the journal coordination lock held outside the removed store directory; publication is rejected and failed loading leaves caller output unchanged.
+- Windows behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

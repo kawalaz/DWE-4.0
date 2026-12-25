@@ -1886,6 +1886,35 @@ int main(){
  std::filesystem::remove_all(pinned_segment_parent,pinned_segment_cleanup_error);
  check(!pinned_segment_cleanup_error,"remove pinned segment directory test fixture");
 #endif
+#ifndef _WIN32
+ // Segment publication and recovery must reject a detached pinned directory.
+ const auto unlinked_segment_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-unlinked-segments-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto unlinked_segment_dir=unlinked_segment_root/"store";
+ std::filesystem::create_directories(unlinked_segment_dir);
+ {
+  FileRegionHandoffJournalLogSegmentStore unlinked_segment_store(unlinked_segment_dir);
+  FileRegionHandoffJournalCoordinationLock unlinked_segment_lock(unlinked_segment_root/"journal.lock");
+  check(unlinked_segment_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for unlinked log segment directory regression");
+  std::error_code remove_unlinked_segment_error;
+  std::filesystem::remove(unlinked_segment_dir,remove_unlinked_segment_error);
+  check(!remove_unlinked_segment_error,"unlink empty pinned log segment directory fixture");
+  check(unlinked_segment_store.publish(segment,unlinked_segment_lock)==
+        RegionHandoffJournalLogSegmentStoreResult::IoError,
+        "refuse log segment publication into unlinked parent directory");
+  RegionHandoffJournalLogSegment unlinked_segment_loaded=segment;
+  check(unlinked_segment_store.load_result(segment.generation,segment.base_sequence,segment_digest,
+                                           unlinked_segment_loaded)==FileRegionHandoffJournalLoadResult::IoError&&
+        unlinked_segment_loaded.generation==segment.generation&&
+        unlinked_segment_loaded.records.size()==segment.records.size()&&
+        unlinked_segment_loaded.records.front().transfer_id==segment.records.front().transfer_id,
+        "refuse log segment recovery from unlinked parent directory without changing output");
+ }
+ std::error_code unlinked_segment_cleanup_error;
+ std::filesystem::remove_all(unlinked_segment_root,unlinked_segment_cleanup_error);
+ check(!unlinked_segment_cleanup_error,"remove unlinked log segment directory fixture");
+#endif
  // An oversized immutable segment is an occupied generation, not an ambiguous I/O failure.
  const auto oversized_segment_directory=std::filesystem::temp_directory_path()/
   ("dwe-handoff-segment-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
