@@ -265,6 +265,15 @@ public:
             info.filename = it->path().filename().string();
             inspect_entry_metadata(info.filename, info.regular_file, info.size_bytes);
 #else
+        // An open directory descriptor remains usable after rename, but an
+        // unlinked directory must not look like a healthy, empty snapshot store.
+        struct stat pinned_directory_info{};
+        if (::fstat(directory_fd_, &pinned_directory_info) != 0)
+            throw std::system_error(errno, std::generic_category(),
+                                    "cannot inspect pinned snapshot store directory");
+        if (pinned_directory_info.st_nlink == 0)
+            throw std::system_error(std::make_error_code(std::errc::no_such_file_or_directory),
+                                    "snapshot store directory was removed");
         const int scan_fd = ::openat(directory_fd_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (scan_fd < 0)
             throw std::system_error(errno, std::generic_category(), "cannot duplicate snapshot store directory");

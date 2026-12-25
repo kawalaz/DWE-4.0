@@ -3413,4 +3413,5 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Snapshot-store construction now pins the validated directory with the no-follow directory traversal helper.
 - POSIX snapshot reads, temporary creation, no-replace publication, cleanup, directory durability, and startup inventory are all relative to that retained descriptor (openat, linkat, unlinkat, fstatat, and fdopendir). Renaming and replacing the configured pathname no longer redirects operations or inventory to the replacement directory.
 - Added a POSIX regression covering read, write, and inventory after pathname replacement. Windows remains path-based and still needs separate handle-relative hardening; this does not claim all hostile concurrent filesystem races are eliminated.
+- Startup inventory also checks the pinned directory's link count: an unlinked directory descriptor must report `Unreadable`, not be misclassified as a healthy empty store.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
