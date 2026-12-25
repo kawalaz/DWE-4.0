@@ -3559,3 +3559,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Secret parsing now rejects requested minimum lengths above the 4096-byte maximum before constructing the usual diagnostic. This avoids overflow in the byte-to-hex-digit diagnostic calculation for extreme `size_t` values.
 - Added file and environment regressions using `std::numeric_limits<std::size_t>::max()`; both require a clear maximum-length error.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct the impossible environment-secret test setup (2026-12-25)
+- The first regression attempted to parse an unset environment variable, which correctly returns `nullopt` without error and therefore never reaches secret-length validation.
+- Moved the extreme-minimum assertion after setting a valid environment secret, so it exercises the intended parser validation rather than the documented unset-variable behavior.
+- Exact-SHA CI for the initial test exposed this fixture mistake on Linux, Windows and ASan; no production defect was indicated.

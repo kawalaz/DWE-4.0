@@ -261,9 +261,6 @@ int main() {
         const std::string good_hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         std::string err;
         const auto impossible_minimum = std::numeric_limits<std::size_t>::max();
-        check(!secret_from_environment("DWE_TEST_SECRET", impossible_minimum, &err) &&
-                  err.find("4096-byte maximum") != std::string::npos,
-              "an impossible environment-secret minimum is rejected without diagnostic overflow");
         auto ok = load_secret_file(write("good", good_hex + "\n"), 16, &err);
         check(!load_secret_file(write("too_large_minimum", good_hex), impossible_minimum, &err) &&
                   err.find("4096-byte maximum") != std::string::npos,
@@ -330,6 +327,9 @@ int main() {
         set_env("DWE_TEST_SECRET", nullptr);
         check(!secret_from_environment("DWE_TEST_SECRET", 16, &err).has_value() && err.empty(), "an unset variable is not an error");
         set_env("DWE_TEST_SECRET", good_hex.c_str());
+        check(!secret_from_environment("DWE_TEST_SECRET", impossible_minimum, &err) &&
+                  err.find("4096-byte maximum") != std::string::npos,
+              "a set environment secret with an impossible minimum is rejected without diagnostic overflow");
         const auto env_ok = secret_from_environment("DWE_TEST_SECRET", 16, &err);
         check(env_ok && env_ok->size() == 32, "a secret in the environment loads");
         set_env("DWE_TEST_SECRET", "abcd");
