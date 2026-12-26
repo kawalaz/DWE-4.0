@@ -82,6 +82,15 @@ int main() {
         chunked.update(message);
         check(hex(chunked.finish()) == c.digest_hex, std::string("SHA-256 reset after finish: ") + c.label);
     }
+    {
+        // Resetting a partially updated hash must discard and clear the pending block.
+        Sha256 reset_partial;
+        const auto abandoned = to_bytes("discarded partial input");
+        reset_partial.update(abandoned);
+        reset_partial.reset();
+        check(hex(reset_partial.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "SHA-256 reset discards a pending partial block");
+    }
     {   // FIPS 180-4: one million repetitions of 'a'
         Sha256 s;
         const std::vector<std::uint8_t> block(1000, 'a');

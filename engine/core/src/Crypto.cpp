@@ -67,6 +67,7 @@ inline void store_be32(std::uint8_t* p, std::uint32_t v) {
 
 void Sha256::reset() {
     std::memcpy(state_, kInitialState, sizeof(state_));
+    secure_zero(buffer_, sizeof(buffer_));
     buffered_ = 0;
     total_bytes_ = 0;
 }

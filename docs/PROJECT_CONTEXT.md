@@ -3725,3 +3725,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `Sha256::finish` now clears its local encoded-length scratch and calls `wipe()` after copying the digest to the return value. This also means the one-shot `Sha256::hash` path no longer leaves its finalized internal state and partial-block buffer resident until stack reuse.
 - The API contract now explicitly requires `reset()` before reuse; regression coverage checks reset-and-reuse after finalization across the SHA-256 vectors.
 - The returned digest is preserved. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Clear SHA-256 partial block on reset (2026-12-26)
+- `Sha256::reset()` now securely clears the pending 64-byte message buffer as well as restoring the initial state and counters. This prevents abandoned partial input from remaining in the object after an explicit reset.
+- Added a regression that resets after a partial update and verifies the resulting digest is the empty-message SHA-256 value. The test checks behavior; the explicit zeroization is enforced by the implementation.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
