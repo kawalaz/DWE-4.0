@@ -1,3 +1,8 @@
+### Journal indeterminate snapshot-store outcomes (2026-12-26)
+- When durable snapshot persistence reports an indeterminate outcome, the handoff coordinator now attempts to append ReconciliationRequired before quarantining the transfer. The store may have published the snapshot even though it could not confirm durability; leaving only Begun would hide that uncertainty from the journal's direct recovery view.
+- Added a coordinator regression proving that the host staging callback is not invoked and the reconciliation marker records the snapshot sequence after an indeterminate store result.
+- Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
 ### Block retries after ambiguous snapshot staging (2026-12-26)
 - Follow-up CI exposed that the exception path set `journal_failed_`, but `stage_snapshot` did not consult it on entry. A second call could therefore invoke the staging callback again despite the quarantine.
 - The entry guard now rejects all further staging attempts once the journal/coordinator is marked failed. Regression coverage verifies the callback is called only once.

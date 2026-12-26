@@ -7,6 +7,18 @@
 
 using namespace dwe::world;
 
+class IndeterminateSnapshotStore final : public IRegionStateSnapshotStore {
+public:
+    RegionStateSnapshotStoreWriteResult write(
+        std::uint64_t, const RegionStateTransferManifest&,
+        std::span<const std::uint8_t>) override {
+        ++write_calls;
+        return RegionStateSnapshotStoreWriteResult::Indeterminate;
+    }
+    bool read(std::uint64_t, StoredRegionStateSnapshot&) const override { return false; }
+    int write_calls{0};
+};
+
 class MemoryJournalStore final : public IRegionHandoffJournalStore {
 public:
     RegionHandoffJournalAppendResult append_and_flush(
@@ -361,6 +373,44 @@ int main() {
           ambiguous_stage->event == RegionHandoffJournalEvent::ReconciliationRequired &&
           ambiguous_stage->snapshot_sequence == 120,
           "persist reconciliation marker for ambiguous snapshot staging");
+
+    // An indeterminate durable snapshot write may have published the record.
+    // Persist a reconciliation marker rather than leaving only a Begun milestone.
+    RegionAuthority storage_authority;
+    WorldRegionDirectory storage_directory;
+    RegionMigrationCoordinator storage_migration(storage_authority, storage_directory);
+    check(storage_directory.register_server({45}), "register snapshot-storage source");
+    check(storage_directory.register_server({46}), "register snapshot-storage target");
+    check(storage_migration.assign_region({50}, {45}), "assign snapshot-storage region");
+    RegionStateTransferReceiver storage_receiver({46}, {45}, 1, limits);
+    MemoryJournalStore storage_journal_store;
+    RegionHandoffJournal storage_journal;
+    IndeterminateSnapshotStore snapshot_store;
+    RegionHandoffCoordinator storage_handoff(storage_migration, storage_receiver,
+        storage_journal, storage_journal_store, snapshot_store, 50001);
+    check(storage_handoff.begin({50}, {45}, {46}, 1),
+          "begin indeterminate snapshot-storage handoff");
+    RegionStateSnapshot storage_snapshot{{50}, {45}, 1, 130, {}};
+    auto storage_package = make_region_state_transfer(storage_snapshot, {46}, limits);
+    check(storage_package && storage_handoff.begin_snapshot(storage_package->manifest),
+          "begin indeterminate snapshot-storage transfer");
+    if (storage_package) for (std::size_t i = 0; i < storage_package->chunks.size(); ++i)
+        storage_handoff.accept_snapshot_chunk(i, storage_package->chunks[i]);
+    int storage_stage_calls = 0;
+    check(!storage_handoff.stage_snapshot([&](const RegionStateSnapshot&) {
+        ++storage_stage_calls;
+        return true;
+    }), "indeterminate snapshot persistence blocks staging");
+    check(snapshot_store.write_calls == 1 && storage_stage_calls == 0,
+          "indeterminate snapshot persistence never invokes host staging");
+    RegionHandoffJournal storage_recovered;
+    check(storage_recovered.recover(storage_journal_store),
+          "recover indeterminate snapshot-storage journal");
+    auto ambiguous_storage = storage_recovered.latest(50001, {50}, {45}, {46}, 1);
+    check(ambiguous_storage &&
+          ambiguous_storage->event == RegionHandoffJournalEvent::ReconciliationRequired &&
+          ambiguous_storage->snapshot_sequence == 130,
+          "persist reconciliation marker for indeterminate snapshot storage");
 
     // A throwing client-scope rebind may have partially changed subscriptions.
     // It must be journaled as ambiguous and must not be retried automatically.

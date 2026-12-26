@@ -108,7 +108,15 @@ public:
             return false;
         if (snapshot_store_ &&
             !receiver_.persist_completed_snapshot(transfer_id_, *snapshot_store_)) {
-            if (receiver_.storage_indeterminate()) journal_failed_ = true;
+            if (receiver_.storage_indeterminate()) {
+                // The snapshot may have reached durable storage even though the
+                // store could not confirm the outcome. Preserve that ambiguity in
+                // the journal so startup recovery cannot mistake it for a clean
+                // pre-snapshot handoff.
+                if (journal_)
+                    (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired);
+                journal_failed_ = true;
+            }
             return false;
         }
         bool staged = false;
