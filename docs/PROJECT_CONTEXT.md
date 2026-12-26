@@ -3707,3 +3707,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the HMAC move-assignment regression to re-key the moved-from source object and verify it computes the RFC 4231 #6 MAC for a 131-byte key.
 - This confirms move assignment leaves the source in a reusable, zeroized state rather than a permanently unusable state; no production behavior changed.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fix HMAC moved-from reuse test fixture scope (2026-12-26)
+- CI #1621 exposed that the moved-from-object reuse assertion referenced the long-key fixture variables from a different lexical block.
+- Declared the RFC 4231 #6 long key and message in the assignment test's own scope. The test intent and production code are unchanged.
+- Exact-SHA CI is required; no PR/merge; `master` remains untouched.

@@ -115,6 +115,8 @@ int main() {
         // Assignment must wipe the destination's previous schedule and preserve the source schedule.
         const auto key = unhex(kHmac[1].key_hex);
         const auto message = unhex(kHmac[1].message_hex);
+        const auto long_key = unhex(kHmac[4].key_hex);
+        const auto long_message = unhex(kHmac[4].message_hex);
         HmacSha256 source(key);
         HmacSha256 destination(unhex(kHmac[0].key_hex));
         destination = source;
