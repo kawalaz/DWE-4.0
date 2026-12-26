@@ -1,3 +1,8 @@
+### Block retries after ambiguous snapshot staging (2026-12-26)
+- Follow-up CI exposed that the exception path set `journal_failed_`, but `stage_snapshot` did not consult it on entry. A second call could therefore invoke the staging callback again despite the quarantine.
+- The entry guard now rejects all further staging attempts once the journal/coordinator is marked failed. Regression coverage verifies the callback is called only once.
+- Exact-SHA CI is required; no local build/test was run.
+
 ### Quarantine ambiguous snapshot staging during region handoff (2026-12-26)
 - `RegionHandoffCoordinator::stage_snapshot` now catches exceptions from the host staging callback. Because the callback may have partially mutated isolated target state, journal mode persists `ReconciliationRequired` and the coordinator blocks automatic retries.
 - A callback returning `false` remains a definite no-op contract and is retryable. Added a regression proving that a throwing callback is invoked once and the reconciliation marker survives journal recovery.

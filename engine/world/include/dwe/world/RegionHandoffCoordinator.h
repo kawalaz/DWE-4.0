@@ -104,7 +104,7 @@ public:
     bool stage_snapshot(const SnapshotStageFn& stage,
                         std::chrono::steady_clock::time_point now =
                             std::chrono::steady_clock::now()) {
-        if (phase_ != RegionHandoffPhase::Preparing || snapshot_sequence_ == 0 || !stage)
+        if (journal_failed_ || phase_ != RegionHandoffPhase::Preparing || snapshot_sequence_ == 0 || !stage)
             return false;
         if (snapshot_store_ &&
             !receiver_.persist_completed_snapshot(transfer_id_, *snapshot_store_)) {
