@@ -91,6 +91,13 @@ int main() {
         check(hex(reset_partial.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
               "SHA-256 reset discards a pending partial block");
     }
+    {
+        // A zero-length update is a no-op and may safely use a null data pointer.
+        Sha256 empty_update;
+        empty_update.update(nullptr, 0);
+        check(hex(empty_update.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "SHA-256 zero-length null update is a no-op");
+    }
     {   // FIPS 180-4: one million repetitions of 'a'
         Sha256 s;
         const std::vector<std::uint8_t> block(1000, 'a');

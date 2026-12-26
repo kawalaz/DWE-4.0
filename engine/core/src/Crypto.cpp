@@ -108,6 +108,7 @@ void Sha256::compress(const std::uint8_t* block) {
 }
 
 void Sha256::update(const std::uint8_t* data, std::size_t length) {
+    if (length == 0) return;
     total_bytes_ += length;
     if (buffered_ > 0) {
         const std::size_t take = std::min<std::size_t>(64 - buffered_, length);

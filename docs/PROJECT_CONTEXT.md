@@ -3731,3 +3731,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `Sha256::reset()` now securely clears the pending 64-byte message buffer as well as restoring the initial state and counters. This prevents abandoned partial input from remaining in the object after an explicit reset.
 - Added a regression that resets after a partial update and verifies the resulting digest is the empty-message SHA-256 value. The test checks behavior; the explicit zeroization is enforced by the implementation.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make zero-length SHA-256 updates null-safe (2026-12-26)
+- Sha256::update(data, 0) now returns before pointer arithmetic or memory operations, so callers may pass a null pointer for an empty update.
+- Documented the pointer/length contract and added a regression confirming a null zero-length update leaves the empty-message digest unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

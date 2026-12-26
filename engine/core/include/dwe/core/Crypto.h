@@ -24,6 +24,8 @@ class Sha256 {
 public:
     Sha256() { reset(); }
     void reset();
+    // A zero-length update is a no-op and permits data == nullptr.
+    // For non-zero lengths, data must point to at least length readable bytes.
     void update(const std::uint8_t* data, std::size_t length);
     void update(std::span<const std::uint8_t> data) { update(data.data(), data.size()); }
     // Returns the digest and wipes the internal state/buffer. Call reset() before reuse.
