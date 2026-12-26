@@ -3765,3 +3765,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject null inputs in raw constant-time comparisons (2026-12-26)
 - `constant_time_equal` now treats zero-length comparisons as successful before pointer access and rejects null pointers for non-zero lengths, avoiding invalid dereferences while preserving the zero-length span behavior.
 - Documented the raw-pointer contract and added regression coverage for null/zero and null/non-zero inputs. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make `to_bytes` safe for null input (2026-12-26)
+- `to_bytes(const char*)` now returns an empty byte vector for a null pointer instead of passing it to `strlen` and invoking undefined behavior.
+- Documented the null-as-empty contract and added regression checks for both null and empty-string inputs. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

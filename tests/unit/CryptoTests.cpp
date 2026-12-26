@@ -65,6 +65,8 @@ const HmacCase kHmac[] = {
 } // namespace
 
 int main() {
+    check(to_bytes(nullptr).empty(), "to_bytes treats a null pointer as an empty string");
+    check(to_bytes("").empty(), "to_bytes converts an empty string");
     for (const auto& c : kSha) {
         const auto message = unhex(c.message_hex);
         check(hex(Sha256::hash(message)) == c.digest_hex, std::string("SHA-256: ") + c.label);

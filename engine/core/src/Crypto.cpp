@@ -318,6 +318,7 @@ RandomFn deterministic_random(std::uint64_t seed) {
 }
 
 std::vector<std::uint8_t> to_bytes(const char* text) {
+    if (text == nullptr) return {};
     const std::size_t n = std::strlen(text);
     return std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text), reinterpret_cast<const std::uint8_t*>(text) + n);
 }

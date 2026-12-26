@@ -93,6 +93,7 @@ RandomFn default_random();
 // Deterministic, NOT secure: for reproducible simulations and tests only.
 RandomFn deterministic_random(std::uint64_t seed);
 
+// Converts a NUL-terminated string; a null pointer is treated as an empty string.
 std::vector<std::uint8_t> to_bytes(const char* text);
 
 } // namespace dwe::core
