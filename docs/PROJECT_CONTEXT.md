@@ -3645,3 +3645,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a positive Windows regression proving the secret loader accepts a valid secret located beneath a real nested parent directory.
 - The adjacent negative regression still verifies rejection when a reparse-point ancestor appears above that real immediate parent. This distinguishes ordinary nested traversal from traversal through a reparse point.
 - Test/documentation-only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Align POSIX secret permission regression with exact-mode diagnostic (2026-12-26)
+- The stricter POSIX loader now reports that secret files must use exactly mode 0600 or 0400. Updated the group/other-readable regression to assert this current diagnostic instead of the former `chmod 600` wording.
+- The production permission check remains strict; this fixes a stale test expectation only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

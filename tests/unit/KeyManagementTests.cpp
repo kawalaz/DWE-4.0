@@ -298,7 +298,7 @@ int main() {
 #ifndef _WIN32
         const std::string open_file = write("open", good_hex, /*restrict_access=*/false);
         fs::permissions(open_file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
-        check(!load_secret_file(open_file, 16, &err) && err.find("chmod 600") != std::string::npos, "a secret file readable by group/others is refused");
+        check(!load_secret_file(open_file, 16, &err) && err.find("0600 or 0400") != std::string::npos, "a secret file readable by group/others is refused");
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
