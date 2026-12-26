@@ -1,3 +1,7 @@
+### Document secret-file path safety contract in public API (2026-12-26)
+- Expanded `SecretFile.h` documentation to state that parent components must be real directories (no POSIX symlinks or Windows reparse points), POSIX group/other permission restrictions, and the Windows ACL/path-based TOCTOU limitations.
+- Documentation-only; runtime behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject secret-file paths with non-directory parent components (2026-12-26)
 - Added a cross-platform regression that places a valid secret file at an intermediate path component, then attempts to load a child beneath it. The loader must fail closed rather than treating a regular file as a directory.
 - No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
