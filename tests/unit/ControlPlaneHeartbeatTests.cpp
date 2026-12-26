@@ -52,6 +52,7 @@ int main() {
           "peer can be registered for inbound ping handling");
     auto remote_ping = ping;
     remote_ping.payload[0] = 0;
+    remote_ping.payload[8] = 5;
     dwe::world::ServerControlFrame pong;
     auto malformed_ping = remote_ping;
     malformed_ping.payload.pop_back();
@@ -61,6 +62,10 @@ int main() {
           "incoming ping requests a pong");
     check(monitor.on_frame(8, remote_ping, &pong, start + 12ms) == Result::Invalid,
           "replayed ping sequence is rejected");
+    auto stale_ping = remote_ping;
+    stale_ping.payload[8] = 4;
+    check(monitor.on_frame(8, stale_ping, &pong, start + 12ms) == Result::Invalid,
+          "older ping sequence is rejected after a newer sequence");
     check(pong.kind == dwe::world::ServerControlFrameKind::Heartbeat &&
           pong.payload.size() == 9 && pong.payload[0] == 1,
           "pong has bounded fixed-size payload");

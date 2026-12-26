@@ -1,3 +1,8 @@
+### Cover out-of-order inbound heartbeat sequences (2026-12-26)
+- Added a regression for a peer sending sequence 5 followed by sequence 4. The monitor must reject the older frame, not only an exact replay.
+- The implementation already enforces strict monotonicity with `sequence <= last_remote_sequence`; this change locks that behavior into the unit tests.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Reject re-registration of timed-out heartbeat sessions (2026-12-26)
 - `ControlPlaneHeartbeatMonitor::authenticated` no longer reports success when the same session/server pair is re-registered after its heartbeat timeout has been latched. The timed-out peer remains terminal until the caller disconnects it; a fresh authenticated session must be registered after removal.
 - Added a regression proving that same-identity re-registration is still idempotent while healthy, but fails after timeout. This keeps the return value consistent with the monitor's terminal timeout state.
