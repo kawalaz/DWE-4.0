@@ -77,7 +77,8 @@ inline bool constant_time_equal(std::span<const std::uint8_t> a, std::span<const
 // Overwrites memory in a way the optimizer may not remove (for key material).
 void secure_zero(void* data, std::size_t length);
 
-// Source of random bytes for secrets and keys. It returns false when no secure randomness could be
+// Source of random bytes for secrets and keys. A zero-length request succeeds (even with out == nullptr);
+// a non-zero request with out == nullptr fails. It returns false when no secure randomness could be
 // obtained; callers must then refuse to create keys (never fall back to something weaker).
 //
 // The default draws straight from the operating system's CSPRNG: getrandom() (Linux), BCryptGenRandom

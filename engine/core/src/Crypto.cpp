@@ -252,6 +252,7 @@ void secure_zero(void* data, std::size_t length) {
 
 bool os_random(std::uint8_t* out, std::size_t length) {
     if (length == 0) return true;
+    if (out == nullptr) return false;
 #if defined(_WIN32)
     while (length > 0) {
         const ULONG chunk = static_cast<ULONG>(std::min<std::size_t>(length, 1u << 20));
@@ -267,6 +268,7 @@ bool os_random(std::uint8_t* out, std::size_t length) {
             if (errno == EINTR) continue;
             break;  // e.g. ENOSYS on a very old kernel: try /dev/urandom below
         }
+        if (got == 0) break;  // Avoid a zero-progress loop; try /dev/urandom below.
         out += got;
         length -= static_cast<std::size_t>(got);
     }
@@ -300,6 +302,8 @@ RandomFn deterministic_random(std::uint64_t seed) {
     // splitmix64 stream; shared state so copies of the function continue the same sequence.
     auto state = std::make_shared<std::uint64_t>(seed + 0x9E3779B97F4A7C15ULL);
     return [state](std::uint8_t* out, std::size_t length) {
+        if (length == 0) return true;
+        if (out == nullptr) return false;
         for (std::size_t i = 0; i < length; i += 8) {
             std::uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
