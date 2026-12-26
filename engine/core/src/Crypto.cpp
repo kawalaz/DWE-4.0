@@ -163,6 +163,9 @@ void HmacSha256::set_key(std::span<const std::uint8_t> key) {
         ipad[i] = static_cast<std::uint8_t>(block[i] ^ 0x36);
         opad[i] = static_cast<std::uint8_t>(block[i] ^ 0x5c);
     }
+    // Re-keying an existing object must erase the previous key-derived schedule first.
+    inner_.wipe();
+    outer_.wipe();
     inner_.reset();
     inner_.update(ipad, 64);
     outer_.reset();

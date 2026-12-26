@@ -87,6 +87,19 @@ int main() {
     for (const auto& c : kHmac) {
         check(hex(HmacSha256::mac(unhex(c.key_hex), unhex(c.message_hex))) == c.mac_hex, std::string("HMAC-SHA-256: ") + c.label);
     }
+    {
+        // Re-keying replaces both short and long HMAC key schedules.
+        const auto short_key = unhex(kHmac[1].key_hex);
+        const auto long_key = unhex(kHmac[4].key_hex);
+        const auto short_message = unhex(kHmac[1].message_hex);
+        const auto long_message = unhex(kHmac[4].message_hex);
+        HmacSha256 rekeyed(short_key);
+        rekeyed.set_key(long_key);
+        check(hex(rekeyed.compute(long_message)) == kHmac[4].mac_hex, "HMAC re-key from short to long key");
+        rekeyed.set_key(short_key);
+        check(hex(rekeyed.compute(short_message)) == kHmac[1].mac_hex, "HMAC re-key from long to short key");
+    }
+
     {   // The precomputed key schedule must be reusable and give the same result every time.
         const auto key = unhex(kHmac[1].key_hex);
         const HmacSha256 h(key);

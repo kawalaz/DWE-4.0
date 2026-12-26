@@ -3689,3 +3689,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `HmacSha256::compute` now securely clears the 32-byte inner digest immediately after it has been absorbed into the outer SHA-256 working state.
 - The digest is derived from the authenticated message and the keyed inner state; retaining it as an ordinary stack temporary until function return was unnecessary. The final MAC output remains unchanged, and the copied inner/outer SHA-256 working states are still wiped before return.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Wipe the previous HMAC schedule when re-keying (2026-12-26)
+- `HmacSha256::set_key` now wipes both existing SHA-256 working states before resetting them with a replacement key, preventing the previous key-derived inner/outer schedules from being overwritten without explicit zeroization.
+- Added regression coverage for re-keying in both directions: short key to a 131-byte key and back to the short key, checked against the existing RFC 4231 vectors.
+- Key and MAC semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
