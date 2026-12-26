@@ -121,6 +121,13 @@ int main() {
     check(applied == 2 && handoff.last_delta_sequence() == 12, "contiguous delta cursor");
     check(!handoff.seal_final_delta(11), "reject incomplete final delta seal");
     check(handoff.seal_final_delta(12), "seal final delta");
+    int post_seal_apply_calls = 0;
+    ReplicationBatch delta13{ReplicationKind::Delta, 13, {}, {}, 0};
+    check(!handoff.apply_final_delta(delta13, [&](const ReplicationBatch&) {
+        ++post_seal_apply_calls;
+        return true;
+    }) && post_seal_apply_calls == 0 && handoff.last_delta_sequence() == 12,
+          "reject deltas after the final stream has been sealed");
 
     // A target outage blocks the fence without disturbing the old authority.
     check(directory.set_server_availability({2}, ServerAvailability::Offline),
@@ -269,6 +276,52 @@ int main() {
     check(commit_record && commit_record->event == RegionHandoffJournalEvent::Activated,
           "activation milestone persisted");
     check(!journal_handoff.abort([] { return true; }), "journal handoff cannot abort after authority commit");
+
+    // A throwing delta callback may have partially changed target staging. Persist
+    // ReconciliationRequired and poison the coordinator instead of allowing a retry.
+    RegionAuthority delta_authority;
+    WorldRegionDirectory delta_directory;
+    RegionMigrationCoordinator delta_migration(delta_authority, delta_directory);
+    check(delta_directory.register_server({33}), "register delta source");
+    check(delta_directory.register_server({34}), "register delta target");
+    check(delta_migration.assign_region({39}, {33}), "assign delta region");
+    RegionStateTransferReceiver delta_receiver({34}, {33}, 1, limits);
+    MemoryJournalStore delta_store;
+    RegionHandoffJournal delta_journal;
+    RegionHandoffCoordinator delta_handoff(delta_migration, delta_receiver,
+        delta_journal, delta_store, 39001);
+    check(delta_handoff.begin({39}, {33}, {34}, 1), "begin throwing-delta handoff");
+    RegionStateSnapshot delta_snapshot{{39}, {33}, 1, 100, {}};
+    auto delta_package = make_region_state_transfer(delta_snapshot, {34}, limits);
+    check(delta_package && delta_handoff.begin_snapshot(delta_package->manifest),
+          "begin throwing-delta snapshot");
+    if (delta_package) {
+        for (std::size_t i = 0; i < delta_package->chunks.size(); ++i)
+            delta_handoff.accept_snapshot_chunk(i, delta_package->chunks[i]);
+    }
+    check(delta_handoff.stage_snapshot([](const RegionStateSnapshot&) { return true; }),
+          "stage throwing-delta snapshot");
+    check(delta_handoff.freeze_source([] { return true; }),
+          "freeze source before throwing delta");
+    ReplicationBatch throwing_delta{ReplicationKind::Delta, 101, {}, {}, 0};
+    int throwing_delta_calls = 0;
+    check(!delta_handoff.apply_final_delta(throwing_delta, [&](const ReplicationBatch&) -> bool {
+        ++throwing_delta_calls;
+        throw 1;
+    }), "convert throwing delta callback into reconciliation failure");
+    check(throwing_delta_calls == 1 &&
+          !delta_handoff.apply_final_delta(throwing_delta, [&](const ReplicationBatch&) {
+              ++throwing_delta_calls;
+              return true;
+          }) && throwing_delta_calls == 1,
+          "block retries after an ambiguous delta callback");
+    RegionHandoffJournal delta_recovered;
+    check(delta_recovered.recover(delta_store), "recover throwing-delta journal");
+    auto ambiguous_delta = delta_recovered.latest(39001, {39}, {33}, {34}, 1);
+    check(ambiguous_delta &&
+          ambiguous_delta->event == RegionHandoffJournalEvent::ReconciliationRequired &&
+          ambiguous_delta->snapshot_sequence == 100,
+          "persist reconciliation marker for ambiguous delta application");
 
     // An ambiguous activation callback is quarantined and cannot be retried.
     RegionAuthority activation_authority;

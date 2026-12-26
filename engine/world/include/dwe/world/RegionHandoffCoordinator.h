@@ -154,14 +154,26 @@ public:
     }
 
     // Delta sequence numbers must be contiguous after the transferred snapshot.
-    // The callback applies each delta to the isolated target staging area, not live state.
+    // Deltas are accepted only before the final stream is sealed. A false callback
+    // result must guarantee no staging mutation; a throw is ambiguous and requires
+    // reconciliation because the callback may have partially applied the delta.
     bool apply_final_delta(const ReplicationBatch& delta, const DeltaApplyFn& apply) {
-        if ((phase_ != RegionHandoffPhase::SourceFrozen &&
-             phase_ != RegionHandoffPhase::FinalDeltaStaged) ||
+        if (journal_failed_ || phase_ != RegionHandoffPhase::SourceFrozen ||
             !apply || delta.kind != ReplicationKind::Delta ||
             last_delta_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
-            delta.sequence != last_delta_sequence_ + 1 || !apply(delta))
+            delta.sequence != last_delta_sequence_ + 1)
             return false;
+
+        bool applied = false;
+        try {
+            applied = apply(delta);
+        } catch (...) {
+            if (journal_)
+                (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired);
+            journal_failed_ = true;
+            return false;
+        }
+        if (!applied) return false;
         last_delta_sequence_ = delta.sequence;
         return true;
     }

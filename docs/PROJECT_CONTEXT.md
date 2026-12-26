@@ -1,3 +1,8 @@
+### Close region handoff delta stream after sealing (2026-12-26)
+- `RegionHandoffCoordinator::apply_final_delta` now accepts deltas only while the source is frozen and before `FinalDeltaSealed`. Previously, a delta could be applied to target staging after the durable final-sequence marker, leaving staged state ahead of the committed handoff record.
+- A throwing delta callback is treated as ambiguous: journal mode records `ReconciliationRequired`, and the coordinator is poisoned so the same delta cannot be retried automatically. A callback returning `false` must guarantee that it made no staging mutation.
+- Added regressions for rejecting post-seal deltas and for a throwing callback that persists the reconciliation marker and blocks retries. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Reject late heartbeat responses at receive time (2026-12-26)
 - A matching pong received at or after its outstanding ping deadline is now classified as a heartbeat timeout immediately in `on_frame`, rather than being accepted until the next periodic `poll`.
 - The control-plane service closes the expired session with `HeartbeatTimeout` diagnostics and increments its timeout metrics; it no longer misclassifies this race as a protocol violation.
