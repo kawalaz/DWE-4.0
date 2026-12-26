@@ -3737,3 +3737,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Sha256::update(data, 0) now returns before pointer arithmetic or memory operations, so callers may pass a null pointer for an empty update.
 - Documented the pointer/length contract and added a regression confirming a null zero-length update leaves the empty-message digest unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Cover null zero-length SHA-256 updates with buffered input (2026-12-26)
+- Extended the null/zero-length update regression to cover both an empty hash and a hash that already contains a buffered partial block.
+- The second case verifies that `update(nullptr, 0)` leaves the pending bytes unchanged and produces the known SHA-256 digest for `abc`.
+- Test-only; no production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

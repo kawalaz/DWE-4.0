@@ -98,6 +98,15 @@ int main() {
         check(hex(empty_update.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
               "SHA-256 zero-length null update is a no-op");
     }
+    {
+        // A null zero-length update must also preserve an already buffered partial block.
+        Sha256 partial_update;
+        const auto prefix = to_bytes("abc");
+        partial_update.update(prefix);
+        partial_update.update(nullptr, 0);
+        check(hex(partial_update.finish()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "SHA-256 zero-length null update preserves a pending partial block");
+    }
     {   // FIPS 180-4: one million repetitions of 'a'
         Sha256 s;
         const std::vector<std::uint8_t> block(1000, 'a');
