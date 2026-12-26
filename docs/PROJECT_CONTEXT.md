@@ -3665,3 +3665,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Cover accepted 0600 and group-writable secret-file modes (2026-12-26)
 - Added explicit POSIX coverage that exact mode `0600` is accepted and a group-writable file is rejected. Together with the existing `0400` positive case and broader permission regressions, this checks both documented accepted modes and write-access rejection.
 - Production validation remains unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject owner-write-only POSIX secret-file mode (2026-12-26)
+- Added a POSIX regression for mode `0200`: a secret file that is writable by its owner but not readable must be refused.
+- This explicitly covers a non-accepted owner-only mode alongside the existing exact `0600`/`0400` acceptance tests and other invalid-mode checks. Production validation is unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
