@@ -312,6 +312,16 @@ int main() {
                         fs::perm_options::replace);
         check(!load_secret_file(owner_setuid, 16, &err) && err.find("0600 or 0400") != std::string::npos,
               "a secret file with the set-user-ID bit is refused");
+        const std::string owner_setgid = write("owner_setgid", good_hex);
+        fs::permissions(owner_setgid, fs::perms::owner_read | fs::perms::owner_write | fs::perms::set_gid,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_setgid, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a secret file with the set-group-ID bit is refused");
+        const std::string owner_sticky = write("owner_sticky", good_hex);
+        fs::permissions(owner_sticky, fs::perms::owner_read | fs::perms::owner_write | fs::perms::sticky_bit,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_sticky, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a secret file with the sticky bit is refused");
         const std::string symlink_file = (dir / "secret_symlink").string();
         std::error_code symlink_error;
         fs::create_symlink(owner_only, symlink_file, symlink_error);

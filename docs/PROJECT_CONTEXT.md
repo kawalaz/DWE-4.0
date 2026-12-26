@@ -3655,3 +3655,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject special POSIX permission bits on secret files (2026-12-26)
 - Added a POSIX regression that sets the set-user-ID bit on an otherwise owner-only secret file and verifies the loader rejects it. This covers the special-bit portion of the exact `0600`/`0400` mode contract, in addition to the existing owner-execute regression.
 - Production validation remains unchanged and masks the full `07777` permission field. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject all POSIX special permission bits on secret files (2026-12-26)
+- Extended the exact-mode regression coverage beyond set-user-ID: set-group-ID and sticky bits are now independently applied to otherwise owner-only secret files and must also be rejected.
+- Production validation remains unchanged and checks the complete `07777` permission field. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
