@@ -111,11 +111,22 @@ public:
             if (receiver_.storage_indeterminate()) journal_failed_ = true;
             return false;
         }
-        const bool staged = receiver_.activate([&](const RegionStateSnapshot& snapshot) {
-            return snapshot.region == region_ && snapshot.source == source_ &&
-                   snapshot.source_epoch == source_epoch_ &&
-                   snapshot.sequence == snapshot_sequence_ && stage(snapshot);
-        }, now);
+        bool staged = false;
+        try {
+            staged = receiver_.activate([&](const RegionStateSnapshot& snapshot) {
+                return snapshot.region == region_ && snapshot.source == source_ &&
+                       snapshot.source_epoch == source_epoch_ &&
+                       snapshot.sequence == snapshot_sequence_ && stage(snapshot);
+            }, now);
+        } catch (...) {
+            // The host staging callback may have partially mutated isolated target
+            // state before throwing. Treat that outcome as ambiguous and quarantine
+            // this handoff rather than allowing a second staging attempt.
+            if (journal_)
+                (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired);
+            journal_failed_ = true;
+            return false;
+        }
         if (!staged) return false;
         if (journal_ && !append_journal(RegionHandoffJournalEvent::SnapshotStaged)) {
             journal_failed_ = true;

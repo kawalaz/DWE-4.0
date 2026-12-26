@@ -323,6 +323,45 @@ int main() {
           ambiguous_delta->snapshot_sequence == 100,
           "persist reconciliation marker for ambiguous delta application");
 
+    // A throwing snapshot staging callback may have partially mutated the target's
+    // isolated staging area. Persist reconciliation and block automatic retries.
+    RegionAuthority stage_authority;
+    WorldRegionDirectory stage_directory;
+    RegionMigrationCoordinator stage_migration(stage_authority, stage_directory);
+    check(stage_directory.register_server({43}), "register snapshot-stage source");
+    check(stage_directory.register_server({44}), "register snapshot-stage target");
+    check(stage_migration.assign_region({49}, {43}), "assign snapshot-stage region");
+    RegionStateTransferReceiver stage_receiver({44}, {43}, 1, limits);
+    MemoryJournalStore stage_store;
+    RegionHandoffJournal stage_journal;
+    RegionHandoffCoordinator stage_handoff(stage_migration, stage_receiver,
+        stage_journal, stage_store, 49001);
+    check(stage_handoff.begin({49}, {43}, {44}, 1), "begin throwing snapshot-stage handoff");
+    RegionStateSnapshot stage_snapshot{{49}, {43}, 1, 120, {}};
+    auto stage_package = make_region_state_transfer(stage_snapshot, {44}, limits);
+    check(stage_package && stage_handoff.begin_snapshot(stage_package->manifest),
+          "begin throwing snapshot-stage transfer");
+    if (stage_package) for (std::size_t i = 0; i < stage_package->chunks.size(); ++i)
+        stage_handoff.accept_snapshot_chunk(i, stage_package->chunks[i]);
+    int stage_calls = 0;
+    check(!stage_handoff.stage_snapshot([&](const RegionStateSnapshot&) -> bool {
+        ++stage_calls;
+        throw 1;
+    }), "throwing snapshot-stage callback is quarantined");
+    check(stage_calls == 1 &&
+          !stage_handoff.stage_snapshot([&](const RegionStateSnapshot&) {
+              ++stage_calls;
+              return true;
+          }) && stage_calls == 1,
+          "ambiguous snapshot staging blocks automatic retry");
+    RegionHandoffJournal stage_recovered;
+    check(stage_recovered.recover(stage_store), "recover ambiguous snapshot-stage journal");
+    auto ambiguous_stage = stage_recovered.latest(49001, {49}, {43}, {44}, 1);
+    check(ambiguous_stage &&
+          ambiguous_stage->event == RegionHandoffJournalEvent::ReconciliationRequired &&
+          ambiguous_stage->snapshot_sequence == 120,
+          "persist reconciliation marker for ambiguous snapshot staging");
+
     // A throwing client-scope rebind may have partially changed subscriptions.
     // It must be journaled as ambiguous and must not be retried automatically.
     RegionAuthority notify_authority;

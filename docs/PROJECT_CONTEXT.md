@@ -1,3 +1,8 @@
+### Quarantine ambiguous snapshot staging during region handoff (2026-12-26)
+- `RegionHandoffCoordinator::stage_snapshot` now catches exceptions from the host staging callback. Because the callback may have partially mutated isolated target state, journal mode persists `ReconciliationRequired` and the coordinator blocks automatic retries.
+- A callback returning `false` remains a definite no-op contract and is retryable. Added a regression proving that a throwing callback is invoked once and the reconciliation marker survives journal recovery.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Quarantine ambiguous client-scope notification during region handoff (2026-12-26)
 - `RegionHandoffCoordinator::commit_authority` now treats an exception from the post-fence client replication-scope notification callback as ambiguous. The authority lease remains committed, the journal records `ReconciliationRequired`, and the coordinator blocks automatic retries.
 - A callback returning `false` is explicitly required to make no client-scope mutation; only that definite no-op failure remains retryable. Added a regression proving that a throwing callback is invoked once and the reconciliation marker survives journal recovery.
