@@ -1,3 +1,8 @@
+### Enforce the documented POSIX secret-file modes (2026-12-26)
+- POSIX secret-file loading now accepts only permission modes 0600 and 0400, matching the public API contract. Previously it rejected group/other access but still accepted owner-executable modes such as 0700.
+- Added a POSIX regression proving mode 0700 is refused while the existing 0400 acceptance test remains. Windows behavior is unchanged.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Test secret-file parser size boundaries (2026-12-26)
 - Added cross-platform file-loader regressions for both sides of the parser's 4096-byte decoded-secret limit: exactly 4096 bytes is accepted, while 4097 bytes is refused.
 - This is test-only coverage of the existing parser bound; no runtime behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

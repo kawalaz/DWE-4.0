@@ -302,6 +302,11 @@ int main() {
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
+        const std::string owner_executable = write("owner_executable", good_hex);
+        fs::permissions(owner_executable, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_executable, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "an owner-executable secret file with mode 0700 is refused");
         const std::string symlink_file = (dir / "secret_symlink").string();
         std::error_code symlink_error;
         fs::create_symlink(owner_only, symlink_file, symlink_error);

@@ -215,9 +215,10 @@ std::optional<std::vector<std::uint8_t>> load_secret_file(const std::string& pat
         if (error) *error = "'" + path + "' is not a regular file";
         return std::nullopt;
     }
-    if ((info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+    const auto permissions = info.st_mode & 07777;
+    if (permissions != 0600 && permissions != 0400) {
         ::close(fd);
-        if (error) *error = "secret file '" + path + "' is accessible by group or others; restrict it (chmod 600)";
+        if (error) *error = "secret file '" + path + "' must have permissions 0600 or 0400";
         return std::nullopt;
     }
     while (!complete && ok) {
