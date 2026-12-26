@@ -92,6 +92,18 @@ void Sha256::compress(const std::uint8_t* block) {
     }
     state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
     state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+
+    // The message schedule and working variables can contain key-derived data during HMAC.
+    // Clear them explicitly rather than leaving them in the stack frame.
+    secure_zero(w, sizeof(w));
+    secure_zero(&a, sizeof(a));
+    secure_zero(&b, sizeof(b));
+    secure_zero(&c, sizeof(c));
+    secure_zero(&d, sizeof(d));
+    secure_zero(&e, sizeof(e));
+    secure_zero(&f, sizeof(f));
+    secure_zero(&g, sizeof(g));
+    secure_zero(&h, sizeof(h));
 }
 
 void Sha256::update(const std::uint8_t* data, std::size_t length) {

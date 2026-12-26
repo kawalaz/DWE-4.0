@@ -3713,3 +3713,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI #1621 exposed that the moved-from-object reuse assertion referenced the long-key fixture variables from a different lexical block.
 - Declared the RFC 4231 #6 long key and message in the assignment test's own scope. The test intent and production code are unchanged.
 - Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
+
+### Zeroize SHA-256 compression working state (2026-12-26)
+- `Sha256::compress` now securely clears its 64-word message schedule and eight working variables after folding the round result into the persistent hash state.
+- These stack values can be derived from HMAC key-pad blocks and authenticated message data. The hash output and compression result are unchanged; this is explicit stack-temporary cleanup, not a side-channel audit.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
