@@ -323,6 +323,49 @@ int main() {
           ambiguous_delta->snapshot_sequence == 100,
           "persist reconciliation marker for ambiguous delta application");
 
+    // A throwing client-scope rebind may have partially changed subscriptions.
+    // It must be journaled as ambiguous and must not be retried automatically.
+    RegionAuthority notify_authority;
+    WorldRegionDirectory notify_directory;
+    RegionMigrationCoordinator notify_migration(notify_authority, notify_directory);
+    check(notify_directory.register_server({35}), "register notification source");
+    check(notify_directory.register_server({36}), "register notification target");
+    check(notify_migration.assign_region({40}, {35}), "assign notification region");
+    RegionStateTransferReceiver notify_receiver({36}, {35}, 1, limits);
+    MemoryJournalStore notify_store;
+    RegionHandoffJournal notify_journal;
+    RegionHandoffCoordinator notify_handoff(notify_migration, notify_receiver,
+        notify_journal, notify_store, 40001);
+    check(notify_handoff.begin({40}, {35}, {36}, 1), "begin notification handoff");
+    RegionStateSnapshot notify_snapshot{{40}, {35}, 1, 110, {}};
+    auto notify_package = make_region_state_transfer(notify_snapshot, {36}, limits);
+    check(notify_package && notify_handoff.begin_snapshot(notify_package->manifest),
+          "begin notification snapshot");
+    if (notify_package) for (std::size_t i = 0; i < notify_package->chunks.size(); ++i)
+        notify_handoff.accept_snapshot_chunk(i, notify_package->chunks[i]);
+    check(notify_handoff.stage_snapshot([](const RegionStateSnapshot&) { return true; }),
+          "stage notification snapshot");
+    check(notify_handoff.freeze_source([] { return true; }), "freeze notification source");
+    check(notify_handoff.seal_final_delta(110), "seal notification delta");
+    int notify_calls = 0;
+    check(!notify_handoff.commit_authority([&](RegionID, ServerID, std::uint64_t) -> bool {
+        ++notify_calls;
+        throw 1;
+    }), "throwing client notification is ambiguous");
+    check(notify_calls == 1 &&
+          !notify_handoff.commit_authority([&](RegionID, ServerID, std::uint64_t) {
+              ++notify_calls;
+              return true;
+          }) && notify_calls == 1,
+          "ambiguous client notification blocks automatic retry");
+    RegionHandoffJournal notify_recovered;
+    check(notify_recovered.recover(notify_store), "recover ambiguous notification journal");
+    auto ambiguous_notification = notify_recovered.latest(40001, {40}, {35}, {36}, 1);
+    check(ambiguous_notification &&
+          ambiguous_notification->event == RegionHandoffJournalEvent::ReconciliationRequired &&
+          ambiguous_notification->final_delta_sequence == 110,
+          "persist reconciliation marker for ambiguous client notification");
+
     // An ambiguous activation callback is quarantined and cannot be retried.
     RegionAuthority activation_authority;
     WorldRegionDirectory activation_directory;

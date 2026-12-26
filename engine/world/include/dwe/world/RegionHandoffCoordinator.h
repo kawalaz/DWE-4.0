@@ -196,8 +196,8 @@ public:
 
     // Once authority is fenced, rollback to the old owner is deliberately forbidden.
     // The optional callback is the host's serialized hook for rebinding every interested
-    // client's region replication coordinator to the committed epoch. If it fails after
-    // the lease transfer, the handoff stays committed and the callback can be retried.
+    // client's region replication coordinator to the committed epoch. A false result must
+    // guarantee no client scope mutation; a throw is ambiguous and requires reconciliation.
     bool commit_authority(const AuthorityCommittedFn& notify_clients = {}) {
         if (journal_failed_) return false;
         if (phase_ == RegionHandoffPhase::FinalDeltaStaged) {
@@ -231,8 +231,18 @@ public:
         }
 
         if (authority_commit_notification_required_ && !authority_commit_notified_) {
-            if (!notify_clients || !notify_clients(region_, target_, source_epoch_ + 1))
+            if (!notify_clients) return false;
+            bool notified = false;
+            try {
+                notified = notify_clients(region_, target_, source_epoch_ + 1);
+            } catch (...) {
+                if (journal_)
+                    (void)append_journal(RegionHandoffJournalEvent::ReconciliationRequired,
+                                         final_delta_sequence_);
+                journal_failed_ = true;
                 return false;
+            }
+            if (!notified) return false;
             authority_commit_notified_ = true;
         }
         return true;
