@@ -47,7 +47,8 @@ private:
 // absorbed at set_key() time, so each MAC costs only the message blocks plus two finalizations.
 class HmacSha256 {
 public:
-    HmacSha256() = default;
+    // A default-constructed instance is a valid HMAC with an empty key.
+    HmacSha256() { set_key({}); }
     explicit HmacSha256(std::span<const std::uint8_t> key) { set_key(key); }
     HmacSha256(const HmacSha256&) = default;
     HmacSha256(HmacSha256&& other) noexcept;

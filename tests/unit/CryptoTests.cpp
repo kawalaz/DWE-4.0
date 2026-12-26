@@ -113,6 +113,13 @@ int main() {
         for (int i = 0; i < 1000; ++i) s.update(block);
         check(hex(s.finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256: one million 'a'");
     }
+    {
+        // Default construction must initialize the RFC 2104 empty-key schedule, not an unkeyed SHA state.
+        HmacSha256 empty_key;
+        check(hex(empty_key.compute(std::span<const std::uint8_t>{})) ==
+                  "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad",
+              "HMAC-SHA-256 default constructor uses the empty key");
+    }
     for (const auto& c : kHmac) {
         check(hex(HmacSha256::mac(unhex(c.key_hex), unhex(c.message_hex))) == c.mac_hex, std::string("HMAC-SHA-256: ") + c.label);
     }

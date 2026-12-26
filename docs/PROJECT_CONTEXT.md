@@ -3743,3 +3743,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the null/zero-length update regression to cover both an empty hash and a hash that already contains a buffered partial block.
 - The second case verifies that `update(nullptr, 0)` leaves the pending bytes unchanged and produces the known SHA-256 digest for `abc`.
 - Test-only; no production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Initialize default HMAC objects with the empty-key schedule (2026-12-26)
+- The default `HmacSha256` constructor previously left its inner/outer SHA-256 objects in their plain initial state, so calling `compute` before `set_key` did not calculate a valid HMAC.
+- Default construction now initializes the RFC 2104 schedule for an empty key, making the default object a valid, deterministic HMAC instance. Explicit-key construction and later re-keying remain unchanged.
+- Added the independently generated empty-key/empty-message SHA-256 HMAC vector (`b613679a…4292c5ad`) as a regression. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
