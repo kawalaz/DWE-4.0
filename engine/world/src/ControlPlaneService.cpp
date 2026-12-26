@@ -715,6 +715,7 @@ void ControlPlaneService::run() noexcept {
             // monitored; only desired outbound peers participate in reconnect policy.
             std::vector<ControlPlaneEvent> application_batch;
             application_batch.reserve(batch.size());
+            std::vector<dwe::core::SessionId> heartbeat_timeout_sessions;
             for (auto& event : batch) {
                 if (event.kind == ControlPlaneEventKind::PeerAuthenticated) {
                     if (!heartbeat_monitor.authenticated(event.session, event.server, retry_now)) {
@@ -764,6 +765,18 @@ void ControlPlaneService::run() noexcept {
                         disconnected.diagnostic = "failed to queue heartbeat response";
                         application_batch.push_back(std::move(disconnected));
                     }
+                } else if (frame_result == ControlPlaneHeartbeatFrameResult::TimedOut &&
+                           control_plane_->close_peer(event.session)) {
+                    ++heartbeat_timeouts;
+                    heartbeat_timeout_sessions.push_back(event.session);
+                    heartbeat_monitor.disconnected(event.session);
+                    ControlPlaneEvent disconnected;
+                    disconnected.kind = ControlPlaneEventKind::PeerDisconnected;
+                    disconnected.session = event.session;
+                    disconnected.server = event.server;
+                    disconnected.failure_reason = ControlPlaneFailureReason::HeartbeatTimeout;
+                    disconnected.diagnostic = "peer sent its heartbeat response after the deadline";
+                    application_batch.push_back(std::move(disconnected));
                 } else if (frame_result == ControlPlaneHeartbeatFrameResult::Invalid &&
                            control_plane_->close_peer(event.session)) {
                     heartbeat_monitor.disconnected(event.session);
@@ -778,7 +791,6 @@ void ControlPlaneService::run() noexcept {
                 // A valid pong is consumed; a valid ping is answered above.
             }
 
-            std::vector<dwe::core::SessionId> heartbeat_timeout_sessions;
             for (const auto& action : heartbeat_monitor.poll(retry_now)) {
                 if (!action.timed_out &&
                     control_plane_->queue(action.session, action.frame))

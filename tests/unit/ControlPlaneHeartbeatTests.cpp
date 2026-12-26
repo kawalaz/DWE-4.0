@@ -81,11 +81,14 @@ int main() {
     actions = monitor.poll(start + 23ms);
     check(actions.size() == 1 && !actions[0].timed_out,
           "next heartbeat is scheduled after successful pong");
-    actions = monitor.poll(start + 53ms);
-    check(actions.size() == 1 && actions[0].timed_out,
-          "missing pong produces timeout");
-    check(monitor.poll(start + 54ms).empty(),
-          "a timed-out peer is reported only once");
+    auto late_pong = actions.empty() ? dwe::world::ServerControlFrame{} : actions[0].frame;
+    late_pong.payload[0] = 1;
+    check(monitor.on_frame(7, late_pong, nullptr, start + 53ms) == Result::TimedOut,
+          "matching pong received at the deadline is rejected as a timeout");
+    check(monitor.poll(start + 53ms).empty(),
+          "late pong latches timeout without requiring a later poll");
+    check(monitor.on_frame(7, late_pong, nullptr, start + 54ms) == Result::Invalid,
+          "a timed-out peer cannot submit another heartbeat frame");
     check(!monitor.authenticated(7, dwe::world::ServerID{7}, start + 54ms),
           "a timed-out session cannot be re-registered in place");
     check(monitor.on_frame(7, remote_pong, nullptr, start + 54ms) == Result::Invalid,

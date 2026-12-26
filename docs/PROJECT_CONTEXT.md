@@ -1,3 +1,8 @@
+### Reject late heartbeat responses at receive time (2026-12-26)
+- A matching pong received at or after its outstanding ping deadline is now classified as a heartbeat timeout immediately in `on_frame`, rather than being accepted until the next periodic `poll`.
+- The control-plane service closes the expired session with `HeartbeatTimeout` diagnostics and increments its timeout metrics; it no longer misclassifies this race as a protocol violation.
+- Added deterministic coverage for a matching pong arriving exactly at the deadline without an intervening monitor poll. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Cover out-of-order inbound heartbeat sequences (2026-12-26)
 - Added a regression for a peer sending sequence 5 followed by sequence 4. The monitor must reject the older frame, not only an exact replay.
 - The implementation already enforces strict monotonicity with `sequence <= last_remote_sequence`; this change locks that behavior into the unit tests.

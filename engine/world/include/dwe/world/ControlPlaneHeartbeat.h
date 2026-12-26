@@ -23,7 +23,8 @@ enum class ControlPlaneHeartbeatFrameResult : std::uint8_t {
     NotHeartbeat,
     PongRequired,
     PongAccepted,
-    Invalid
+    Invalid,
+    TimedOut
 };
 
 struct ControlPlaneHeartbeatAction {
@@ -93,6 +94,10 @@ public:
         if (frame.payload[0] != 1 || peer.outstanding == 0 ||
             sequence != peer.outstanding)
             return ControlPlaneHeartbeatFrameResult::Invalid;
+        if (now >= peer.ping_sent && now - peer.ping_sent >= limits_.timeout) {
+            peer.timeout_reported = true;
+            return ControlPlaneHeartbeatFrameResult::TimedOut;
+        }
 
         peer.outstanding = 0;
         peer.last_activity = now;
