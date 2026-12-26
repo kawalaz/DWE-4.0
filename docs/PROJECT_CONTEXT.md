@@ -1,3 +1,8 @@
+### Validate recovery records before classifying authority state (2026-12-27)
+- The read-only handoff recovery assessor now validates the complete journal-record shape before interpreting its event. Records without a durable sequence, transfer identity, valid event payload, or required snapshot/delta milestones are rejected as StateMismatch instead of being treated as terminal or actionable recovery states.
+- Added a regression for an Activated-shaped record with no durable journal sequence. ReconciliationRequired still receives host-inspection classification only when its journal record itself is valid.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Require a stable target route for terminal handoff recovery (2026-12-27)
 - Recovery assessment now classifies an Activated journal record as terminal only when the target-owned route is Active or Unavailable and has no pending migration_target. A leftover migration marker or a still-migrating route is a state mismatch, not a completed handoff.
 - Added regressions for both inconsistent target-route shapes. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.

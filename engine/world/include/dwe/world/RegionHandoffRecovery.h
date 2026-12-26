@@ -30,6 +30,7 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
     using D = RegionHandoffRecoveryDisposition;
 
     if (!record) return D::NoJournalRecord;
+    if (!region_handoff_journal_detail::valid(*record)) return D::StateMismatch;
     // The marker itself means a prior side effect may have crossed an unknown
     // boundary. Missing or unavailable lease/route observations must not downgrade
     // that ambiguity to an ordinary state mismatch.

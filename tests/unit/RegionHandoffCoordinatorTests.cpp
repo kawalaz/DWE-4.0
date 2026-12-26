@@ -619,6 +619,12 @@ int main() {
     recovery_record.snapshot_sequence = 100;
     recovery_record.final_delta_sequence = 105;
     check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "recovery assessment rejects records without a durable journal sequence");
+    recovery_record.sequence = 1;
+    check(assess_region_handoff_recovery(recovery_record,
         RegionLease{ServerID{51}, 4},
         RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
         == RegionHandoffRecoveryDisposition::StateMismatch,
