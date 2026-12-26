@@ -3845,3 +3845,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject target authority before the handoff commit-intent milestone (2026-12-27)
 - Added a direct recovery-assessment regression proving that a journal ending at `FinalDeltaSealed` is a state mismatch when the target already owns the region lease and stable route. The authority transfer cannot be treated as committed before the durable `AuthorityCommitIntent` milestone.
 - Production classification already enforced this boundary; this change adds focused regression coverage only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover startup assessment of overlapping region handoffs (2026-12-27)
+- Added regression coverage for read-only startup assessment when a region has terminal history plus multiple unresolved transfers. The conflict report must include only unresolved transfer IDs and identify the differing target while preserving the source/epoch identity.
+- The test also verifies terminal `Aborted` history remains independently classified and that assessment does not mutate the authority lease, route, or journal. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

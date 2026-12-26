@@ -1,6 +1,7 @@
 #include "dwe/world/RegionHandoffCoordinator.h"
 #include "dwe/world/RegionHandoffJournal.h"
 #include "dwe/world/RegionHandoffRecovery.h"
+#include "dwe/world/RegionHandoffStartupAssessment.h"
 
 #include <filesystem>
 #include <iostream>
@@ -767,6 +768,79 @@ int main() {
         caller_lock.unlock();
     }
     std::filesystem::remove(lock_path, lock_cleanup_error);
+
+    // Startup assessment groups only unresolved transfers for the same region.
+    // A terminal handoff is retained in history but must not create a false conflict.
+    {
+        RegionAuthority startup_authority;
+        WorldRegionDirectory startup_directory;
+        check(startup_directory.register_server({81}), "register startup assessment source");
+        check(startup_directory.register_server({82}), "register startup assessment first target");
+        check(startup_directory.register_server({83}), "register startup assessment conflicting target");
+        check(startup_authority.assign({88}, {81}), "assign startup assessment authority");
+        check(startup_directory.assign_region({88}, {81}, 1),
+              "assign startup assessment route");
+
+        MemoryJournalStore startup_store;
+        RegionHandoffJournal startup_journal;
+        RegionHandoffJournalRecord terminal_record;
+        terminal_record.transfer_id = 88001;
+        terminal_record.region = {88};
+        terminal_record.source = {81};
+        terminal_record.target = {82};
+        terminal_record.source_epoch = 1;
+        check(startup_journal.append(startup_store, terminal_record),
+              "append terminal-conflict fixture Begun milestone");
+        terminal_record.event = RegionHandoffJournalEvent::Aborted;
+        check(startup_journal.append(startup_store, terminal_record),
+              "append terminal-conflict fixture Aborted milestone");
+
+        RegionHandoffJournalRecord unresolved_record;
+        unresolved_record.transfer_id = 88002;
+        unresolved_record.region = {88};
+        unresolved_record.source = {81};
+        unresolved_record.target = {82};
+        unresolved_record.source_epoch = 1;
+        check(startup_journal.append(startup_store, unresolved_record),
+              "append first unresolved startup transfer");
+        unresolved_record.transfer_id = 88003;
+        unresolved_record.target = {83};
+        check(startup_journal.append(startup_store, unresolved_record),
+              "append second unresolved startup transfer");
+
+        IndeterminateSnapshotStore startup_snapshots;
+        RegionSnapshotStoreInspection startup_inspection;
+        startup_inspection.health = RegionSnapshotStoreHealth::Healthy;
+        const auto startup_assessment = assess_region_handoff_startup_read_only(
+            startup_inspection, startup_journal, startup_snapshots,
+            startup_authority, startup_directory);
+        check(startup_assessment.transfers.size() == 3,
+              "startup assessment includes every latest transfer record");
+        check(startup_assessment.snapshot_reconciliation.consistent(),
+              "empty healthy snapshot inventory reconciles without findings");
+        check(startup_assessment.conflicting_regions.size() == 1 &&
+              startup_assessment.conflicting_regions.front().region == RegionID{88} &&
+              startup_assessment.conflicting_regions.front().transfer_ids ==
+                  std::vector<std::uint64_t>{88002, 88003} &&
+              startup_assessment.conflicting_regions.front().target_conflict &&
+              !startup_assessment.conflicting_regions.front().source_conflict &&
+              !startup_assessment.conflicting_regions.front().source_epoch_conflict,
+              "startup conflict groups unresolved transfers and excludes terminal history");
+        check(startup_assessment.transfers.front().disposition ==
+                  RegionHandoffRecoveryDisposition::TerminalAborted,
+              "terminal aborted transfer remains independently classified");
+        check(startup_assessment.has_conflicting_transfers() &&
+              startup_assessment.requires_host_inspection(),
+              "unresolved same-region transfers require operator inspection");
+        const auto startup_lease = startup_authority.lease({88});
+        const auto startup_route = startup_directory.lookup({88});
+        check(startup_lease && startup_lease->owner == ServerID{81} &&
+              startup_lease->epoch == 1 && startup_route &&
+              startup_route->owner == ServerID{81} && startup_route->epoch == 1 &&
+              startup_route->status == RegionRouteStatus::Active &&
+              startup_journal.next_sequence() == 5 && startup_store.append_calls == 4,
+              "read-only startup assessment does not mutate authority, route, or journal");
+    }
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
