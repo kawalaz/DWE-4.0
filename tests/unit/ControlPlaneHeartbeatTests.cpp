@@ -81,6 +81,8 @@ int main() {
           "missing pong produces timeout");
     check(monitor.poll(start + 54ms).empty(),
           "a timed-out peer is reported only once");
+    check(!monitor.authenticated(7, dwe::world::ServerID{7}, start + 54ms),
+          "a timed-out session cannot be re-registered in place");
     check(monitor.on_frame(7, remote_pong, nullptr, start + 54ms) == Result::Invalid,
           "late pong cannot revive a timed-out peer");
     monitor.disconnected(7);

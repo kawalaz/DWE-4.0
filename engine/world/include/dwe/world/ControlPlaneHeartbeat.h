@@ -55,7 +55,8 @@ public:
                        Clock::time_point now = Clock::now()) {
         if (!valid() || session == 0 || !server) return false;
         const auto existing = peers_.find(session);
-        if (existing != peers_.end()) return existing->second.server == server;
+        if (existing != peers_.end())
+            return existing->second.server == server && !existing->second.timeout_reported;
         if (peers_.size() >= limits_.max_peers) return false;
         peers_.emplace(session, Peer{server, now, {}, 0, 1});
         return true;

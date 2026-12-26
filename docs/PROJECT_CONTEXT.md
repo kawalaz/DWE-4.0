@@ -1,3 +1,8 @@
+### Reject re-registration of timed-out heartbeat sessions (2026-12-26)
+- `ControlPlaneHeartbeatMonitor::authenticated` no longer reports success when the same session/server pair is re-registered after its heartbeat timeout has been latched. The timed-out peer remains terminal until the caller disconnects it; a fresh authenticated session must be registered after removal.
+- Added a regression proving that same-identity re-registration is still idempotent while healthy, but fails after timeout. This keeps the return value consistent with the monitor's terminal timeout state.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; `master` remains untouched.
+
 ### Enforce the documented POSIX secret-file modes (2026-12-26)
 - POSIX secret-file loading now accepts only permission modes 0600 and 0400, matching the public API contract. Previously it rejected group/other access but still accepted owner-executable modes such as 0700.
 - Added a POSIX regression proving mode 0700 is refused while the existing 0400 acceptance test remains. Windows behavior is unchanged.
