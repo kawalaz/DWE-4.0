@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <utility>
 
 using namespace dwe::core;
 
