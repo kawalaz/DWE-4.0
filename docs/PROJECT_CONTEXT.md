@@ -1,3 +1,7 @@
+### Test secret-file parser size boundaries (2026-12-26)
+- Added cross-platform file-loader regressions for both sides of the parser's 4096-byte decoded-secret limit: exactly 4096 bytes is accepted, while 4097 bytes is refused.
+- This is test-only coverage of the existing parser bound; no runtime behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Document secret-file path safety contract in public API (2026-12-26)
 - Expanded `SecretFile.h` documentation to state that parent components must be real directories (no POSIX symlinks or Windows reparse points), POSIX group/other permission restrictions, and the Windows ACL/path-based TOCTOU limitations.
 - Documentation-only; runtime behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

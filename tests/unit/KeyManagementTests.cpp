@@ -262,6 +262,12 @@ int main() {
         std::string err;
         const auto impossible_minimum = std::numeric_limits<std::size_t>::max();
         auto ok = load_secret_file(write("good", good_hex + "\n"), 16, &err);
+        const std::string maximum_secret_hex(4096 * 2, 'a');
+        const std::string oversized_secret_hex(4097 * 2, 'a');
+        check(load_secret_file(write("maximum_secret", maximum_secret_hex), 4096, &err).has_value(),
+              "a file secret at the 4096-byte maximum is accepted");
+        check(!load_secret_file(write("oversized_secret", oversized_secret_hex), 16, &err),
+              "a file secret above the 4096-byte maximum is refused");
         check(!load_secret_file(write("too_large_minimum", good_hex), impossible_minimum, &err) &&
                   err.find("4096-byte maximum") != std::string::npos,
               "an impossible file-secret minimum is rejected without diagnostic overflow");
