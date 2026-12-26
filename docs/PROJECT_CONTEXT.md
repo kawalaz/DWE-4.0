@@ -3770,3 +3770,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Make `to_bytes` safe for null input (2026-12-26)
 - `to_bytes(const char*)` now returns an empty byte vector for a null pointer instead of passing it to `strlen` and invoking undefined behavior.
 - Documented the null-as-empty contract and added regression checks for both null and empty-string inputs. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Bind heartbeat session IDs to their authenticated server identity (2026-12-26)
+- `ControlPlaneHeartbeatMonitor::authenticated` now treats an existing session as idempotent only when the `ServerID` matches. Reusing the same session ID with a different server identity is rejected instead of silently retaining the old peer entry while reporting success.
+- Added regression coverage for same-identity re-registration and mismatched-identity rejection. Heartbeat wire format and normal session lifecycle are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

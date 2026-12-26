@@ -54,7 +54,8 @@ public:
     bool authenticated(dwe::core::SessionId session, ServerID server,
                        Clock::time_point now = Clock::now()) {
         if (!valid() || session == 0 || !server) return false;
-        if (peers_.find(session) != peers_.end()) return true;
+        const auto existing = peers_.find(session);
+        if (existing != peers_.end()) return existing->second.server == server;
         if (peers_.size() >= limits_.max_peers) return false;
         peers_.emplace(session, Peer{server, now, {}, 0, 1});
         return true;

@@ -25,6 +25,10 @@ int main() {
     check(monitor.valid(), "valid heartbeat limits accepted");
     check(monitor.authenticated(7, dwe::world::ServerID{7}, start),
           "authenticated peer registered");
+    check(monitor.authenticated(7, dwe::world::ServerID{7}, start + 1ms),
+          "re-registering the same session and identity is idempotent");
+    check(!monitor.authenticated(7, dwe::world::ServerID{70}, start + 1ms),
+          "an existing session cannot be rebound to a different server identity");
     check(monitor.authenticated(8, dwe::world::ServerID{8}, start),
           "second peer fits capacity");
     check(!monitor.authenticated(9, dwe::world::ServerID{9}, start),
