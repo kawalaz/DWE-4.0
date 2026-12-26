@@ -3683,3 +3683,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - When an HMAC key exceeds SHA-256's 64-byte block size, key normalization now uses an explicitly managed SHA-256 instance and wipes its internal state after finalization.
 - The resulting 32-byte digest is securely cleared immediately after it is copied into the HMAC key block. This closes the temporary key-derived stack copies left by the generic SHA-256 helper on this path; the existing key block and ipad/opad buffers continue to be cleared.
 - HMAC output and key handling semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Zeroize HMAC inner digest intermediate (2026-12-26)
+- `HmacSha256::compute` now securely clears the 32-byte inner digest immediately after it has been absorbed into the outer SHA-256 working state.
+- The digest is derived from the authenticated message and the keyed inner state; retaining it as an ordinary stack temporary until function return was unnecessary. The final MAC output remains unchanged, and the copied inner/outer SHA-256 working states are still wiped before return.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

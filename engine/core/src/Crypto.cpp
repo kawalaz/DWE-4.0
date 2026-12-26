@@ -180,9 +180,10 @@ HmacSha256::~HmacSha256() {
 Digest256 HmacSha256::compute(std::initializer_list<std::span<const std::uint8_t>> parts) const {
     Sha256 inner = inner_;
     for (const auto& part : parts) inner.update(part);
-    const Digest256 inner_digest = inner.finish();
+    Digest256 inner_digest = inner.finish();
     Sha256 outer = outer_;
     outer.update(inner_digest.data(), inner_digest.size());
+    secure_zero(inner_digest.data(), inner_digest.size());
     const Digest256 result = outer.finish();
     inner.wipe();  // the working copies started from the key schedule
     outer.wipe();
