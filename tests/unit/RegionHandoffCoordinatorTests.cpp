@@ -459,6 +459,14 @@ int main() {
     check(marker_failure_record && marker_failure_record->event == RegionHandoffJournalEvent::Begun,
           "failed marker leaves only the last confirmed Begun milestone");
 
+    const std::optional<RegionLease> marker_failure_source_lease{RegionLease{{47}, 1}};
+    const std::optional<RegionRoute> marker_failure_source_route{
+        RegionRoute{{51}, {47}, 1, RegionRouteStatus::Migrating, {48}}};
+    check(assess_region_handoff_recovery(marker_failure_record,
+              marker_failure_source_lease, marker_failure_source_route) ==
+              RegionHandoffRecoveryDisposition::PreFenceNeedsHostDecision,
+          "unmarked indeterminate snapshot remains a pre-fence host decision");
+
     // A throwing client-scope rebind may have partially changed subscriptions.
     // It must be journaled as ambiguous and must not be retried automatically.
     RegionAuthority notify_authority;
