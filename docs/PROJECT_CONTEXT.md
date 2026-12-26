@@ -3671,3 +3671,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression for mode `0200`: a secret file that is writable by its owner but not readable must be refused.
 - This explicitly covers a non-accepted owner-only mode alongside the existing exact `0600`/`0400` acceptance tests and other invalid-mode checks. Production validation is unchanged.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Correct owner-write-only secret-file regression expectation (2026-12-26)
+- CI showed that mode `0200` is rejected at the operating-system open step because the test process cannot read the file; the loader therefore reports an I/O/read failure before reaching the later exact-mode diagnostic.
+- Relaxed only this regression's diagnostic substring check while retaining the required rejection assertion. Tests for readable but unsafe modes continue to verify the exact-mode diagnostic.
+- No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
