@@ -3749,3 +3749,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The default `HmacSha256` constructor previously left its inner/outer SHA-256 objects in their plain initial state, so calling `compute` before `set_key` did not calculate a valid HMAC.
 - Default construction now initializes the RFC 2104 schedule for an empty key, making the default object a valid, deterministic HMAC instance. Explicit-key construction and later re-keying remain unchanged.
 - Added the independently generated empty-key/empty-message SHA-256 HMAC vector (`b613679a…4292c5ad`) as a regression. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Make the crypto header self-contained for initializer-list API (2026-12-26)
+- Added the direct `<initializer_list>` include to `Crypto.h`, which publicly declares an API accepting `std::initializer_list<std::span<const std::uint8_t>>`.
+- This removes reliance on another standard-library header providing `initializer_list` transitively. No runtime behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
