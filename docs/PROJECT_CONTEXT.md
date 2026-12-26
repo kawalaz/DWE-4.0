@@ -3701,3 +3701,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Replaced default HMAC move construction and copy/move assignment with explicit operations. Assignment wipes the destination's old inner/outer SHA-256 states before copying the replacement schedule; move construction and move assignment also wipe the moved-from object's schedule.
 - Added regression checks for copy assignment, source preservation, and move assignment using an RFC 4231 vector.
 - Copy construction remains supported and unchanged. MAC results and API behavior are preserved. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Re-key and reuse a moved-from HMAC object (2026-12-26)
+- Extended the HMAC move-assignment regression to re-key the moved-from source object and verify it computes the RFC 4231 #6 MAC for a 131-byte key.
+- This confirms move assignment leaves the source in a reusable, zeroized state rather than a permanently unusable state; no production behavior changed.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

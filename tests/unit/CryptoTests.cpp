@@ -123,6 +123,8 @@ int main() {
         HmacSha256 moved;
         moved = std::move(source);
         check(hex(moved.compute(message)) == kHmac[1].mac_hex, "HMAC move assignment transfers the key schedule");
+        source.set_key(long_key);
+        check(hex(source.compute(long_message)) == kHmac[4].mac_hex, "HMAC moved-from object can be re-keyed and reused");
     }
 
     // Constant-time comparison semantics.
