@@ -69,6 +69,8 @@ private:
 };
 
 // Equality without early exit: the running time does not depend on where the inputs differ.
+// A zero-length comparison succeeds (and permits null pointers); non-zero comparisons require
+// both pointers to reference at least length readable bytes. Null pointers are rejected.
 bool constant_time_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t length);
 inline bool constant_time_equal(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
     return a.size() == b.size() && constant_time_equal(a.data(), b.data(), a.size());

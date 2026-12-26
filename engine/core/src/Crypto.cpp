@@ -240,6 +240,8 @@ Digest256 HmacSha256::mac(std::span<const std::uint8_t> key, std::span<const std
 }
 
 bool constant_time_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t length) {
+    if (length == 0) return true;
+    if (a == nullptr || b == nullptr) return false;
     std::uint8_t difference = 0;
     for (std::size_t i = 0; i < length; ++i) difference = static_cast<std::uint8_t>(difference | (a[i] ^ b[i]));
     return difference == 0;

@@ -164,7 +164,9 @@ int main() {
         check(hex(source.compute(long_message)) == kHmac[4].mac_hex, "HMAC moved-from object can be re-keyed and reused");
     }
 
-    // Constant-time comparison semantics.
+    // Constant-time comparison semantics, including invalid raw-pointer inputs.
+    check(constant_time_equal(nullptr, nullptr, 0), "constant_time_equal accepts null pointers for zero length");
+    check(!constant_time_equal(nullptr, nullptr, 1), "constant_time_equal rejects two null pointers for non-zero length");
     const std::uint8_t x[4] = {1, 2, 3, 4}, y[4] = {1, 2, 3, 4}, z[4] = {1, 2, 3, 5}, w[4] = {0, 2, 3, 4};
     check(constant_time_equal(x, y, 4) && !constant_time_equal(x, z, 4) && !constant_time_equal(x, w, 4), "constant_time_equal");
     check(constant_time_equal(x, z, 3) && constant_time_equal(x, z, 0), "constant_time_equal honours the length");

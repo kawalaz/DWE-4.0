@@ -3760,3 +3760,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `os_random` now rejects a null output pointer for non-zero requests while preserving successful zero-length calls. This prevents invalid pointers from reaching platform CSPRNG APIs or the Linux `/dev/urandom` fallback.
 - `deterministic_random` applies the same pointer/length contract. The Linux `getrandom` loop also falls back if a call unexpectedly makes zero progress instead of looping forever.
 - Added regression checks for null/zero and null/non-zero requests on both random sources. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject null inputs in raw constant-time comparisons (2026-12-26)
+- `constant_time_equal` now treats zero-length comparisons as successful before pointer access and rejects null pointers for non-zero lengths, avoiding invalid dereferences while preserving the zero-length span behavior.
+- Documented the raw-pointer contract and added regression coverage for null/zero and null/non-zero inputs. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
