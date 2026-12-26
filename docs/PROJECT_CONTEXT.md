@@ -3660,3 +3660,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject all POSIX special permission bits on secret files (2026-12-26)
 - Extended the exact-mode regression coverage beyond set-user-ID: set-group-ID and sticky bits are now independently applied to otherwise owner-only secret files and must also be rejected.
 - Production validation remains unchanged and checks the complete `07777` permission field. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Cover accepted 0600 and group-writable secret-file modes (2026-12-26)
+- Added explicit POSIX coverage that exact mode `0600` is accepted and a group-writable file is rejected. Together with the existing `0400` positive case and broader permission regressions, this checks both documented accepted modes and write-access rejection.
+- Production validation remains unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

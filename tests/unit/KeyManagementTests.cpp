@@ -299,6 +299,16 @@ int main() {
         const std::string open_file = write("open", good_hex, /*restrict_access=*/false);
         fs::permissions(open_file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
         check(!load_secret_file(open_file, 16, &err) && err.find("0600 or 0400") != std::string::npos, "a secret file readable by group/others is refused");
+        const std::string owner_read_write = write("owner_read_write", good_hex);
+        fs::permissions(owner_read_write, fs::perms::owner_read | fs::perms::owner_write,
+                        fs::perm_options::replace);
+        check(load_secret_file(owner_read_write, 16, &err).has_value(),
+              "mode 0600 is accepted");
+        const std::string group_writable = write("group_writable", good_hex);
+        fs::permissions(group_writable, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_write,
+                        fs::perm_options::replace);
+        check(!load_secret_file(group_writable, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a group-writable secret file is refused");
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
