@@ -110,6 +110,20 @@ int main() {
         check(hex(h.compute({std::span<const std::uint8_t>(a), std::span<const std::uint8_t>(b)})) == kHmac[1].mac_hex, "HMAC over several parts equals HMAC over the concatenation");
     }
 
+    {
+        // Assignment must wipe the destination's previous schedule and preserve the source schedule.
+        const auto key = unhex(kHmac[1].key_hex);
+        const auto message = unhex(kHmac[1].message_hex);
+        HmacSha256 source(key);
+        HmacSha256 destination(unhex(kHmac[0].key_hex));
+        destination = source;
+        check(hex(destination.compute(message)) == kHmac[1].mac_hex, "HMAC copy assignment replaces the key schedule");
+        check(hex(source.compute(message)) == kHmac[1].mac_hex, "HMAC copy assignment preserves the source");
+        HmacSha256 moved;
+        moved = std::move(source);
+        check(hex(moved.compute(message)) == kHmac[1].mac_hex, "HMAC move assignment transfers the key schedule");
+    }
+
     // Constant-time comparison semantics.
     const std::uint8_t x[4] = {1, 2, 3, 4}, y[4] = {1, 2, 3, 4}, z[4] = {1, 2, 3, 5}, w[4] = {0, 2, 3, 4};
     check(constant_time_equal(x, y, 4) && !constant_time_equal(x, z, 4) && !constant_time_equal(x, w, 4), "constant_time_equal");

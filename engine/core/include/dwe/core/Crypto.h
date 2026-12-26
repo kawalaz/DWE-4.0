@@ -48,9 +48,9 @@ public:
     HmacSha256() = default;
     explicit HmacSha256(std::span<const std::uint8_t> key) { set_key(key); }
     HmacSha256(const HmacSha256&) = default;
-    HmacSha256(HmacSha256&&) = default;
-    HmacSha256& operator=(const HmacSha256&) = default;
-    HmacSha256& operator=(HmacSha256&&) = default;
+    HmacSha256(HmacSha256&& other) noexcept;
+    HmacSha256& operator=(const HmacSha256& other);
+    HmacSha256& operator=(HmacSha256&& other) noexcept;
     ~HmacSha256();  // wipes the key schedule
     void set_key(std::span<const std::uint8_t> key);
 

@@ -3695,3 +3695,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `HmacSha256::set_key` now wipes both existing SHA-256 working states before resetting them with a replacement key, preventing the previous key-derived inner/outer schedules from being overwritten without explicit zeroization.
 - Added regression coverage for re-keying in both directions: short key to a 131-byte key and back to the short key, checked against the existing RFC 4231 vectors.
 - Key and MAC semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Wipe replaced HMAC schedules during assignment (2026-12-26)
+- Replaced default HMAC move construction and copy/move assignment with explicit operations. Assignment wipes the destination's old inner/outer SHA-256 states before copying the replacement schedule; move construction and move assignment also wipe the moved-from object's schedule.
+- Added regression checks for copy assignment, source preservation, and move assignment using an RFC 4231 vector.
+- Copy construction remains supported and unchanged. MAC results and API behavior are preserved. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

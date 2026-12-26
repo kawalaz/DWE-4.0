@@ -175,6 +175,32 @@ void HmacSha256::set_key(std::span<const std::uint8_t> key) {
     secure_zero(opad, sizeof(opad));
 }
 
+HmacSha256::HmacSha256(HmacSha256&& other) noexcept
+    : inner_(other.inner_), outer_(other.outer_) {
+    other.inner_.wipe();
+    other.outer_.wipe();
+}
+
+HmacSha256& HmacSha256::operator=(const HmacSha256& other) {
+    if (this == &other) return *this;
+    inner_.wipe();
+    outer_.wipe();
+    inner_ = other.inner_;
+    outer_ = other.outer_;
+    return *this;
+}
+
+HmacSha256& HmacSha256::operator=(HmacSha256&& other) noexcept {
+    if (this == &other) return *this;
+    inner_.wipe();
+    outer_.wipe();
+    inner_ = other.inner_;
+    outer_ = other.outer_;
+    other.inner_.wipe();
+    other.outer_.wipe();
+    return *this;
+}
+
 HmacSha256::~HmacSha256() {
     inner_.wipe();
     outer_.wipe();
