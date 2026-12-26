@@ -1,3 +1,7 @@
+### Reconciliation-marker write failure coverage (2026-12-26)
+- Added regression coverage for the second failure boundary: after snapshot storage reports an indeterminate outcome, the journal may also reject the `ReconciliationRequired` marker as definitely not written. The coordinator remains quarantined, never calls target staging, and refuses retries; recovery exposes only the last confirmed `Begun` milestone for a host decision.
+- No production behavior changed in this test-only follow-up. Exact-SHA CI is required; no local build/test was run.
+
 ### Journal indeterminate snapshot-store outcomes (2026-12-26)
 - When durable snapshot persistence reports an indeterminate outcome, the handoff coordinator now attempts to append ReconciliationRequired before quarantining the transfer. The store may have published the snapshot even though it could not confirm durability; leaving only Begun would hide that uncertainty from the journal's direct recovery view.
 - Added a coordinator regression proving that the host staging callback is not invoked and the reconciliation marker records the snapshot sequence after an indeterminate store result.

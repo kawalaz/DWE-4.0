@@ -412,6 +412,53 @@ int main() {
           ambiguous_storage->snapshot_sequence == 130,
           "persist reconciliation marker for indeterminate snapshot storage");
 
+    // If the reconciliation marker itself cannot be written, keep the coordinator
+    // quarantined. Recovery sees the last durable Begun record and must use the
+    // pre-fence host-decision path rather than assuming the snapshot was staged.
+    RegionAuthority marker_failure_authority;
+    WorldRegionDirectory marker_failure_directory;
+    RegionMigrationCoordinator marker_failure_migration(
+        marker_failure_authority, marker_failure_directory);
+    check(marker_failure_directory.register_server({47}), "register marker-failure source");
+    check(marker_failure_directory.register_server({48}), "register marker-failure target");
+    check(marker_failure_migration.assign_region({51}, {47}), "assign marker-failure region");
+    RegionStateTransferReceiver marker_failure_receiver({48}, {47}, 1, limits);
+    MemoryJournalStore marker_failure_journal_store;
+    RegionHandoffJournal marker_failure_journal;
+    IndeterminateSnapshotStore marker_failure_snapshot_store;
+    RegionHandoffCoordinator marker_failure_handoff(marker_failure_migration,
+        marker_failure_receiver, marker_failure_journal, marker_failure_journal_store,
+        marker_failure_snapshot_store, 51001);
+    check(marker_failure_handoff.begin({51}, {47}, {48}, 1),
+          "begin reconciliation-marker failure handoff");
+    RegionStateSnapshot marker_failure_snapshot{{51}, {47}, 1, 140, {}};
+    auto marker_failure_package = make_region_state_transfer(marker_failure_snapshot, {48}, limits);
+    check(marker_failure_package &&
+          marker_failure_handoff.begin_snapshot(marker_failure_package->manifest),
+          "begin reconciliation-marker failure transfer");
+    if (marker_failure_package)
+        for (std::size_t i = 0; i < marker_failure_package->chunks.size(); ++i)
+            marker_failure_handoff.accept_snapshot_chunk(i, marker_failure_package->chunks[i]);
+    marker_failure_journal_store.fail_on_append_call = 2;
+    int marker_failure_stage_calls = 0;
+    check(!marker_failure_handoff.stage_snapshot([&](const RegionStateSnapshot&) {
+        ++marker_failure_stage_calls;
+        return true;
+    }), "failed reconciliation marker write keeps snapshot handoff blocked");
+    check(marker_failure_snapshot_store.write_calls == 1 && marker_failure_stage_calls == 0,
+          "failed reconciliation marker never invokes staging callback");
+    check(!marker_failure_handoff.stage_snapshot([&](const RegionStateSnapshot&) {
+        ++marker_failure_stage_calls;
+        return true;
+    }) && marker_failure_snapshot_store.write_calls == 1 && marker_failure_stage_calls == 0,
+          "failed reconciliation marker blocks retries");
+    RegionHandoffJournal marker_failure_recovered;
+    check(marker_failure_recovered.recover(marker_failure_journal_store),
+          "recover journal after reconciliation-marker write failure");
+    auto marker_failure_record = marker_failure_recovered.latest(51001, {51}, {47}, {48}, 1);
+    check(marker_failure_record && marker_failure_record->event == RegionHandoffJournalEvent::Begun,
+          "failed marker leaves only the last confirmed Begun milestone");
+
     // A throwing client-scope rebind may have partially changed subscriptions.
     // It must be journaled as ambiguous and must not be retried automatically.
     RegionAuthority notify_authority;
