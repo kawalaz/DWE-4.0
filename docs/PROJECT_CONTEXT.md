@@ -3677,3 +3677,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - CI showed that mode `0200` is rejected at the operating-system open step because the test process cannot read the file; the loader therefore reports an I/O/read failure before reaching the later exact-mode diagnostic.
 - Relaxed only this regression's diagnostic substring check while retaining the required rejection assertion. Tests for readable but unsafe modes continue to verify the exact-mode diagnostic.
 - No production code changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Zeroize long HMAC key hashing intermediates (2026-12-26)
+- When an HMAC key exceeds SHA-256's 64-byte block size, key normalization now uses an explicitly managed SHA-256 instance and wipes its internal state after finalization.
+- The resulting 32-byte digest is securely cleared immediately after it is copied into the HMAC key block. This closes the temporary key-derived stack copies left by the generic SHA-256 helper on this path; the existing key block and ipad/opad buffers continue to be cleared.
+- HMAC output and key handling semantics are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

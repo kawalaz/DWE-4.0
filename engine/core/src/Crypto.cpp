@@ -148,8 +148,13 @@ Digest256 Sha256::hash(std::span<const std::uint8_t> data) {
 void HmacSha256::set_key(std::span<const std::uint8_t> key) {
     std::uint8_t block[64] = {};
     if (key.size() > 64) {
-        const Digest256 digest = Sha256::hash(key);
+        Digest256 digest{};
+        Sha256 hash;
+        hash.update(key);
+        digest = hash.finish();
+        hash.wipe();
         std::memcpy(block, digest.data(), digest.size());
+        secure_zero(digest.data(), digest.size());
     } else if (!key.empty()) {
         std::memcpy(block, key.data(), key.size());
     }
