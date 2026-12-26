@@ -3840,3 +3840,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Recovery assessment now cross-checks the route's migration target against the journaled handoff target whenever the source still owns the region. A stale or conflicting route can no longer be classified as a valid pre-fence or abort/commit-intent state.
 - Target-owned post-fence routes must also be stable (no lingering migration target) before they are classified as awaiting activation.
 - Added regressions for a mismatched migration target in pre-fence and abort/authority-commit recovery states. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Reject target authority before the handoff commit-intent milestone (2026-12-27)
+- Added a direct recovery-assessment regression proving that a journal ending at `FinalDeltaSealed` is a state mismatch when the target already owns the region lease and stable route. The authority transfer cannot be treated as committed before the durable `AuthorityCommitIntent` milestone.
+- Production classification already enforced this boundary; this change adds focused regression coverage only. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

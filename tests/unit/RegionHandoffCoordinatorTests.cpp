@@ -696,6 +696,12 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
         == RegionHandoffRecoveryDisposition::ReconciliationRequiredNeedsHostInspection,
         "reconciliation marker with target authority also requires host inspection");
+    recovery_record.event = RegionHandoffJournalEvent::FinalDeltaSealed;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "final-delta-sealed record cannot coexist with target authority before commit intent");
     recovery_record.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
     check(assess_region_handoff_recovery(recovery_record,
         RegionLease{ServerID{52}, 5},
