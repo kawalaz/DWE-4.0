@@ -78,6 +78,9 @@ int main() {
             step = step * 5 % 61 + 1;
         }
         check(hex(chunked.finish()) == c.digest_hex, std::string("SHA-256 chunked: ") + c.label);
+        chunked.reset();
+        chunked.update(message);
+        check(hex(chunked.finish()) == c.digest_hex, std::string("SHA-256 reset after finish: ") + c.label);
     }
     {   // FIPS 180-4: one million repetitions of 'a'
         Sha256 s;

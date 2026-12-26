@@ -138,8 +138,10 @@ Digest256 Sha256::finish() {
     std::uint8_t length_be[8];
     for (int i = 0; i < 8; ++i) length_be[i] = static_cast<std::uint8_t>(bit_length >> (56 - 8 * i));
     update(length_be, 8);  // completes the final block
+    secure_zero(length_be, sizeof(length_be));
     Digest256 out;
     for (int i = 0; i < 8; ++i) store_be32(out.data() + 4 * i, state_[i]);
+    wipe();
     return out;
 }
 

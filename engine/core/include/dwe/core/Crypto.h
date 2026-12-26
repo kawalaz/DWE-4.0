@@ -26,7 +26,7 @@ public:
     void reset();
     void update(const std::uint8_t* data, std::size_t length);
     void update(std::span<const std::uint8_t> data) { update(data.data(), data.size()); }
-    // Returns the digest. The object must be reset() before it is used again.
+    // Returns the digest and wipes the internal state/buffer. Call reset() before reuse.
     Digest256 finish();
     // Overwrites the internal state (it may hold key-derived material).
     void wipe();

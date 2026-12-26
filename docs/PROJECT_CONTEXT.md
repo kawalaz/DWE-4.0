@@ -3719,3 +3719,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `Sha256::compress` now securely clears its 64-word message schedule and eight working variables after folding the round result into the persistent hash state.
 - These stack values can be derived from HMAC key-pad blocks and authenticated message data. The hash output and compression result are unchanged; this is explicit stack-temporary cleanup, not a side-channel audit.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Wipe SHA-256 state when finalizing (2026-12-26)
+- `Sha256::finish` now clears its local encoded-length scratch and calls `wipe()` after copying the digest to the return value. This also means the one-shot `Sha256::hash` path no longer leaves its finalized internal state and partial-block buffer resident until stack reuse.
+- The API contract now explicitly requires `reset()` before reuse; regression coverage checks reset-and-reuse after finalization across the SHA-256 vectors.
+- The returned digest is preserved. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
