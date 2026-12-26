@@ -79,6 +79,10 @@ int main() {
     actions = monitor.poll(start + 53ms);
     check(actions.size() == 1 && actions[0].timed_out,
           "missing pong produces timeout");
+    check(monitor.poll(start + 54ms).empty(),
+          "a timed-out peer is reported only once");
+    check(monitor.on_frame(7, remote_pong, nullptr, start + 54ms) == Result::Invalid,
+          "late pong cannot revive a timed-out peer");
     monitor.disconnected(7);
     check(monitor.peer_count() == 0, "disconnect releases monitor state");
 

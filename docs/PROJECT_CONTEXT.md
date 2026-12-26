@@ -3775,3 +3775,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Bind heartbeat session IDs to their authenticated server identity (2026-12-26)
 - `ControlPlaneHeartbeatMonitor::authenticated` now treats an existing session as idempotent only when the `ServerID` matches. Reusing the same session ID with a different server identity is rejected instead of silently retaining the old peer entry while reporting success.
 - Added regression coverage for same-identity re-registration and mismatched-identity rejection. Heartbeat wire format and normal session lifecycle are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Report heartbeat timeouts only once per session (2026-12-26)
+- The heartbeat monitor now latches a peer as timed out when its outstanding ping reaches the timeout. Subsequent polls do not emit duplicate timeout actions, and inbound heartbeat frames (including a late matching pong) are rejected until the session is disconnected and authenticated again.
+- Added deterministic regressions for single-shot timeout reporting and rejection of a late pong. The monitor still leaves session removal to its caller via the existing disconnect lifecycle.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

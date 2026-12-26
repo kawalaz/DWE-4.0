@@ -74,7 +74,8 @@ public:
         if (frame.kind != ServerControlFrameKind::Heartbeat)
             return ControlPlaneHeartbeatFrameResult::NotHeartbeat;
         const auto found = peers_.find(session);
-        if (found == peers_.end() || frame.payload.size() != 9)
+        if (found == peers_.end() || found->second.timeout_reported ||
+            frame.payload.size() != 9)
             return ControlPlaneHeartbeatFrameResult::Invalid;
 
         const auto sequence = read_sequence(frame.payload);
@@ -102,9 +103,12 @@ public:
         std::vector<ControlPlaneHeartbeatAction> actions;
         actions.reserve(peers_.size());
         for (auto& [session, peer] : peers_) {
+            if (peer.timeout_reported) continue;
             if (peer.outstanding != 0) {
-                if (now >= peer.ping_sent && now - peer.ping_sent >= limits_.timeout)
+                if (now >= peer.ping_sent && now - peer.ping_sent >= limits_.timeout) {
+                    peer.timeout_reported = true;
                     actions.push_back({session, peer.server, true, {}});
+                }
                 continue;
             }
             if (now < peer.last_activity ||
@@ -130,6 +134,7 @@ private:
         std::uint64_t outstanding{0};
         std::uint64_t next_sequence{1};
         std::uint64_t last_remote_sequence{0};
+        bool timeout_reported{false};
     };
 
     static std::uint64_t read_sequence(const std::vector<std::uint8_t>& payload) {
