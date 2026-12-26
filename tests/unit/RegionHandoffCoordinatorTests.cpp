@@ -633,6 +633,11 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{52}})
         == RegionHandoffRecoveryDisposition::CommitIntentNotAppliedNeedsReconciliation,
         "authority commit intent with old lease requires reconciliation");
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{53}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "authority commit intent rejects a route migrating to a different target");
     recovery_record.event = RegionHandoffJournalEvent::ActivationIntent;
     check(assess_region_handoff_recovery(recovery_record,
         RegionLease{ServerID{52}, 5},
@@ -651,6 +656,19 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Active, {}})
         == RegionHandoffRecoveryDisposition::TerminalAborted,
         "aborted history agrees with source lease and route");
+    recovery_record.event = RegionHandoffJournalEvent::Begun;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{53}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "pre-fence recovery rejects a migration route pointing at another target");
+    recovery_record.event = RegionHandoffJournalEvent::AbortIntent;
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{51}, 4},
+        RegionRoute{RegionID{51}, ServerID{51}, 4, RegionRouteStatus::Migrating, ServerID{53}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "abort recovery rejects a migration route pointing at another target");
+    recovery_record.event = RegionHandoffJournalEvent::AuthorityCommitIntent;
     recovery_record.event = RegionHandoffJournalEvent::ReconciliationRequired;
     check(assess_region_handoff_recovery(recovery_record,
         RegionLease{ServerID{51}, 4},

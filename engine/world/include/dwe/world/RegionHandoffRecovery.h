@@ -56,23 +56,26 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
     const bool target_route = route->owner == record->target && route->epoch == target_epoch;
 
     if (source_lease && source_route) {
-        if (record->event == E::Aborted) {
-            return route->status == RegionRouteStatus::Active ||
-                   route->status == RegionRouteStatus::Unavailable
-                ? D::TerminalAborted : D::StateMismatch;
-        }
+        const bool source_route_stable =
+            (route->status == RegionRouteStatus::Active ||
+             route->status == RegionRouteStatus::Unavailable) && !route->migration_target;
+        const bool source_route_migrating =
+            route->status == RegionRouteStatus::Migrating &&
+            route->migration_target == record->target;
+        if (!source_route_stable && !source_route_migrating)
+            return D::StateMismatch;
+
+        if (record->event == E::Aborted)
+            return source_route_stable ? D::TerminalAborted : D::StateMismatch;
         if (record->event == E::Activated || record->event == E::AuthorityCommitted ||
             record->event == E::ActivationIntent)
             return D::StateMismatch;
         if (record->event == E::AbortIntent)
             return D::AbortPendingHostRelease;
         if (record->event == E::AuthorityCommitIntent)
-            return D::CommitIntentNotAppliedNeedsReconciliation;
-        if (route->status == RegionRouteStatus::Active ||
-            route->status == RegionRouteStatus::Migrating ||
-            route->status == RegionRouteStatus::Unavailable)
-            return D::PreFenceNeedsHostDecision;
-        return D::StateMismatch;
+            return source_route_migrating
+                ? D::CommitIntentNotAppliedNeedsReconciliation : D::StateMismatch;
+        return D::PreFenceNeedsHostDecision;
     }
 
     if (target_lease && target_route) {
@@ -86,8 +89,8 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
             record->event == E::SourceFreezeIntent || record->event == E::SourceFrozen ||
             record->event == E::FinalDeltaSealed || record->event == E::AbortIntent)
             return D::StateMismatch;
-        if (route->status == RegionRouteStatus::Active ||
-            route->status == RegionRouteStatus::Unavailable)
+        if ((route->status == RegionRouteStatus::Active ||
+             route->status == RegionRouteStatus::Unavailable) && !route->migration_target)
             return D::AuthorityCommittedAwaitingActivation;
     }
     return D::StateMismatch;

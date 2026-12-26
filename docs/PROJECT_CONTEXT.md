@@ -3825,3 +3825,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The heartbeat monitor now latches a peer as timed out when its outstanding ping reaches the timeout. Subsequent polls do not emit duplicate timeout actions, and inbound heartbeat frames (including a late matching pong) are rejected until the session is disconnected and authenticated again.
 - Added deterministic regressions for single-shot timeout reporting and rejection of a late pong. The monitor still leaves session removal to its caller via the existing disconnect lifecycle.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate region route target during handoff recovery (2026-12-27)
+- Recovery assessment now cross-checks the route's migration target against the journaled handoff target whenever the source still owns the region. A stale or conflicting route can no longer be classified as a valid pre-fence or abort/commit-intent state.
+- Target-owned post-fence routes must also be stable (no lingering migration target) before they are classified as awaiting activation.
+- Added regressions for a mismatched migration target in pre-fence and abort/authority-commit recovery states. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
