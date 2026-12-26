@@ -650,6 +650,16 @@ int main() {
         RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, {}})
         == RegionHandoffRecoveryDisposition::TerminalActivated,
         "activated history agrees with target lease and route");
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Active, ServerID{53}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "activated history rejects a target route retaining a migration target");
+    check(assess_region_handoff_recovery(recovery_record,
+        RegionLease{ServerID{52}, 5},
+        RegionRoute{RegionID{51}, ServerID{52}, 5, RegionRouteStatus::Migrating, ServerID{53}})
+        == RegionHandoffRecoveryDisposition::StateMismatch,
+        "activated history rejects a target route that is still migrating");
     recovery_record.event = RegionHandoffJournalEvent::Aborted;
     check(assess_region_handoff_recovery(recovery_record,
         RegionLease{ServerID{51}, 4},

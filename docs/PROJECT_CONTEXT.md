@@ -1,3 +1,7 @@
+### Require a stable target route for terminal handoff recovery (2026-12-27)
+- Recovery assessment now classifies an Activated journal record as terminal only when the target-owned route is Active or Unavailable and has no pending migration_target. A leftover migration marker or a still-migrating route is a state mismatch, not a completed handoff.
+- Added regressions for both inconsistent target-route shapes. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
 ### Reconciliation-marker write failure coverage (2026-12-26)
 - Added regression coverage for the second failure boundary: after snapshot storage reports an indeterminate outcome, the journal may also reject the `ReconciliationRequired` marker as definitely not written. The coordinator remains quarantined, never calls target staging, and refuses retries; recovery exposes only the last confirmed `Begun` milestone for a host decision.
 - No production behavior changed in this test-only follow-up. Exact-SHA CI is required; no local build/test was run.

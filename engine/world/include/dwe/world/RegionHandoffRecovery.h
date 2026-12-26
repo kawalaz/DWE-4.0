@@ -80,11 +80,11 @@ inline RegionHandoffRecoveryDisposition assess_region_handoff_recovery(
 
     if (target_lease && target_route) {
         if (record->event == E::Aborted) return D::StateMismatch;
-        if (record->event == E::Activated) {
-            return route->status == RegionRouteStatus::Active ||
-                   route->status == RegionRouteStatus::Unavailable
-                ? D::TerminalActivated : D::StateMismatch;
-        }
+        const bool target_route_stable =
+            (route->status == RegionRouteStatus::Active ||
+             route->status == RegionRouteStatus::Unavailable) && !route->migration_target;
+        if (record->event == E::Activated)
+            return target_route_stable ? D::TerminalActivated : D::StateMismatch;
         if (record->event == E::Begun || record->event == E::SnapshotStaged ||
             record->event == E::SourceFreezeIntent || record->event == E::SourceFrozen ||
             record->event == E::FinalDeltaSealed || record->event == E::AbortIntent)
