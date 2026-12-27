@@ -17,6 +17,7 @@ struct RegionReconciliationPageResult {
     RegionID next_after{};
     bool has_more{false};
     std::uint64_t authority_revision{0};
+    bool authority_changed{false};
     std::size_t processed{0};
     std::size_t reconciled{0};
     std::vector<RegionID> rejected_regions;
@@ -81,7 +82,8 @@ public:
     // for diagnostics/retry; the cursor still advances so one bad lease cannot stall startup.
     // Call repeatedly with the returned next_after while has_more is true.
     std::optional<RegionReconciliationPageResult> reconcile_page(
-        RegionID after_region, std::size_t limit) {
+        RegionID after_region, std::size_t limit,
+        std::optional<std::uint64_t> expected_authority_revision = std::nullopt) {
         if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
         const auto page = authority_.list_leases_after(after_region, limit);
         if (!page || page->leases.size() > limit ||
@@ -103,6 +105,11 @@ public:
         result.next_after = page->next_after;
         result.has_more = page->has_more;
         result.authority_revision = page->revision;
+        if (expected_authority_revision &&
+            *expected_authority_revision != page->revision) {
+            result.authority_changed = true;
+            return result;
+        }
         result.processed = page->leases.size();
         result.rejected_regions.reserve(page->leases.size());
         for (const auto& record : page->leases) {

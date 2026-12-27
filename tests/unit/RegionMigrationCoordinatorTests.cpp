@@ -247,6 +247,8 @@ int main() {
           "invalidated pass does not pretend its earlier route is current");
     check(changing_migration.lookup({40}) == std::nullopt,
           "invalidated pass does not claim to have discovered a behind-cursor lease");
+    check(changing_migration.lookup({42}) == std::nullopt,
+          "page from a changed authority revision is rejected before route mutation");
     changing_bootstrap.start();
     check(!changing_bootstrap.advance().ready(),
           "fresh pass begins from the first key after registry mutation");

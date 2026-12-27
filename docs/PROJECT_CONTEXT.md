@@ -3867,3 +3867,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `RegionRoutingBootstrap` records the first page revision and fails closed with `AuthorityChanged` if a later page observes a different revision. This prevents a multi-page startup pass from reporting Ready after a lease mutation or a key inserted behind the cursor.
 - Updated the pagination regression to prove a mutation invalidates the pass and a fresh stable pass converges. Production shared stores must implement the same atomic page/revision contract; the revision fence detects changes during a scan but does not freeze the registry after the final page.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject changed authority pages before applying their routes (2026-12-27)
+- `RegionMigrationCoordinator::reconcile_page` now accepts the revision observed on the previous bootstrap page and compares it with the newly fetched page before mutating the local routing directory.
+- A mismatch is returned explicitly as `authority_changed`; `RegionRoutingBootstrap` fails closed without applying any lease from that inconsistent page. This avoids leaving additional routes from a page that invalidated the startup scan.
+- Added a regression proving that the second page's lease is not published after the authority revision changes between pages. Earlier pages remain provisional and admission must stay closed until a fresh full pass converges. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

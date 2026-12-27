@@ -80,9 +80,14 @@ public:
              status_.state == RegionRoutingBootstrapState::Reconciling;
              ++page_index) {
             const auto page = coordinator_.reconcile_page(status_.next_after,
-                                                           config_.page_size);
+                                                           config_.page_size,
+                                                           authority_revision_);
             if (!page) {
                 fail(RegionRoutingBootstrapFailure::AuthorityReadFailed);
+                break;
+            }
+            if (page->authority_changed) {
+                fail(RegionRoutingBootstrapFailure::AuthorityChanged);
                 break;
             }
             if (page->processed > config_.page_size ||
