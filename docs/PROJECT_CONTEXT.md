@@ -3850,3 +3850,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Cover startup assessment of overlapping region handoffs (2026-12-27)
 - Added regression coverage for read-only startup assessment when a region has terminal history plus multiple unresolved transfers. The conflict report must include only unresolved transfer IDs and identify the differing target while preserving the source/epoch identity.
 - The test also verifies terminal `Aborted` history remains independently classified and that assessment does not mutate the authority lease, route, or journal. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Detect authority and route disagreement during startup assessment (2026-12-27)
+- Added a regression simulating a crash after the durable region lease is fenced to the target but before the process-local route is published. Startup assessment must report the target lease/source route disagreement and require host inspection.
+- The test also verifies the read-only assessment preserves both sides of the split evidence and does not mutate the lease, route, or journal. Production behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

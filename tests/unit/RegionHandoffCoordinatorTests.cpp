@@ -842,6 +842,55 @@ int main() {
               "read-only startup assessment does not mutate authority, route, or journal");
     }
 
+    // Startup assessment must expose a crash window where the durable authority
+    // lease has moved but the process-local routing directory still names the source.
+    {
+        RegionAuthority disagreement_authority;
+        WorldRegionDirectory disagreement_directory;
+        check(disagreement_directory.register_server({91}),
+              "register startup disagreement source");
+        check(disagreement_directory.register_server({92}),
+              "register startup disagreement target");
+        check(disagreement_authority.assign({99}, {91}),
+              "assign startup disagreement source lease");
+        check(disagreement_directory.assign_region({99}, {91}, 1),
+              "assign startup disagreement source route");
+        check(disagreement_authority.transfer({99}, {91}, 1, {92}),
+              "simulate authority fence before route publication");
+
+        MemoryJournalStore disagreement_store;
+        RegionHandoffJournal disagreement_journal;
+        RegionHandoffJournalRecord disagreement_record;
+        disagreement_record.transfer_id = 99001;
+        disagreement_record.region = {99};
+        disagreement_record.source = {91};
+        disagreement_record.target = {92};
+        disagreement_record.source_epoch = 1;
+        check(disagreement_journal.append(disagreement_store, disagreement_record),
+              "append startup disagreement handoff record");
+
+        IndeterminateSnapshotStore disagreement_snapshots;
+        RegionSnapshotStoreInspection disagreement_inspection;
+        disagreement_inspection.health = RegionSnapshotStoreHealth::Healthy;
+        const auto disagreement_assessment = assess_region_handoff_startup_read_only(
+            disagreement_inspection, disagreement_journal, disagreement_snapshots,
+            disagreement_authority, disagreement_directory);
+        check(disagreement_assessment.transfers.size() == 1 &&
+              disagreement_assessment.transfers.front().lease_matches_target &&
+              disagreement_assessment.transfers.front().route_matches_source &&
+              disagreement_assessment.transfers.front().lease_route_disagreement &&
+              disagreement_assessment.transfers.front().requires_host_inspection(),
+              "startup assessment flags authority fence before route publication");
+        const auto disagreement_lease = disagreement_authority.lease({99});
+        const auto disagreement_route = disagreement_directory.lookup({99});
+        check(disagreement_lease && disagreement_lease->owner == ServerID{92} &&
+              disagreement_lease->epoch == 2 && disagreement_route &&
+              disagreement_route->owner == ServerID{91} && disagreement_route->epoch == 1 &&
+              disagreement_journal.next_sequence() == 2 &&
+              disagreement_store.append_calls == 1,
+              "read-only disagreement assessment preserves split authority evidence");
+    }
+
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff coordinator tests: PASS\n";
     return failures ? 1 : 0;
