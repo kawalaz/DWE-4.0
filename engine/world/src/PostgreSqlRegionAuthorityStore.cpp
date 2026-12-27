@@ -17,13 +17,15 @@ using Result = std::unique_ptr<PGresult, decltype(&PQclear)>;
 
 Connection connect(const std::string& connection_string) {
     Connection connection(PQconnectdb(connection_string.c_str()), &PQfinish);
-    if (!connection || PQstatus(connection.get()) != CONNECTION_OK) return {};
+    if (!connection || PQstatus(connection.get()) != CONNECTION_OK)
+        return Connection(nullptr, &PQfinish);
     return connection;
 }
 
 Result execute(PGconn* connection, const char* sql) {
     Result result(PQexec(connection, sql), &PQclear);
-    if (!result || PQresultStatus(result.get()) != PGRES_COMMAND_OK) return {};
+    if (!result || PQresultStatus(result.get()) != PGRES_COMMAND_OK)
+        return Result(nullptr, &PQclear);
     return result;
 }
 
@@ -34,7 +36,8 @@ Result query(PGconn* connection, const char* sql,
     for (const auto& parameter : parameters) values.push_back(parameter.c_str());
     Result result(PQexecParams(connection, sql, static_cast<int>(values.size()), nullptr,
                                values.data(), nullptr, nullptr, 0), &PQclear);
-    if (!result || PQresultStatus(result.get()) != PGRES_TUPLES_OK) return {};
+    if (!result || PQresultStatus(result.get()) != PGRES_TUPLES_OK)
+        return Result(nullptr, &PQclear);
     return result;
 }
 
