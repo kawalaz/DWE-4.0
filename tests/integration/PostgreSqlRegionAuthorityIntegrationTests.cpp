@@ -27,6 +27,8 @@ int main() {
     ok &= check(store.is_revision_current(3), "idempotent/rejected assignment leaves revision unchanged");
     ok &= check(store.can_transfer(RegionID{20}, ServerID{2}, 1, ServerID{4}), "valid transfer advisory check");
     ok &= check(store.transfer(RegionID{20}, ServerID{2}, 1, ServerID{4}), "valid transfer commits");
+    ok &= check(!store.can_transfer(RegionID{20}, ServerID{2}, 1, ServerID{5}),
+                "stale transfer preflight rejected after ownership changes");
     ok &= check(!store.transfer(RegionID{20}, ServerID{2}, 1, ServerID{5}), "stale transfer rejected");
     auto moved = store.lease(RegionID{20});
     ok &= check(moved && moved->owner == ServerID{4} && moved->epoch == 2, "transfer persists owner and epoch");
@@ -48,6 +50,29 @@ int main() {
     ok &= check(page2 && page2->leases.size() == 1 && !page2->has_more &&
                 page2->next_after == RegionID{30} && page2->revision == 5,
                 "second keyset page reaches terminal cursor");
+
+    bool same_owner_a = false, same_owner_b = false;
+    std::thread same_a([&] { same_owner_a = store.assign(RegionID{40}, ServerID{8}); });
+    std::thread same_b([&] { same_owner_b = store.assign(RegionID{40}, ServerID{8}); });
+    same_a.join();
+    same_b.join();
+    ok &= check(same_owner_a && same_owner_b, "concurrent same-owner assignments are idempotent");
+    auto same_owner_lease = store.lease(RegionID{40});
+    ok &= check(same_owner_lease && same_owner_lease->owner == ServerID{8} &&
+                same_owner_lease->epoch == 1 && store.is_revision_current(6),
+                "same-owner assignment race creates one lease and one revision");
+
+    bool competing_a = false, competing_b = false;
+    std::thread competing_thread_a([&] { competing_a = store.assign(RegionID{50}, ServerID{9}); });
+    std::thread competing_thread_b([&] { competing_b = store.assign(RegionID{50}, ServerID{10}); });
+    competing_thread_a.join();
+    competing_thread_b.join();
+    ok &= check(competing_a != competing_b, "exactly one competing owner assignment wins");
+    auto competing_lease = store.lease(RegionID{50});
+    ok &= check(competing_lease &&
+                (competing_lease->owner == ServerID{9} || competing_lease->owner == ServerID{10}) &&
+                competing_lease->epoch == 1 && store.is_revision_current(7),
+                "competing assignment race preserves one owner and one revision");
     PostgreSqlRegionAuthorityStore reopened(connection);
     auto persisted = reopened.lease(RegionID{20});
     ok &= check(persisted && persisted->owner == ServerID{4} && persisted->epoch == 2,

@@ -3942,3 +3942,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The integration test covers initial assignment and revision increments, same-owner idempotency, conflicting assignment rejection, owner/epoch transfer CAS, stale-transfer rejection, two concurrent transfers racing on the same expected epoch (exactly one winner), bounded keyset pagination/cursor/revision data, adapter-instance recreation, and invalid page limits.
 - This is database-backed CI coverage, not production deployment validation: pooling, connection timeouts/retries, migration orchestration, backup/restore fencing, and operational observability remain outstanding.
 - No local PostgreSQL service was available in this workflow; rely on exact-SHA CI for compile and database integration results. No PR/merge; `master` remains untouched.
+
+
+### PostgreSQL concurrent assignment coverage (2026-12-27)
+- Extended the PostgreSQL 17 integration test with concurrent same-owner assignment retries and competing-owner assignment attempts for the same previously absent region.
+- The same-owner race must return success to both callers while creating one epoch-1 lease and incrementing the registry revision once. The competing-owner race must have exactly one winner, preserve one epoch-1 lease, and increment revision once.
+- Added a stale `can_transfer` preflight regression after a successful ownership change. The preflight remains advisory; the decisive CAS is still `transfer()`.
+- No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; `master` remains untouched.
