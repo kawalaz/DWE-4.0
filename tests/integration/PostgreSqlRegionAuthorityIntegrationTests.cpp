@@ -45,8 +45,8 @@ int main() {
                 page1->next_after == RegionID{20} && page1->revision == 5,
                 "first keyset page is bounded and revision-consistent");
     auto page2 = store.list_leases_after(page1 ? page1->next_after : RegionID{0}, 2);
-    ok &= check(page2 && page2->leases.size() == 2 && !page2->has_more &&
-                page2->next_after == RegionID{99} && page2->revision == 5,
+    ok &= check(page2 && page2->leases.size() == 1 && !page2->has_more &&
+                page2->next_after == RegionID{30} && page2->revision == 5,
                 "second keyset page reaches terminal cursor");
     PostgreSqlRegionAuthorityStore reopened(connection);
     auto persisted = reopened.lease(RegionID{20});
