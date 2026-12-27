@@ -3902,3 +3902,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the revision-change-during-pagination regression through the host-facing `RegionRoutingAdmissionGate`: a route reconciled from the first page remains inadmissible while the scan is incomplete and after a later page detects a registry revision change.
 - The test also verifies that a fresh stable full scan admits only the new owner/epoch and continues to reject the former owner. This makes the fail-closed contract explicit across the partial-reconciliation/retry lifecycle.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fence empty authority bootstrap scans against concurrent mutation (2026-12-27)
+- Added a regression for the zero-lease/empty-terminal-page path: if the authority revision changes after the empty page is read but before readiness publication, bootstrap must fail with AuthorityChanged rather than treating the empty view as current.
+- This closes the empty-registry variant of the final-page race and keeps startup fail-closed even when the stale page contains no lease rows. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

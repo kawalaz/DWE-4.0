@@ -390,6 +390,22 @@ int main() {
           changed_after_terminal_status.failure == RegionRoutingBootstrapFailure::AuthorityChanged,
           "revision change after final page prevents Ready publication");
 
+    // An empty terminal page is still revision-fenced: a lease inserted after
+    // the empty read must not let a process publish Ready from an obsolete view.
+    FixedPageAuthorityStore changed_after_empty_page;
+    changed_after_empty_page.page.revision = 12;
+    changed_after_empty_page.revision_current = false;
+    WorldRegionDirectory changed_after_empty_directory;
+    RegionMigrationCoordinator changed_after_empty_migration(
+        changed_after_empty_page, changed_after_empty_directory);
+    RegionRoutingBootstrap changed_after_empty_bootstrap(changed_after_empty_migration);
+    changed_after_empty_bootstrap.start();
+    const auto& changed_after_empty_status = changed_after_empty_bootstrap.advance();
+    check(changed_after_empty_status.state == RegionRoutingBootstrapState::Failed &&
+          changed_after_empty_status.failure == RegionRoutingBootstrapFailure::AuthorityChanged &&
+          !changed_after_empty_status.ready(),
+          "revision change after empty terminal page prevents Ready publication");
+
     // The host-facing admission helper fails closed until bootstrap completes,
     // and rejects stale epochs, non-owners, migrating routes and offline owners.
     RegionAuthority admission_authority;
