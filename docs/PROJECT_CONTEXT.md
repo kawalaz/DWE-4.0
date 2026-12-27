@@ -1,3 +1,7 @@
+### PostgreSQL ownership-epoch exhaustion coverage (2026-12-27)
+- Extended the PostgreSQL integration test to move a lease to the final available ownership epoch and verify that the transfer commits exactly once with the matching registry revision increment.
+- Both the advisory preflight and decisive transfer reject another move at UINT64_MAX; the persisted owner and epoch remain unchanged. This complements registry-revision exhaustion and rollback coverage. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### PostgreSQL authority revision-exhaustion and rollback coverage (2026-12-27)
 - Extended the PostgreSQL 17 integration test to drive the registry revision to UINT64_MAX, verify the final available mutation commits, and confirm idempotent assignment remains valid without consuming a revision.
 - Conflicting assignment and transfer are rejected after exhaustion. A further absent-region assignment exercises the transaction boundary where the lease insert succeeds but the revision increment cannot; the test verifies rollback leaves no lease behind and the revision remains unchanged.
