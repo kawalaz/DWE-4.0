@@ -132,7 +132,7 @@ int main() {
                 "transfer preflight rejects exhausted ownership epoch");
     ok &= check(!store.transfer(RegionID{30}, ServerID{12}, UINT64_MAX, ServerID{13}),
                 "ownership transfer cannot wrap exhausted epoch");
-    ok &= check(store.is_revision_current(8),
+    ok &= check(store.is_revision_current(9),
                 "final ownership epoch transition increments registry revision once");
 
     // Independent adapter instances must coordinate transfer CAS through PostgreSQL.
@@ -154,7 +154,7 @@ int main() {
     auto independent_lease = store.lease(RegionID{70});
     ok &= check(independent_lease &&
                 (independent_lease->owner == ServerID{17} || independent_lease->owner == ServerID{18}) &&
-                independent_lease->epoch == 2 && store.is_revision_current(10),
+                independent_lease->epoch == 2 && store.is_revision_current(11),
                 "independent transfer race persists one owner and increments revision once");
     PostgreSqlRegionAuthorityStore restarted(connection);
     auto restarted_lease = restarted.lease(RegionID{70});
@@ -162,7 +162,7 @@ int main() {
                 (restarted_lease->owner == ServerID{17} || restarted_lease->owner == ServerID{18}) &&
                 restarted_lease->epoch == 2,
                 "lease owner and epoch survive adapter recreation after independent transfer");
-    ok &= check(restarted.is_revision_current(10),
+    ok &= check(restarted.is_revision_current(11),
                 "registry revision survives adapter recreation after independent transfer");
 
     // Drive the durable revision to its uint64 boundary and verify that a

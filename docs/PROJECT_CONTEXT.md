@@ -1,3 +1,7 @@
+### Correct PostgreSQL integration revision expectations after bootstrap race (2026-12-27)
+- The first CI run for the bootstrap-page mutation test exposed stale expected revision values in later assertions: the added successful transfer correctly advanced the registry revision by one, but the subsequent epoch-exhaustion and independent-store tests still expected the pre-change values.
+- Updated those assertions from 8 to 9 and from 10 to 11. No production adapter behavior changed; the failure was in integration-test bookkeeping. The previous exact-SHA CI run failed only in `postgresql-libpq (linux)`; all other required jobs passed. Re-run exact-SHA CI after this correction. No local PostgreSQL test was run; no PR/merge; master remains untouched.
+
 ### Reject PostgreSQL bootstrap pages spanning a concurrent authority mutation (2026-12-27)
 - Added a multi-page integration scenario that captures the registry revision on page one, transfers a region beyond that page, and reads subsequent pages.
 - The test verifies the later page carries a newer revision, the original revision fence is no longer current, and the final page exposes the new owner/epoch. This proves callers can detect and reject a bootstrap assembled across different authority snapshots. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
