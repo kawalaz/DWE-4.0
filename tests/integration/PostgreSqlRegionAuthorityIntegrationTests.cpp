@@ -109,6 +109,28 @@ int main() {
     ok &= check(store.is_revision_current(8),
                 "final ownership epoch transition increments registry revision once");
 
+    // Independent adapter instances must coordinate transfer CAS through PostgreSQL.
+    ok &= check(store.assign(RegionID{70}, ServerID{16}),
+                "assign region for independent-store transfer race");
+    PostgreSqlRegionAuthorityStore independent_a(connection);
+    PostgreSqlRegionAuthorityStore independent_b(connection);
+    bool independent_first = false, independent_second = false;
+    std::thread independent_thread_a([&] {
+        independent_first = independent_a.transfer(RegionID{70}, ServerID{16}, 1, ServerID{17});
+    });
+    std::thread independent_thread_b([&] {
+        independent_second = independent_b.transfer(RegionID{70}, ServerID{16}, 1, ServerID{18});
+    });
+    independent_thread_a.join();
+    independent_thread_b.join();
+    ok &= check(independent_first != independent_second,
+                "independent store instances allow exactly one transfer CAS winner");
+    auto independent_lease = store.lease(RegionID{70});
+    ok &= check(independent_lease &&
+                (independent_lease->owner == ServerID{17} || independent_lease->owner == ServerID{18}) &&
+                independent_lease->epoch == 2 && store.is_revision_current(10),
+                "independent transfer race persists one owner and increments revision once");
+
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,
