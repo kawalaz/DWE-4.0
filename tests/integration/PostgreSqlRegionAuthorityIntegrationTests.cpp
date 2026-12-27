@@ -1,6 +1,7 @@
 #include "dwe/world/PostgreSqlRegionAuthorityStore.h"
 #include <libpq-fe.h>
-#include <algorithm>\n#include <cstdlib>
+#include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <thread>
 using namespace dwe::world;

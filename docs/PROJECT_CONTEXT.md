@@ -1,3 +1,7 @@
+### Correct integration-test include separation (2026-12-27)
+- Corrected the algorithm/stdlib include boundary in the concurrent PostgreSQL page-snapshot integration fixture. This is a source-formatting correction discovered during post-commit inspection; the preceding CI run for the parent SHA was green, but this exact follow-up SHA must be validated independently.
+- No local build/test was run. No PR/merge; `master` remains untouched.
+
 ### Verify PostgreSQL page rows and revision share one MVCC snapshot (2026-12-27)
 - Extended the PostgreSQL 17 integration test with concurrent repeated transfers of one region while another adapter repeatedly reads keyset pages.
 - Every returned page must pair the lease epoch with the matching global registry revision; the test checks the invariant across concurrent commits, then verifies all mutations committed.
