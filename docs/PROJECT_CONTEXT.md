@@ -3917,3 +3917,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a regression for the empty-registry startup edge: a first lease created after an empty terminal-page read invalidates readiness, and a fresh bootstrap pass must discover and reconcile that lease.
 - The test verifies both recovered Ready status and publication of the newly authoritative route; this complements the non-empty terminal-page retry coverage.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Specify the shared durable region authority contract (2026-12-27)
+- Added ADR-0009 defining the production authority-store semantics required beyond the in-memory `RegionAuthority`: linearizable owner/epoch CAS, globally monotonic revision updates in the same transaction, atomic page/revision snapshots, restart durability, and fail-closed restore/migration behavior.
+- Explicitly records that the current in-memory implementation is not suitable for multi-process production and that a file-backed shortcut is unacceptable without cross-process transactional guarantees.
+- No backend vendor or production adapter is claimed as implemented. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
