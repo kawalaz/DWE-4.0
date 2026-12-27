@@ -214,6 +214,40 @@ int main() {
     ok &= check(snapshot_final && snapshot_final->epoch == 65 && store.is_revision_current(77),
                 "concurrent snapshot exercise preserves all 64 owner mutations and revisions");
 
+    // Separate adapter objects must coordinate assignment races solely through PostgreSQL.
+    PostgreSqlRegionAuthorityStore assignment_a(connection);
+    PostgreSqlRegionAuthorityStore assignment_b(connection);
+    bool independent_same_a = false, independent_same_b = false;
+    std::thread independent_same_thread_a([&] {
+        independent_same_a = assignment_a.assign(RegionID{90}, ServerID{22});
+    });
+    std::thread independent_same_thread_b([&] {
+        independent_same_b = assignment_b.assign(RegionID{90}, ServerID{22});
+    });
+    independent_same_thread_a.join();
+    independent_same_thread_b.join();
+    auto independent_same_lease = store.lease(RegionID{90});
+    ok &= check(independent_same_a && independent_same_b && independent_same_lease &&
+                independent_same_lease->owner == ServerID{22} && independent_same_lease->epoch == 1 &&
+                store.is_revision_current(78),
+                "independent stores make concurrent same-owner assignment idempotent with one revision");
+
+    bool independent_competing_a = false, independent_competing_b = false;
+    std::thread independent_competing_thread_a([&] {
+        independent_competing_a = assignment_a.assign(RegionID{100}, ServerID{23});
+    });
+    std::thread independent_competing_thread_b([&] {
+        independent_competing_b = assignment_b.assign(RegionID{100}, ServerID{24});
+    });
+    independent_competing_thread_a.join();
+    independent_competing_thread_b.join();
+    auto independent_competing_lease = store.lease(RegionID{100});
+    ok &= check(independent_competing_a != independent_competing_b && independent_competing_lease &&
+                (independent_competing_lease->owner == ServerID{23} ||
+                 independent_competing_lease->owner == ServerID{24}) &&
+                independent_competing_lease->epoch == 1 && store.is_revision_current(79),
+                "independent stores serialize competing assignments to one durable owner and revision");
+
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,

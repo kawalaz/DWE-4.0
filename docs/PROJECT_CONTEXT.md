@@ -3991,3 +3991,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The same-owner race must return success to both callers while creating one epoch-1 lease and incrementing the registry revision once. The competing-owner race must have exactly one winner, preserve one epoch-1 lease, and increment revision once.
 - Added a stale `can_transfer` preflight regression after a successful ownership change. The preflight remains advisory; the decisive CAS is still `transfer()`.
 - No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Verify PostgreSQL assignment races across independent adapter instances (2026-12-27)
+- Extended the PostgreSQL integration test so concurrent same-owner retries and competing-owner assignments execute through two separately constructed adapter objects, each opening its own database connection.
+- The same-owner race must succeed for both callers while creating one epoch-1 lease and advancing the registry revision once. The competing-owner race must have exactly one winner and likewise advance the revision once.
+- This complements the independent-instance transfer CAS test and verifies that assignment correctness is provided by the shared database transaction protocol rather than shared object state. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.
