@@ -1,6 +1,6 @@
 #include "dwe/world/PostgreSqlRegionAuthorityStore.h"
 #include <libpq-fe.h>
-#include <cstdlib>
+#include <algorithm>\n#include <cstdlib>
 #include <iostream>
 #include <thread>
 using namespace dwe::world;
@@ -172,6 +172,46 @@ int main() {
                 "lease owner and epoch survive adapter recreation after independent transfer");
     ok &= check(restarted.is_revision_current(12),
                 "registry revision survives adapter recreation after independent transfer");
+
+    // Rows and revision returned by a page must belong to one MVCC snapshot
+    // while another connection repeatedly commits owner/epoch mutations.
+    ok &= check(store.assign(RegionID{80}, ServerID{19}),
+                "assign region for concurrent page snapshot consistency");
+    const std::uint64_t snapshot_base_revision = 13;
+    bool snapshot_mutations_ok = true;
+    bool snapshot_reads_ok = true;
+    PostgreSqlRegionAuthorityStore snapshot_reader(connection);
+    std::thread snapshot_writer([&] {
+        ServerID expected_owner{19};
+        for (std::uint64_t epoch = 1; epoch <= 64; ++epoch) {
+            const ServerID next_owner = expected_owner == ServerID{20} ? ServerID{21} : ServerID{20};
+            if (!store.transfer(RegionID{80}, expected_owner, epoch, next_owner)) {
+                snapshot_mutations_ok = false;
+                return;
+            }
+            expected_owner = next_owner;
+        }
+    });
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        auto snapshot = snapshot_reader.list_leases_after(RegionID{79}, 2);
+        if (!snapshot) {
+            snapshot_reads_ok = false;
+            continue;
+        }
+        const auto row = std::find_if(snapshot->leases.begin(), snapshot->leases.end(),
+            [](const RegionLeaseRecord& entry) { return entry.region == RegionID{80}; });
+        if (row == snapshot->leases.end() || snapshot->revision < snapshot_base_revision ||
+            snapshot->revision - snapshot_base_revision != row->lease.epoch - 1) {
+            snapshot_reads_ok = false;
+        }
+    }
+    snapshot_writer.join();
+    ok &= check(snapshot_mutations_ok, "concurrent page snapshot mutations all commit");
+    ok &= check(snapshot_reads_ok,
+                "each page returns lease rows and registry revision from the same MVCC snapshot");
+    auto snapshot_final = store.lease(RegionID{80});
+    ok &= check(snapshot_final && snapshot_final->epoch == 65 && store.is_revision_current(77),
+                "concurrent snapshot exercise preserves all 64 owner mutations and revisions");
 
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.

@@ -1,3 +1,8 @@
+### Verify PostgreSQL page rows and revision share one MVCC snapshot (2026-12-27)
+- Extended the PostgreSQL 17 integration test with concurrent repeated transfers of one region while another adapter repeatedly reads keyset pages.
+- Every returned page must pair the lease epoch with the matching global registry revision; the test checks the invariant across concurrent commits, then verifies all mutations committed.
+- This directly exercises ADR-0009's requirement that page rows and revision come from one repeatable-read snapshot. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify PostgreSQL bootstrap fence after the terminal page (2026-12-27)
 - Extended the PostgreSQL integration scenario to mutate a region after the terminal bootstrap page has been read. The previously captured page revision must fail is_revision_current, and the committed mutation must advance the global revision exactly once.
 - This covers the post-terminal-page gap in ADR-0009 against the real PostgreSQL adapter, complementing the existing between-pages mutation test. Updated later expected revision values accordingly. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
