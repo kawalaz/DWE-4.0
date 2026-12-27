@@ -3996,3 +3996,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the PostgreSQL integration test so concurrent same-owner retries and competing-owner assignments execute through two separately constructed adapter objects, each opening its own database connection.
 - The same-owner race must succeed for both callers while creating one epoch-1 lease and advancing the registry revision once. The competing-owner race must have exactly one winner and likewise advance the revision once.
 - This complements the independent-instance transfer CAS test and verifies that assignment correctness is provided by the shared database transaction protocol rather than shared object state. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+### Test authoritative reconciliation after an uncertain PostgreSQL transfer result (2026-12-27)
+- Added an integration scenario that deliberately discards the transfer call's acknowledgement, then resolves the outcome through a separately constructed adapter by reading the durable lease and global revision.
+- The test verifies the committed target owner/epoch and revision, then retries the original expected-owner/epoch CAS and confirms it is rejected without changing the lease or revision.
+- This exercises the read/reconcile rule and guards against unsafe blind replay. It does not simulate a TCP connection drop or a lost PostgreSQL COMMIT response; fault-injected commit ambiguity remains a separate integration gap. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.

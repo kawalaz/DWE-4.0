@@ -248,6 +248,22 @@ int main() {
                 independent_competing_lease->epoch == 1 && store.is_revision_current(79),
                 "independent stores serialize competing assignments to one durable owner and revision");
 
+    // Resolve a transfer whose acknowledgement the caller cannot rely on.
+    ok &= check(store.assign(RegionID{110}, ServerID{25}),
+                "assign region for ambiguous transfer outcome reconciliation");
+    (void)store.transfer(RegionID{110}, ServerID{25}, 1, ServerID{26});
+    PostgreSqlRegionAuthorityStore outcome_resolver(connection);
+    auto resolved_outcome = outcome_resolver.lease(RegionID{110});
+    ok &= check(resolved_outcome && resolved_outcome->owner == ServerID{26} &&
+                resolved_outcome->epoch == 2 && outcome_resolver.is_revision_current(81),
+                "authoritative read resolves the committed owner, epoch, and registry revision");
+    ok &= check(!outcome_resolver.transfer(RegionID{110}, ServerID{25}, 1, ServerID{27}),
+                "replaying the original transfer CAS is rejected after the committed outcome");
+    auto after_stale_replay = outcome_resolver.lease(RegionID{110});
+    ok &= check(after_stale_replay && after_stale_replay->owner == ServerID{26} &&
+                after_stale_replay->epoch == 2 && outcome_resolver.is_revision_current(81),
+                "stale replay leaves the reconciled authority state and revision unchanged");
+
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,
