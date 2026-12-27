@@ -1,3 +1,7 @@
+### Exercise transfer rejection at registry revision exhaustion (2026-12-27)
+- Corrected the PostgreSQL integration fixture so the transfer attempted at registry revision UINT64_MAX uses a separate lease with a valid, non-exhausted ownership epoch. The previous assertion used a stale owner/epoch and therefore could pass without exercising the revision-exhaustion guard.
+- The regression now verifies the valid-epoch transfer is rejected specifically because the global revision cannot advance, and that the lease remains unchanged. Also removed a duplicated comment in the test fixture. Exact-SHA PostgreSQL CI is required; no local database test was run. No PR/merge; master remains untouched.
+
 ### PostgreSQL ownership-epoch exhaustion coverage (2026-12-27)
 - Extended the PostgreSQL integration test to move a lease to the final available ownership epoch and verify that the transfer commits exactly once with the matching registry revision increment.
 - Both the advisory preflight and decisive transfer reject another move at UINT64_MAX; the persisted owner and epoch remain unchanged. This complements registry-revision exhaustion and rollback coverage. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.

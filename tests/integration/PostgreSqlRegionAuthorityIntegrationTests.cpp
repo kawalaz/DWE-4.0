@@ -110,8 +110,6 @@ int main() {
                 "final ownership epoch transition increments registry revision once");
 
     // Drive the durable revision to its uint64 boundary and verify that a
-
-    // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,
         "UPDATE dwe_region_authority_revision SET revision = 18446744073709551614 WHERE singleton_id = 1"),
@@ -124,11 +122,11 @@ int main() {
                 "same-owner idempotent assignment remains available at revision maximum");
     ok &= check(!store.assign(RegionID{60}, ServerID{12}),
                 "conflicting assignment remains rejected at revision maximum");
-    ok &= check(!store.transfer(RegionID{30}, ServerID{3}, 1, ServerID{12}),
-                "transfer is rejected when registry revision is exhausted");
-    auto unchanged = store.lease(RegionID{30});
-    ok &= check(unchanged && unchanged->owner == ServerID{12} && unchanged->epoch == UINT64_MAX,
-                "rejected exhausted-epoch transfer preserves the existing lease");
+    ok &= check(!store.transfer(RegionID{40}, ServerID{8}, 1, ServerID{12}),
+                "valid-epoch transfer is rejected when registry revision is exhausted");
+    auto unchanged = store.lease(RegionID{40});
+    ok &= check(unchanged && unchanged->owner == ServerID{8} && unchanged->epoch == 1,
+                "revision-exhausted transfer preserves the existing lease");
     ok &= check(!store.assign(RegionID{61}, ServerID{13}),
                 "new assignment is rejected when registry revision is exhausted");
     ok &= check(!store.lease(RegionID{61}),
