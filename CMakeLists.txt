@@ -78,6 +78,12 @@ if(DWE_WITH_POSTGRESQL)
     add_library(dwe_postgresql engine/world/src/PostgreSqlRegionAuthorityStore.cpp)
     target_include_directories(dwe_postgresql PUBLIC engine/world/include)
     target_link_libraries(dwe_postgresql PUBLIC dwe_world PostgreSQL::PostgreSQL)
+    add_executable(dwe_postgresql_region_authority_integration_tests
+        tests/integration/PostgreSqlRegionAuthorityIntegrationTests.cpp)
+    target_link_libraries(dwe_postgresql_region_authority_integration_tests PRIVATE dwe_postgresql Threads::Threads)
+    add_test(NAME dwe_postgresql_region_authority_integration_tests
+        COMMAND dwe_postgresql_region_authority_integration_tests)
+    set_tests_properties(dwe_postgresql_region_authority_integration_tests PROPERTIES TIMEOUT 60)
 endif()
 
 # --------------------------------------------------------- server control plane

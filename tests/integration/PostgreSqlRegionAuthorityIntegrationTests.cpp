@@ -1,0 +1,58 @@
+#include "dwe/world/PostgreSqlRegionAuthorityStore.h"
+#include <cstdlib>
+#include <iostream>
+#include <thread>
+using namespace dwe::world;
+namespace {
+bool check(bool condition, const char* message) {
+    if (!condition) std::cerr << "FAIL: " << message << '\n';
+    return condition;
+}
+}
+int main() {
+    const char* connection = std::getenv("DWE_POSTGRESQL_TEST_CONNECTION");
+    if (!connection || *connection == '\0') {
+        std::cerr << "DWE_POSTGRESQL_TEST_CONNECTION is required\n";
+        return 2;
+    }
+    PostgreSqlRegionAuthorityStore store(connection);
+    bool ok = true;
+    ok &= check(store.is_revision_current(0), "initial revision is zero");
+    ok &= check(store.assign(RegionID{10}, ServerID{1}), "assign region 10");
+    ok &= check(store.assign(RegionID{20}, ServerID{2}), "assign region 20");
+    ok &= check(store.assign(RegionID{30}, ServerID{3}), "assign region 30");
+    ok &= check(store.is_revision_current(3), "new leases increment revision");
+    ok &= check(store.assign(RegionID{10}, ServerID{1}), "same-owner assignment is idempotent");
+    ok &= check(!store.assign(RegionID{10}, ServerID{9}), "conflicting assignment rejected");
+    ok &= check(store.is_revision_current(3), "idempotent/rejected assignment leaves revision unchanged");
+    ok &= check(store.can_transfer(RegionID{20}, ServerID{2}, 1, ServerID{4}), "valid transfer advisory check");
+    ok &= check(store.transfer(RegionID{20}, ServerID{2}, 1, ServerID{4}), "valid transfer commits");
+    ok &= check(!store.transfer(RegionID{20}, ServerID{2}, 1, ServerID{5}), "stale transfer rejected");
+    auto moved = store.lease(RegionID{20});
+    ok &= check(moved && moved->owner == ServerID{4} && moved->epoch == 2, "transfer persists owner and epoch");
+    ok &= check(store.is_revision_current(4), "successful transfer increments revision once");
+    bool first = false, second = false;
+    std::thread a([&] { first = store.transfer(RegionID{10}, ServerID{1}, 1, ServerID{6}); });
+    std::thread b([&] { second = store.transfer(RegionID{10}, ServerID{1}, 1, ServerID{7}); });
+    a.join(); b.join();
+    ok &= check(first != second, "exactly one concurrent CAS transfer wins");
+    auto raced = store.lease(RegionID{10});
+    ok &= check(raced && (raced->owner == ServerID{6} || raced->owner == ServerID{7}) && raced->epoch == 2,
+                "concurrent transfer leaves one owner at epoch two");
+    ok &= check(store.is_revision_current(5), "concurrent transfer increments revision exactly once");
+    auto page1 = store.list_leases_after(RegionID{0}, 2);
+    ok &= check(page1 && page1->leases.size() == 2 && page1->has_more &&
+                page1->next_after == RegionID{20} && page1->revision == 5,
+                "first keyset page is bounded and revision-consistent");
+    auto page2 = store.list_leases_after(page1 ? page1->next_after : RegionID{0}, 2);
+    ok &= check(page2 && page2->leases.size() == 2 && !page2->has_more &&
+                page2->next_after == RegionID{99} && page2->revision == 5,
+                "second keyset page reaches terminal cursor");
+    PostgreSqlRegionAuthorityStore reopened(connection);
+    auto persisted = reopened.lease(RegionID{20});
+    ok &= check(persisted && persisted->owner == ServerID{4} && persisted->epoch == 2,
+                "lease survives adapter instance recreation");
+    ok &= check(!store.list_leases_after(RegionID{0}, 0), "zero-sized page rejected");
+    ok &= check(!store.list_leases_after(RegionID{0}, kMaxRegionAuthorityPageSize + 1), "oversized page rejected");
+    return ok ? 0 : 1;
+}

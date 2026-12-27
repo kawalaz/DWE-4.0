@@ -3935,3 +3935,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added optional `DWE_WITH_POSTGRESQL` CMake feature and a libpq-backed `PostgreSqlRegionAuthorityStore`; default builds remain independent of PostgreSQL client libraries.
 - The adapter opens a connection per operation (safe to share as an object across threads), serializes mutations by locking the singleton revision row, applies owner/epoch compare-and-swap, and reads page rows plus registry revision in a repeatable-read read-only transaction.
 - Added a Linux CI job that installs `libpq-dev` and compiles the optional adapter. This is compile coverage only: database-backed integration tests, migration/bootstrap orchestration, connection pooling/timeouts, and production deployment wiring remain outstanding. Do not treat the adapter as production-validated until those tests exist.
+
+
+### PostgreSQL authority integration coverage (2026-12-27)
+- Replaced compile-only PostgreSQL CI coverage with a PostgreSQL 17 service-backed integration job. CI applies the checked-in schema migration to an isolated database, resets its lease/revision tables, then builds and runs a dedicated libpq integration executable.
+- The integration test covers initial assignment and revision increments, same-owner idempotency, conflicting assignment rejection, owner/epoch transfer CAS, stale-transfer rejection, two concurrent transfers racing on the same expected epoch (exactly one winner), bounded keyset pagination/cursor/revision data, adapter-instance recreation, and invalid page limits.
+- This is database-backed CI coverage, not production deployment validation: pooling, connection timeouts/retries, migration orchestration, backup/restore fencing, and operational observability remain outstanding.
+- No local PostgreSQL service was available in this workflow; rely on exact-SHA CI for compile and database integration results. No PR/merge; `master` remains untouched.
