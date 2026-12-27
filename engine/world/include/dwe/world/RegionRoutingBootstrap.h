@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <optional>
 #include <vector>
 
 namespace dwe::world {
@@ -21,6 +22,7 @@ enum class RegionRoutingBootstrapFailure : std::uint8_t {
     None,
     AuthorityReadFailed,
     InvalidPage,
+    AuthorityChanged,
     RejectedLease
 };
 
@@ -47,12 +49,12 @@ struct RegionRoutingBootstrapStatus {
 
 // Drives bounded startup reconciliation without monopolizing the host thread.
 // The host must keep region-serving admission closed until status().ready() is true.
-// A Ready result means every lease encountered in the completed scan was reconciled into
-// the local directory; it does not mean every owner is online or that the scan was a global
-// snapshot. If leases can change during pagination, the host must trigger another full start()
-// pass after the authority store quiesces (or use a store-specific convergence mechanism) before
-// treating the directory as converged. Failed scans remain fail-closed. start() resets the cursor
-// and counters for a fresh pass.
+// A Ready result means every lease in the completed scan was reconciled against one
+// registry revision; it does not mean every owner is online or prevent mutations immediately
+// after the final page. The host must keep admission closed on AuthorityChanged and retry a full
+// pass. Backing stores must capture a monotonic registry revision atomically with each page and
+// increment it for every successful lease mutation. Failed scans remain fail-closed. start()
+// resets the cursor, revision fence, and counters for a fresh pass.
 class RegionRoutingBootstrap {
 public:
     explicit RegionRoutingBootstrap(RegionMigrationCoordinator& coordinator,
@@ -65,6 +67,7 @@ public:
 
     void start() {
         status_ = {};
+        authority_revision_.reset();
         status_.state = RegionRoutingBootstrapState::Reconciling;
     }
 
@@ -91,6 +94,13 @@ public:
                 fail(RegionRoutingBootstrapFailure::InvalidPage);
                 break;
             }
+
+            if (authority_revision_ &&
+                *authority_revision_ != page->authority_revision) {
+                fail(RegionRoutingBootstrapFailure::AuthorityChanged);
+                break;
+            }
+            authority_revision_ = page->authority_revision;
 
             ++status_.pages_processed;
             status_.leases_processed += page->processed;
@@ -128,6 +138,7 @@ private:
     RegionMigrationCoordinator& coordinator_;
     RegionRoutingBootstrapConfig config_;
     RegionRoutingBootstrapStatus status_;
+    std::optional<std::uint64_t> authority_revision_;
 };
 
 } // namespace dwe::world

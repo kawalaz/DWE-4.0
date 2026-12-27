@@ -57,6 +57,8 @@ struct RegionAuthorityPage {
  std::vector<RegionLeaseRecord> leases;
  RegionID next_after{};
  bool has_more{false};
+ // Monotonic registry revision captured atomically with this page's contents.
+ std::uint64_t revision{0};
 };
 inline constexpr std::size_t kMaxRegionAuthorityPageSize = 1024;
 
@@ -65,8 +67,10 @@ inline constexpr std::size_t kMaxRegionAuthorityPageSize = 1024;
 // an authoritative read. can_transfer() is advisory preflight only; transfer() is decisive.
 // list_leases_after() uses ascending RegionID keyset pagination. Each page is bounded and
 // reflects reads at that page's execution time; pages do not imply a cross-page snapshot.
-// Production stores should implement this as an indexed keyset query and document how callers
-// obtain convergence when leases change while a scan is in progress.
+// Every page must include a registry-wide monotonic revision captured atomically with its rows.
+// The revision increments on every successful lease mutation and must never wrap; callers can
+// reject a multi-page scan if its revision changes. Production stores should implement this as
+// an indexed keyset query and document their consistency guarantees.
 class IRegionAuthorityStore {
 public:
  virtual ~IRegionAuthorityStore() = default;
@@ -84,11 +88,20 @@ public:
 // It is not a shared or durable authority store across server processes.
 class RegionAuthority final : public IRegionAuthorityStore{
 public:
- bool assign(RegionID r,ServerID s) override{if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
+ bool assign(RegionID r,ServerID s) override{
+  if(!r||!s)return false;
+  auto i=leases_.find(r.value);
+  if(i!=leases_.end())return i->second.owner==s;
+  if(revision_==std::numeric_limits<std::uint64_t>::max())return false;
+  leases_.emplace(r.value,RegionLease{s,1});
+  ++revision_;
+  return true;
+ }
  bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const override{
   auto i=leases_.find(r.value);
   return i!=leases_.end()&&i->second.owner==expected&&i->second.epoch==expected_epoch&&
-         next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max();
+         next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max()&&
+         revision_!=std::numeric_limits<std::uint64_t>::max();
  }
  bool transfer(RegionID r,ServerID expected,ServerID next){
   auto i=leases_.find(r.value);
@@ -96,7 +109,7 @@ public:
  }
  bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next) override{
   if(!can_transfer(r,expected,expected_epoch,next))return false;
-  auto&i=leases_.at(r.value);i.owner=next;++i.epoch;return true;
+  auto&i=leases_.at(r.value);i.owner=next;++i.epoch;++revision_;return true;
  }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
  std::optional<RegionLease> lease(RegionID r)const override{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
@@ -112,9 +125,12 @@ public:
    ++it;
   }
   page.has_more = it != leases_.end();
+  page.revision = revision_;
   return page;
  }
-private:std::map<std::uint64_t,RegionLease>leases_;
+private:
+ std::map<std::uint64_t,RegionLease>leases_;
+ std::uint64_t revision_{0};
 };
 class SpatialHashGrid{
 public:explicit SpatialHashGrid(double s=100):grid_(s){}

@@ -16,6 +16,7 @@ namespace dwe::world {
 struct RegionReconciliationPageResult {
     RegionID next_after{};
     bool has_more{false};
+    std::uint64_t authority_revision{0};
     std::size_t processed{0};
     std::size_t reconciled{0};
     std::vector<RegionID> rejected_regions;
@@ -101,6 +102,7 @@ public:
         RegionReconciliationPageResult result;
         result.next_after = page->next_after;
         result.has_more = page->has_more;
+        result.authority_revision = page->revision;
         result.processed = page->leases.size();
         result.rejected_regions.reserve(page->leases.size());
         for (const auto& record : page->leases) {

@@ -216,9 +216,8 @@ int main() {
           "bootstrap opens readiness only after full successful scan");
     check(bootstrap.advance().ready(), "ready bootstrap remains ready");
 
-    // Keyset pages are not a global snapshot. A lease changed after its page was
-    // scanned can leave a stale route at Ready; a fresh full scan after the
-    // authority store quiesces converges the local directory.
+    // A registry-wide revision binds all pages in one bootstrap pass. A mutation
+    // between pages invalidates the pass and keeps startup admission closed.
     RegionAuthority changing_authority;
     WorldRegionDirectory changing_directory;
     RegionMigrationCoordinator changing_migration(changing_authority, changing_directory);
@@ -237,21 +236,24 @@ int main() {
           "change an already-scanned lease during pagination");
     check(changing_authority.assign({40}, {17}),
           "insert a new lease behind the active pagination cursor");
-    check(changing_bootstrap.advance().ready(),
-          "non-snapshot scan completes after later page");
+    const auto& changed_pass = changing_bootstrap.advance();
+    check(changed_pass.state == RegionRoutingBootstrapState::Failed &&
+          changed_pass.failure == RegionRoutingBootstrapFailure::AuthorityChanged &&
+          !changed_pass.ready(),
+          "registry mutation between pages invalidates the bootstrap pass");
     auto changing_route = changing_migration.lookup({41});
     check(changing_route && changing_route->owner == ServerID{17} &&
           changing_route->epoch == 1,
-          "completed non-snapshot scan may retain an earlier stale route");
+          "invalidated pass does not pretend its earlier route is current");
     check(changing_migration.lookup({40}) == std::nullopt,
-          "non-snapshot scan may miss a newly inserted lease behind its cursor");
+          "invalidated pass does not claim to have discovered a behind-cursor lease");
     changing_bootstrap.start();
     check(!changing_bootstrap.advance().ready(),
-          "restart begins a fresh reconciliation pass");
+          "fresh pass begins from the first key after registry mutation");
     check(!changing_bootstrap.advance().ready(),
-          "fresh pass remains active while the final page is pending");
+          "fresh pass remains active while pages remain");
     check(changing_bootstrap.advance().ready(),
-          "fresh pass completes after authority store quiesces");
+          "fresh pass completes against one stable registry revision");
     changing_route = changing_migration.lookup({41});
     check(changing_route && changing_route->owner == ServerID{18} &&
           changing_route->epoch == 2,

@@ -3860,3 +3860,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Reject empty authority pages with forged pagination cursors (2026-12-27)
 - Keyset reconciliation now requires an empty terminal page to return the same cursor supplied by the caller. An empty page cannot advance the scan cursor because no lease key proves that progress; accepting it could silently skip regions during startup reconciliation.
 - Added a regression using a nonzero input cursor and a forged later cursor, verifying rejection before any route mutation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fence startup routing scans with an authority registry revision (2026-12-27)
+- `RegionAuthorityPage` now carries a monotonic registry-wide revision captured with the page contents. The in-memory authority store increments it on successful lease creation and transfer, and refuses mutations rather than wrapping the revision counter.
+- `RegionRoutingBootstrap` records the first page revision and fails closed with `AuthorityChanged` if a later page observes a different revision. This prevents a multi-page startup pass from reporting Ready after a lease mutation or a key inserted behind the cursor.
+- Updated the pagination regression to prove a mutation invalidates the pass and a fresh stable pass converges. Production shared stores must implement the same atomic page/revision contract; the revision fence detects changes during a scan but does not freeze the registry after the final page.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
