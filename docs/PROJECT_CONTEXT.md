@@ -3922,3 +3922,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added ADR-0009 defining the production authority-store semantics required beyond the in-memory `RegionAuthority`: linearizable owner/epoch CAS, globally monotonic revision updates in the same transaction, atomic page/revision snapshots, restart durability, and fail-closed restore/migration behavior.
 - Explicitly records that the current in-memory implementation is not suitable for multi-process production and that a file-backed shortcut is unacceptable without cross-process transactional guarantees.
 - No backend vendor or production adapter is claimed as implemented. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### PostgreSQL authority schema foundation (2026-12-27)
+- Added the initial PostgreSQL DDL for the shared region-authority registry: a singleton global revision row and a region lease table with unique region IDs, non-zero owner/epoch constraints, and full uint64 range bounds (rather than signed BIGINT).
+- The migration documents the required transaction protocol: serialize mutations on the revision row, perform expected-owner/epoch CAS, increment revision once in the same transaction, and read page rows plus revision from one repeatable-read snapshot. This is schema groundwork only; no PostgreSQL adapter or production backend is implemented yet.
+- Existing CI does not provision PostgreSQL and the project has no database client dependency. The next implementation step must add an optional PostgreSQL client adapter and real multi-connection integration tests without making PostgreSQL mandatory for ordinary builds.
+- No local build/test was run. Exact-SHA CI is required; no PR/merge; master remains untouched.
