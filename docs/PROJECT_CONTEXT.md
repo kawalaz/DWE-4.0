@@ -3896,3 +3896,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify authority revision fence semantics (2026-12-27)
 - Added direct coverage for the in-memory store's point-in-time revision check: the current revision passes, rejected/idempotent operations preserve it, and a successful ownership transfer invalidates the previous revision while the newly observed revision passes.
 - This tests the exact store operation used by startup bootstrap readiness, separately from the end-to-end terminal-page race regression. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Keep admission closed across failed paginated authority scans (2026-12-27)
+- Extended the revision-change-during-pagination regression through the host-facing `RegionRoutingAdmissionGate`: a route reconciled from the first page remains inadmissible while the scan is incomplete and after a later page detects a registry revision change.
+- The test also verifies that a fresh stable full scan admits only the new owner/epoch and continues to reject the former owner. This makes the fail-closed contract explicit across the partial-reconciliation/retry lifecycle.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

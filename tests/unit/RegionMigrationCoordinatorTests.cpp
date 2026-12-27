@@ -263,9 +263,12 @@ int main() {
     changing_config.page_size = 1;
     changing_config.max_pages_per_advance = 1;
     RegionRoutingBootstrap changing_bootstrap(changing_migration, changing_config);
+    RegionRoutingAdmissionGate changing_admission_gate(changing_bootstrap, changing_migration);
     changing_bootstrap.start();
     check(!changing_bootstrap.advance().ready(),
           "first changing-scan page leaves bootstrap reconciling");
+    check(!changing_admission_gate.can_serve_region({41}, {17}, 1),
+          "partially reconciled route remains closed during bootstrap");
     check(changing_authority.transfer({41}, {17}, 1, {18}),
           "change an already-scanned lease during pagination");
     check(changing_authority.assign({40}, {17}),
@@ -275,6 +278,9 @@ int main() {
           changed_pass.failure == RegionRoutingBootstrapFailure::AuthorityChanged &&
           !changed_pass.ready(),
           "registry mutation between pages invalidates the bootstrap pass");
+    check(!changing_admission_gate.can_serve_region({41}, {17}, 1) &&
+          !changing_admission_gate.can_serve_region({41}, {18}, 2),
+          "failed revision-fenced pass cannot admit either stale or new owner");
     auto changing_route = changing_migration.lookup({41});
     check(changing_route && changing_route->owner == ServerID{17} &&
           changing_route->epoch == 1,
@@ -290,6 +296,9 @@ int main() {
           "fresh pass remains active while pages remain");
     check(changing_bootstrap.advance().ready(),
           "fresh pass completes against one stable registry revision");
+    check(changing_admission_gate.can_serve_region({41}, {18}, 2) &&
+          !changing_admission_gate.can_serve_region({41}, {17}, 1),
+          "admission opens only for the reconciled owner after a fresh stable pass");
     changing_route = changing_migration.lookup({41});
     check(changing_route && changing_route->owner == ServerID{18} &&
           changing_route->epoch == 2,
