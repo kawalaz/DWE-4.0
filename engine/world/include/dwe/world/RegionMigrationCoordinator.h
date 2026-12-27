@@ -84,7 +84,8 @@ public:
         if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
         const auto page = authority_.list_leases_after(after_region, limit);
         if (!page || page->leases.size() > limit ||
-            (page->has_more && page->leases.empty())) return std::nullopt;
+            (page->has_more && page->leases.empty()) ||
+            (page->leases.empty() && page->next_after != after_region)) return std::nullopt;
 
         // Validate the complete keyset page before changing the local directory.
         // A broken cursor or unordered/invalid lease must not cause skipped regions,

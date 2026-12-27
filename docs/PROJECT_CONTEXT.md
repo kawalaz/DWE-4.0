@@ -3855,3 +3855,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Detect authority and route disagreement during startup assessment (2026-12-27)
 - Added a regression simulating a crash after the durable region lease is fenced to the target but before the process-local route is published. Startup assessment must report the target lease/source route disagreement and require host inspection.
 - The test also verifies the read-only assessment preserves both sides of the split evidence and does not mutate the lease, route, or journal. Production behavior is unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reject empty authority pages with forged pagination cursors (2026-12-27)
+- Keyset reconciliation now requires an empty terminal page to return the same cursor supplied by the caller. An empty page cannot advance the scan cursor because no lease key proves that progress; accepting it could silently skip regions during startup reconciliation.
+- Added a regression using a nonzero input cursor and a forged later cursor, verifying rejection before any route mutation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

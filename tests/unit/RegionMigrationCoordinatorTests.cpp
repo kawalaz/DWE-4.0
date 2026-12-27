@@ -468,6 +468,12 @@ int main() {
     check(!malformed_page_migration.reconcile_page({}, 2), "empty page claiming more records rejected");
 
     malformed_page_store.page.has_more = false;
+    malformed_page_store.page.next_after = RegionID{10};
+    check(!malformed_page_migration.reconcile_page(RegionID{5}, 2),
+          "empty terminal page cannot advance cursor without records");
+    check(malformed_page_directory.region_count() == 0,
+          "empty terminal cursor mismatch applies no route");
+    malformed_page_store.page.next_after = {};
     malformed_page_store.page.leases = {
         {RegionID{10}, RegionLease{ServerID{0}, 1}}
     };
