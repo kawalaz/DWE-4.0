@@ -413,6 +413,42 @@ int main() {
           !changed_after_empty_status.ready(),
           "revision change after empty terminal page prevents Ready publication");
 
+    // An empty scan invalidated by a concurrent first lease must recover from a
+    // fresh pass and discover the newly-created region rather than reusing the old cursor.
+    FixedPageAuthorityStore recovered_empty_page;
+    recovered_empty_page.page.revision = 20;
+    recovered_empty_page.revision_current = false;
+    WorldRegionDirectory recovered_empty_directory;
+    check(recovered_empty_directory.register_server({62}),
+          "register owner for empty-page recovery test");
+    RegionMigrationCoordinator recovered_empty_migration(
+        recovered_empty_page, recovered_empty_directory);
+    RegionRoutingBootstrap recovered_empty_bootstrap(recovered_empty_migration);
+    recovered_empty_bootstrap.start();
+    const auto& invalidated_empty_status = recovered_empty_bootstrap.advance();
+    check(invalidated_empty_status.state == RegionRoutingBootstrapState::Failed &&
+          invalidated_empty_status.failure == RegionRoutingBootstrapFailure::AuthorityChanged,
+          "concurrent first lease invalidates the initial empty scan");
+
+    recovered_empty_page.page.leases = {
+        {RegionID{62}, RegionLease{ServerID{62}, 1}}
+    };
+    recovered_empty_page.page.next_after = RegionID{62};
+    recovered_empty_page.page.revision = 21;
+    recovered_empty_page.revision_current = true;
+    recovered_empty_bootstrap.start();
+    const auto& recovered_empty_status = recovered_empty_bootstrap.advance();
+    check(recovered_empty_status.ready() &&
+          recovered_empty_status.failure == RegionRoutingBootstrapFailure::None &&
+          recovered_empty_status.leases_processed == 1 &&
+          recovered_empty_status.leases_reconciled == 1,
+          "fresh scan recovers and discovers the lease inserted after an empty-page race");
+    const auto recovered_empty_route = recovered_empty_migration.lookup({62});
+    check(recovered_empty_route && recovered_empty_route->owner == ServerID{62} &&
+          recovered_empty_route->epoch == 1 &&
+          recovered_empty_route->status == RegionRouteStatus::Active,
+          "empty-page recovery publishes the newly authoritative route");
+
     // The host-facing admission helper fails closed until bootstrap completes,
     // and rejects stale epochs, non-owners, migrating routes and offline owners.
     RegionAuthority admission_authority;

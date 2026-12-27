@@ -3912,3 +3912,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify bootstrap recovery after terminal authority revision invalidation (2026-12-27)
 - Extended the terminal-page revision-race regression: after the store reports the revision as current again, restarting bootstrap must perform a fresh scan and reach Ready with no stale failure state.
 - This verifies the operational recovery path, not only fail-closed detection, after a point-in-time authority fence invalidates startup. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Recover bootstrap after an invalidated empty authority scan (2026-12-27)
+- Added a regression for the empty-registry startup edge: a first lease created after an empty terminal-page read invalidates readiness, and a fresh bootstrap pass must discover and reconcile that lease.
+- The test verifies both recovered Ready status and publication of the newly authoritative route; this complements the non-empty terminal-page retry coverage.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
