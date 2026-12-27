@@ -3878,3 +3878,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Verify authority revision mutation semantics (2026-12-27)
 - Added regression coverage for the in-memory authority revision contract: same-owner idempotent assignment and rejected assignment/transfer leave the registry revision unchanged; a successful transfer advances it exactly once.
 - This guards against spurious bootstrap invalidations and ensures failed compare-and-swap attempts cannot masquerade as committed registry changes. No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify serving admission across an out-of-band authority transfer (2026-12-27)
+- Extended the admission-gate regression to cover serving, not only mutation commits, when the authoritative lease changes before the local route is reconciled.
+- Both the stale local owner and the new authority are denied while the route/lease evidence disagrees. After explicit route reconciliation, the old owner remains fenced and only the new owner at the committed epoch is admitted.
+- Test/documentation-only; the admission gate and coordinator behavior are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

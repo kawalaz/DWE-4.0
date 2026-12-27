@@ -461,6 +461,16 @@ int main() {
               return true;
           }), "authority lease change fences stale local owner");
     check(!mutation_called, "stale owner callback is not invoked after authority CAS");
+    check(!mutation_gate.can_serve_region({401}, {41}, 1),
+          "stale local route cannot serve after authority CAS");
+    check(!mutation_gate.can_serve_region({401}, {42}, 2),
+          "new authority cannot serve until its local route is reconciled");
+    check(mutation_migration.reconcile_region({401}),
+          "reconcile local route after out-of-band authority transfer");
+    check(!mutation_gate.can_serve_region({401}, {41}, 1),
+          "old owner remains fenced after route reconciliation");
+    check(mutation_gate.can_serve_region({401}, {42}, 2),
+          "new owner can serve after matching route reconciliation");
 
 
     // Malformed keyset pages must be rejected before any route is applied. A
