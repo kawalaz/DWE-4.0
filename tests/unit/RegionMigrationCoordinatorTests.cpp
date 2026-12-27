@@ -10,10 +10,14 @@ namespace {
 class FixedPageAuthorityStore final : public IRegionAuthorityStore {
 public:
     RegionAuthorityPage page;
+    bool revision_current{true};
     bool assign(RegionID, ServerID) override { return false; }
     bool can_transfer(RegionID, ServerID, std::uint64_t, ServerID) const override { return false; }
     bool transfer(RegionID, ServerID, std::uint64_t, ServerID) override { return false; }
     std::optional<RegionLease> lease(RegionID) const override { return std::nullopt; }
+    bool is_revision_current(std::uint64_t expected_revision) const override {
+        return revision_current && page.revision == expected_revision;
+    }
     std::optional<RegionAuthorityPage> list_leases_after(RegionID, std::size_t) const override {
         return page;
     }
@@ -346,6 +350,27 @@ int main() {
     empty_bootstrap.start();
     check(empty_bootstrap.advance().ready(),
           "empty authority registry completes bootstrap successfully");
+
+    // A registry mutation after the terminal page but before Ready publication must
+    // invalidate the pass even though there was no subsequent page to compare.
+    FixedPageAuthorityStore changed_after_terminal_page;
+    changed_after_terminal_page.page.leases = {
+        {RegionID{61}, RegionLease{ServerID{61}, 1}}
+    };
+    changed_after_terminal_page.page.next_after = RegionID{61};
+    changed_after_terminal_page.page.revision = 7;
+    WorldRegionDirectory changed_after_terminal_directory;
+    check(changed_after_terminal_directory.register_server({61}),
+          "register terminal-page revision test owner");
+    RegionMigrationCoordinator changed_after_terminal_migration(
+        changed_after_terminal_page, changed_after_terminal_directory);
+    RegionRoutingBootstrap changed_after_terminal_bootstrap(changed_after_terminal_migration);
+    changed_after_terminal_bootstrap.start();
+    changed_after_terminal_page.revision_current = false;
+    const auto& changed_after_terminal_status = changed_after_terminal_bootstrap.advance();
+    check(changed_after_terminal_status.state == RegionRoutingBootstrapState::Failed &&
+          changed_after_terminal_status.failure == RegionRoutingBootstrapFailure::AuthorityChanged,
+          "revision change after final page prevents Ready publication");
 
     // The host-facing admission helper fails closed until bootstrap completes,
     // and rejects stale epochs, non-owners, migrating routes and offline owners.

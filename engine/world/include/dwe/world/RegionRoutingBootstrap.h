@@ -50,10 +50,11 @@ struct RegionRoutingBootstrapStatus {
 // Drives bounded startup reconciliation without monopolizing the host thread.
 // The host must keep region-serving admission closed until status().ready() is true.
 // A Ready result means every lease in the completed scan was reconciled against one
-// registry revision; it does not mean every owner is online or prevent mutations immediately
-// after the final page. The host must keep admission closed on AuthorityChanged and retry a full
-// pass. Backing stores must capture a monotonic registry revision atomically with each page and
-// increment it for every successful lease mutation. Failed scans remain fail-closed. start()
+// registry revision and that revision was rechecked immediately before readiness. This is a
+// point-in-time fence, not a lock: mutations may still happen afterwards, so serving paths must
+// continue checking the live lease. The host must keep admission closed on AuthorityChanged and
+// retry a full pass. Backing stores must capture page revisions atomically and increment them
+// for every successful lease mutation. Failed scans remain fail-closed. start()
 // resets the cursor, revision fence, and counters for a fresh pass.
 class RegionRoutingBootstrap {
 public:
@@ -122,11 +123,14 @@ public:
             status_.next_after = page->next_after;
 
             if (!page->has_more) {
-                status_.state = status_.rejected_leases == 0
-                    ? RegionRoutingBootstrapState::Ready
-                    : RegionRoutingBootstrapState::Failed;
-                if (status_.rejected_leases != 0)
-                    status_.failure = RegionRoutingBootstrapFailure::RejectedLease;
+                if (status_.rejected_leases != 0) {
+                    fail(RegionRoutingBootstrapFailure::RejectedLease);
+                } else if (!coordinator_.is_authority_revision_current(
+                               page->authority_revision)) {
+                    fail(RegionRoutingBootstrapFailure::AuthorityChanged);
+                } else {
+                    status_.state = RegionRoutingBootstrapState::Ready;
+                }
             }
         }
         return status_;

@@ -80,6 +80,9 @@ public:
  virtual bool transfer(RegionID region, ServerID expected_owner,
                        std::uint64_t expected_epoch, ServerID next_owner) = 0;
  virtual std::optional<RegionLease> lease(RegionID region) const = 0;
+ // Point-in-time fence check used before bootstrap readiness is published. This does not
+ // reserve the revision; serving paths must still perform authoritative lease checks.
+ virtual bool is_revision_current(std::uint64_t expected_revision) const = 0;
  virtual std::optional<RegionAuthorityPage> list_leases_after(
      RegionID after_region, std::size_t limit) const = 0;
 };
@@ -113,6 +116,9 @@ public:
  }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
  std::optional<RegionLease> lease(RegionID r)const override{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
+ bool is_revision_current(std::uint64_t expected_revision) const override {
+  return revision_ == expected_revision;
+ }
  std::optional<RegionAuthorityPage> list_leases_after(
      RegionID after_region, std::size_t limit) const override {
   if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;

@@ -131,6 +131,10 @@ public:
         return directory_.abort_migration(region, expected_owner, expected_epoch);
     }
 
+    bool is_authority_revision_current(std::uint64_t expected_revision) const {
+        return authority_.is_revision_current(expected_revision);
+    }
+
     bool is_authority(RegionID region, ServerID server,
                       std::uint64_t expected_epoch) const {
         const auto lease = authority_.lease(region);

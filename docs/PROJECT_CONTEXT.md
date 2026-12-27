@@ -3884,3 +3884,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the admission-gate regression to cover serving, not only mutation commits, when the authoritative lease changes before the local route is reconciled.
 - Both the stale local owner and the new authority are denied while the route/lease evidence disagrees. After explicit route reconciliation, the old owner remains fenced and only the new owner at the committed epoch is admitted.
 - Test/documentation-only; the admission gate and coordinator behavior are unchanged. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Recheck authority revision before publishing bootstrap readiness (2026-12-27)
+- Added an authority-store revision validation operation and made the bootstrap perform a final point-in-time revision check after the terminal page has been reconciled but before it publishes Ready.
+- A registry mutation in the gap after the last page can no longer be silently accepted as a successful startup pass. A mismatch fails closed with AuthorityChanged and requires a fresh full scan.
+- This check is deliberately not described as a lock or lease: mutations can still occur after the check. Region serving must continue to verify the live authoritative lease, and durable mutations must retain their atomic epoch fence. Updated the in-memory store and test fake; production shared stores must implement the revision check against their authoritative revision source.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
