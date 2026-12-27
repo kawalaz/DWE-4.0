@@ -1,3 +1,7 @@
+### Verify PostgreSQL bootstrap fence after the terminal page (2026-12-27)
+- Extended the PostgreSQL integration scenario to mutate a region after the terminal bootstrap page has been read. The previously captured page revision must fail is_revision_current, and the committed mutation must advance the global revision exactly once.
+- This covers the post-terminal-page gap in ADR-0009 against the real PostgreSQL adapter, complementing the existing between-pages mutation test. Updated later expected revision values accordingly. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Correct PostgreSQL integration revision expectations after bootstrap race (2026-12-27)
 - The first CI run for the bootstrap-page mutation test exposed stale expected revision values in later assertions: the added successful transfer correctly advanced the registry revision by one, but the subsequent epoch-exhaustion and independent-store tests still expected the pre-change values.
 - Updated those assertions from 8 to 9 and from 10 to 11. No production adapter behavior changed; the failure was in integration-test bookkeeping. The previous exact-SHA CI run failed only in `postgresql-libpq (linux)`; all other required jobs passed. Re-run exact-SHA CI after this correction. No local PostgreSQL test was run; no PR/merge; master remains untouched.

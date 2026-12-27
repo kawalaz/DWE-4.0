@@ -112,6 +112,14 @@ int main() {
                 bootstrap_page3->leases.front().lease.owner == replacement_owner &&
                 bootstrap_page3->leases.front().lease.epoch == 2,
                 "subsequent page observes the transferred owner and incremented epoch");
+
+    // A mutation after the terminal page must still invalidate the final bootstrap fence.
+    ok &= check(store.transfer(RegionID{30}, ServerID{3}, 1, ServerID{12}),
+                "mutation after terminal bootstrap page commits");
+    ok &= check(!store.is_revision_current(bootstrap_page3 ? bootstrap_page3->revision : 0),
+                "terminal-page revision fence detects a later authority mutation");
+    ok &= check(store.is_revision_current(9),
+                "post-bootstrap mutation advances registry revision exactly once");
     PostgreSqlRegionAuthorityStore reopened(connection);
     auto persisted = reopened.lease(RegionID{20});
     ok &= check(persisted && persisted->owner == ServerID{4} && persisted->epoch == 2,
@@ -123,16 +131,16 @@ int main() {
     ok &= check(execute_sql(connection,
         "UPDATE dwe_region_authority_lease SET ownership_epoch = 18446744073709551614 WHERE region_id = 30"),
         "set lease epoch to one below uint64 maximum");
-    ok &= check(store.transfer(RegionID{30}, ServerID{3}, UINT64_MAX - 1, ServerID{12}),
+    ok &= check(store.transfer(RegionID{30}, ServerID{12}, UINT64_MAX - 1, ServerID{13}),
                 "last available ownership epoch can be committed");
     auto max_epoch = store.lease(RegionID{30});
-    ok &= check(max_epoch && max_epoch->owner == ServerID{12} && max_epoch->epoch == UINT64_MAX,
+    ok &= check(max_epoch && max_epoch->owner == ServerID{13} && max_epoch->epoch == UINT64_MAX,
                 "ownership transfer reaches uint64 maximum epoch");
-    ok &= check(!store.can_transfer(RegionID{30}, ServerID{12}, UINT64_MAX, ServerID{13}),
+    ok &= check(!store.can_transfer(RegionID{30}, ServerID{13}, UINT64_MAX, ServerID{14}),
                 "transfer preflight rejects exhausted ownership epoch");
-    ok &= check(!store.transfer(RegionID{30}, ServerID{12}, UINT64_MAX, ServerID{13}),
+    ok &= check(!store.transfer(RegionID{30}, ServerID{13}, UINT64_MAX, ServerID{14}),
                 "ownership transfer cannot wrap exhausted epoch");
-    ok &= check(store.is_revision_current(9),
+    ok &= check(store.is_revision_current(10),
                 "final ownership epoch transition increments registry revision once");
 
     // Independent adapter instances must coordinate transfer CAS through PostgreSQL.
@@ -154,7 +162,7 @@ int main() {
     auto independent_lease = store.lease(RegionID{70});
     ok &= check(independent_lease &&
                 (independent_lease->owner == ServerID{17} || independent_lease->owner == ServerID{18}) &&
-                independent_lease->epoch == 2 && store.is_revision_current(11),
+                independent_lease->epoch == 2 && store.is_revision_current(12),
                 "independent transfer race persists one owner and increments revision once");
     PostgreSqlRegionAuthorityStore restarted(connection);
     auto restarted_lease = restarted.lease(RegionID{70});
@@ -162,7 +170,7 @@ int main() {
                 (restarted_lease->owner == ServerID{17} || restarted_lease->owner == ServerID{18}) &&
                 restarted_lease->epoch == 2,
                 "lease owner and epoch survive adapter recreation after independent transfer");
-    ok &= check(restarted.is_revision_current(11),
+    ok &= check(restarted.is_revision_current(12),
                 "registry revision survives adapter recreation after independent transfer");
 
     // Drive the durable revision to its uint64 boundary and verify that a
