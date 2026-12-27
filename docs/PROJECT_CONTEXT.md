@@ -1,3 +1,8 @@
+### PostgreSQL authority revision-exhaustion and rollback coverage (2026-12-27)
+- Extended the PostgreSQL 17 integration test to drive the registry revision to UINT64_MAX, verify the final available mutation commits, and confirm idempotent assignment remains valid without consuming a revision.
+- Conflicting assignment and transfer are rejected after exhaustion. A further absent-region assignment exercises the transaction boundary where the lease insert succeeds but the revision increment cannot; the test verifies rollback leaves no lease behind and the revision remains unchanged.
+- The integration fixture uses a direct SQL update only to place the durable revision at the boundary; all operations under test still go through the production adapter. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Validate recovery records before classifying authority state (2026-12-27)
 - The read-only handoff recovery assessor now validates the complete journal-record shape before interpreting its event. Records without a durable sequence, transfer identity, valid event payload, or required snapshot/delta milestones are rejected as StateMismatch instead of being treated as terminal or actionable recovery states.
 - Added a regression for an Activated-shaped record with no durable journal sequence. ReconciliationRequired still receives host-inspection classification only when its journal record itself is valid.

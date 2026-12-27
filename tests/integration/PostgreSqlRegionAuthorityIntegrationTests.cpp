@@ -1,4 +1,5 @@
 #include "dwe/world/PostgreSqlRegionAuthorityStore.h"
+#include <libpq-fe.h>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -7,6 +8,18 @@ namespace {
 bool check(bool condition, const char* message) {
     if (!condition) std::cerr << "FAIL: " << message << '\n';
     return condition;
+}
+bool execute_sql(const char* connection_string, const char* sql) {
+    PGconn* connection = PQconnectdb(connection_string);
+    if (!connection || PQstatus(connection) != CONNECTION_OK) {
+        if (connection) PQfinish(connection);
+        return false;
+    }
+    PGresult* result = PQexec(connection, sql);
+    const bool ok = result && PQresultStatus(result) == PGRES_COMMAND_OK;
+    if (result) PQclear(result);
+    PQfinish(connection);
+    return ok;
 }
 }
 int main() {
@@ -79,5 +92,30 @@ int main() {
                 "lease survives adapter instance recreation");
     ok &= check(!store.list_leases_after(RegionID{0}, 0), "zero-sized page rejected");
     ok &= check(!store.list_leases_after(RegionID{0}, kMaxRegionAuthorityPageSize + 1), "oversized page rejected");
+
+    // Drive the durable revision to its uint64 boundary and verify that a
+    // failed state-changing transaction cannot leave a lease behind.
+    ok &= check(execute_sql(connection,
+        "UPDATE dwe_region_authority_revision SET revision = 18446744073709551614 WHERE singleton_id = 1"),
+        "set revision to one below uint64 maximum");
+    ok &= check(store.assign(RegionID{60}, ServerID{11}),
+                "last available registry revision can be committed");
+    ok &= check(store.is_revision_current(UINT64_MAX),
+                "last successful mutation reaches uint64 maximum revision");
+    ok &= check(store.assign(RegionID{60}, ServerID{11}),
+                "same-owner idempotent assignment remains available at revision maximum");
+    ok &= check(!store.assign(RegionID{60}, ServerID{12}),
+                "conflicting assignment remains rejected at revision maximum");
+    ok &= check(!store.transfer(RegionID{30}, ServerID{3}, 1, ServerID{12}),
+                "transfer is rejected when registry revision is exhausted");
+    auto unchanged = store.lease(RegionID{30});
+    ok &= check(unchanged && unchanged->owner == ServerID{3} && unchanged->epoch == 1,
+                "rejected transfer preserves the existing lease");
+    ok &= check(!store.assign(RegionID{61}, ServerID{13}),
+                "new assignment is rejected when registry revision is exhausted");
+    ok &= check(!store.lease(RegionID{61}),
+                "failed revision increment rolls back the inserted lease");
+    ok &= check(store.is_revision_current(UINT64_MAX),
+                "failed mutations leave exhausted revision unchanged");
     return ok ? 0 : 1;
 }
