@@ -3873,3 +3873,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `RegionMigrationCoordinator::reconcile_page` now accepts the revision observed on the previous bootstrap page and compares it with the newly fetched page before mutating the local routing directory.
 - A mismatch is returned explicitly as `authority_changed`; `RegionRoutingBootstrap` fails closed without applying any lease from that inconsistent page. This avoids leaving additional routes from a page that invalidated the startup scan.
 - Added a regression proving that the second page's lease is not published after the authority revision changes between pages. Earlier pages remain provisional and admission must stay closed until a fresh full pass converges. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+ 
+### Verify authority revision mutation semantics (2026-12-27)
+- Added regression coverage for the in-memory authority revision contract: same-owner idempotent assignment and rejected assignment/transfer leave the registry revision unchanged; a successful transfer advances it exactly once.
+- This guards against spurious bootstrap invalidations and ensures failed compare-and-swap attempts cannot masquerade as committed registry changes. No production behavior changed. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

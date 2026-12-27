@@ -45,6 +45,17 @@ int main() {
           "authority lease initialized");
     check(route && route->owner == ServerID{1} && route->epoch == 1,
           "directory mirrors authority lease");
+
+    const auto initial_authority_page = authority.list_leases_after({}, 16);
+    check(initial_authority_page.has_value(), "read initial authority revision");
+    const auto initial_authority_revision = initial_authority_page
+        ? initial_authority_page->revision : 0;
+    check(authority.assign({5}, {1}), "same-owner authority assignment is idempotent");
+    check(authority.list_leases_after({}, 16)->revision == initial_authority_revision,
+          "idempotent assignment does not advance authority revision");
+    check(!authority.assign({7}, {0}), "invalid authority assignment rejected");
+    check(authority.list_leases_after({}, 16)->revision == initial_authority_revision,
+          "rejected assignment does not advance authority revision");
     check(migration.is_authority({5}, {1}, 1), "source authority accepted");
     check(!migration.is_authority({5}, {2}, 1), "non-owner rejected");
 
@@ -77,6 +88,16 @@ int main() {
     check(route && route->owner == ServerID{2} && route->epoch == 2 &&
           route->status == RegionRouteStatus::Active,
           "directory published matching new owner and epoch");
+
+    const auto transferred_authority_page = authority.list_leases_after({}, 16);
+    check(transferred_authority_page &&
+          transferred_authority_page->revision == initial_authority_revision + 1,
+          "successful authority transfer advances registry revision exactly once");
+    check(!authority.transfer({5}, {1}, 1, {2}),
+          "stale authority transfer is rejected");
+    check(authority.list_leases_after({}, 16)->revision ==
+              initial_authority_revision + 1,
+          "rejected transfer does not advance authority revision");
     check(!migration.is_authority({5}, {1}, 1), "old owner fenced");
     check(migration.is_authority({5}, {2}, 2), "new owner accepted");
     check(!migration.commit_migration({5}, {1}, {2}, 1),
