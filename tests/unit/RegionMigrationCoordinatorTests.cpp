@@ -57,9 +57,13 @@ int main() {
     check(authority.assign({5}, {1}), "same-owner authority assignment is idempotent");
     check(authority.list_leases_after({}, 16)->revision == initial_authority_revision,
           "idempotent assignment does not advance authority revision");
+    check(authority.is_revision_current(initial_authority_revision),
+          "current authority revision passes the point-in-time fence");
     check(!authority.assign({7}, {0}), "invalid authority assignment rejected");
     check(authority.list_leases_after({}, 16)->revision == initial_authority_revision,
           "rejected assignment does not advance authority revision");
+    check(authority.is_revision_current(initial_authority_revision),
+          "rejected mutations preserve the current revision fence");
     check(migration.is_authority({5}, {1}, 1), "source authority accepted");
     check(!migration.is_authority({5}, {2}, 1), "non-owner rejected");
 
@@ -97,6 +101,11 @@ int main() {
     check(transferred_authority_page &&
           transferred_authority_page->revision == initial_authority_revision + 1,
           "successful authority transfer advances registry revision exactly once");
+    check(!authority.is_revision_current(initial_authority_revision),
+          "successful authority transfer invalidates the previous revision fence");
+    check(transferred_authority_page &&
+          authority.is_revision_current(transferred_authority_page->revision),
+          "latest authority revision passes the point-in-time fence");
     check(!authority.transfer({5}, {1}, 1, {2}),
           "stale authority transfer is rejected");
     check(authority.list_leases_after({}, 16)->revision ==

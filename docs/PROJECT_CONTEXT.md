@@ -3891,3 +3891,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - A registry mutation in the gap after the last page can no longer be silently accepted as a successful startup pass. A mismatch fails closed with AuthorityChanged and requires a fresh full scan.
 - This check is deliberately not described as a lock or lease: mutations can still occur after the check. Region serving must continue to verify the live authoritative lease, and durable mutations must retain their atomic epoch fence. Updated the in-memory store and test fake; production shared stores must implement the revision check against their authoritative revision source.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Verify authority revision fence semantics (2026-12-27)
+- Added direct coverage for the in-memory store's point-in-time revision check: the current revision passes, rejected/idempotent operations preserve it, and a successful ownership transfer invalidates the previous revision while the newly observed revision passes.
+- This tests the exact store operation used by startup bootstrap readiness, separately from the end-to-end terminal-page race regression. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
