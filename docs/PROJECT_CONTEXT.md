@@ -1,3 +1,7 @@
+### Reject PostgreSQL bootstrap pages spanning a concurrent authority mutation (2026-12-27)
+- Added a multi-page integration scenario that captures the registry revision on page one, transfers a region beyond that page, and reads subsequent pages.
+- The test verifies the later page carries a newer revision, the original revision fence is no longer current, and the final page exposes the new owner/epoch. This proves callers can detect and reject a bootstrap assembled across different authority snapshots. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Verify PostgreSQL lease and revision durability across adapter recreation (2026-12-27)
 - Extended the PostgreSQL integration test to construct fresh adapter instances after committed mutations and verify both the lease owner/epoch and global registry revision remain intact.
 - Repeated the restart check at registry revision exhaustion, including the last successfully committed lease, while prior rejected mutations must leave durable state unchanged. This covers adapter recreation against the same database; it is not a database-process crash or backup/restore test. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

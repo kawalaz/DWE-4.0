@@ -86,6 +86,32 @@ int main() {
                 (competing_lease->owner == ServerID{9} || competing_lease->owner == ServerID{10}) &&
                 competing_lease->epoch == 1 && store.is_revision_current(7),
                 "competing assignment race preserves one owner and one revision");
+
+    // A mutation between keyset pages must invalidate a bootstrap snapshot.
+    auto bootstrap_page1 = store.list_leases_after(RegionID{0}, 2);
+    ok &= check(bootstrap_page1 && bootstrap_page1->revision == 7 &&
+                bootstrap_page1->next_after == RegionID{20} && bootstrap_page1->has_more,
+                "bootstrap first page captures the current registry revision");
+    const ServerID replacement_owner = competing_lease && competing_lease->owner == ServerID{9}
+        ? ServerID{10} : ServerID{9};
+    ok &= check(store.transfer(RegionID{50}, competing_lease ? competing_lease->owner : ServerID{0},
+                              1, replacement_owner),
+                "concurrent bootstrap mutation transfers a later region");
+    auto bootstrap_page2 = store.list_leases_after(
+        bootstrap_page1 ? bootstrap_page1->next_after : RegionID{0}, 2);
+    ok &= check(bootstrap_page2 && bootstrap_page2->revision == 8 &&
+                bootstrap_page2->revision != (bootstrap_page1 ? bootstrap_page1->revision : 0),
+                "page after concurrent mutation exposes a changed registry revision");
+    ok &= check(!store.is_revision_current(bootstrap_page1 ? bootstrap_page1->revision : 0),
+                "bootstrap revision fence rejects the mixed-revision page sequence");
+    auto bootstrap_page3 = store.list_leases_after(
+        bootstrap_page2 ? bootstrap_page2->next_after : RegionID{0}, 2);
+    ok &= check(bootstrap_page3 && bootstrap_page3->revision == 8 &&
+                bootstrap_page3->leases.size() == 1 &&
+                bootstrap_page3->leases.front().region == RegionID{50} &&
+                bootstrap_page3->leases.front().lease.owner == replacement_owner &&
+                bootstrap_page3->leases.front().lease.epoch == 2,
+                "subsequent page observes the transferred owner and incremented epoch");
     PostgreSqlRegionAuthorityStore reopened(connection);
     auto persisted = reopened.lease(RegionID{20});
     ok &= check(persisted && persisted->owner == ServerID{4} && persisted->epoch == 2,
