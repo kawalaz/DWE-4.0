@@ -390,6 +390,13 @@ int main() {
           changed_after_terminal_status.failure == RegionRoutingBootstrapFailure::AuthorityChanged,
           "revision change after final page prevents Ready publication");
 
+    changed_after_terminal_page.revision_current = true;
+    changed_after_terminal_bootstrap.start();
+    const auto& recovered_terminal_status = changed_after_terminal_bootstrap.advance();
+    check(recovered_terminal_status.ready() &&
+          recovered_terminal_status.failure == RegionRoutingBootstrapFailure::None,
+          "fresh stable scan recovers after terminal-page authority revision change");
+
     // An empty terminal page is still revision-fenced: a lease inserted after
     // the empty read must not let a process publish Ready from an obsolete view.
     FixedPageAuthorityStore changed_after_empty_page;
