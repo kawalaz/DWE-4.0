@@ -1,3 +1,7 @@
+### Verify PostgreSQL lease and revision durability across adapter recreation (2026-12-27)
+- Extended the PostgreSQL integration test to construct fresh adapter instances after committed mutations and verify both the lease owner/epoch and global registry revision remain intact.
+- Repeated the restart check at registry revision exhaustion, including the last successfully committed lease, while prior rejected mutations must leave durable state unchanged. This covers adapter recreation against the same database; it is not a database-process crash or backup/restore test. No local PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Verify PostgreSQL transfer CAS across independent store instances (2026-12-27)
 - Added a PostgreSQL integration race using two separately constructed adapter instances and concurrent transfers with the same expected owner/epoch. Exactly one CAS must win, the durable lease must advance to epoch 2, and the registry revision must advance exactly once.
 - This directly covers ADR-0009's multi-instance conformance requirement rather than relying only on two threads sharing one adapter object. Exact-SHA CI is required; no local PostgreSQL test was run. No PR/merge; master remains untouched.

@@ -130,6 +130,14 @@ int main() {
                 (independent_lease->owner == ServerID{17} || independent_lease->owner == ServerID{18}) &&
                 independent_lease->epoch == 2 && store.is_revision_current(10),
                 "independent transfer race persists one owner and increments revision once");
+    PostgreSqlRegionAuthorityStore restarted(connection);
+    auto restarted_lease = restarted.lease(RegionID{70});
+    ok &= check(restarted_lease &&
+                (restarted_lease->owner == ServerID{17} || restarted_lease->owner == ServerID{18}) &&
+                restarted_lease->epoch == 2,
+                "lease owner and epoch survive adapter recreation after independent transfer");
+    ok &= check(restarted.is_revision_current(10),
+                "registry revision survives adapter recreation after independent transfer");
 
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
@@ -155,5 +163,12 @@ int main() {
                 "failed revision increment rolls back the inserted lease");
     ok &= check(store.is_revision_current(UINT64_MAX),
                 "failed mutations leave exhausted revision unchanged");
+    PostgreSqlRegionAuthorityStore recovered(connection);
+    ok &= check(recovered.is_revision_current(UINT64_MAX),
+                "exhausted registry revision survives adapter recreation");
+    auto recovered_lease = recovered.lease(RegionID{60});
+    ok &= check(recovered_lease && recovered_lease->owner == ServerID{11} &&
+                recovered_lease->epoch == 1,
+                "last committed lease survives adapter recreation at revision exhaustion");
     return ok ? 0 : 1;
 }
