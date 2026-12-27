@@ -3929,3 +3929,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The migration documents the required transaction protocol: serialize mutations on the revision row, perform expected-owner/epoch CAS, increment revision once in the same transaction, and read page rows plus revision from one repeatable-read snapshot. This is schema groundwork only; no PostgreSQL adapter or production backend is implemented yet.
 - Existing CI does not provision PostgreSQL and the project has no database client dependency. The next implementation step must add an optional PostgreSQL client adapter and real multi-connection integration tests without making PostgreSQL mandatory for ordinary builds.
 - No local build/test was run. Exact-SHA CI is required; no PR/merge; master remains untouched.
+
+
+### PostgreSQL authority adapter first implementation (2026-12-27)
+- Added optional `DWE_WITH_POSTGRESQL` CMake feature and a libpq-backed `PostgreSqlRegionAuthorityStore`; default builds remain independent of PostgreSQL client libraries.
+- The adapter opens a connection per operation (safe to share as an object across threads), serializes mutations by locking the singleton revision row, applies owner/epoch compare-and-swap, and reads page rows plus registry revision in a repeatable-read read-only transaction.
+- Added a Linux CI job that installs `libpq-dev` and compiles the optional adapter. This is compile coverage only: database-backed integration tests, migration/bootstrap orchestration, connection pooling/timeouts, and production deployment wiring remain outstanding. Do not treat the adapter as production-validated until those tests exist.

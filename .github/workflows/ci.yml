@@ -51,6 +51,18 @@ jobs:
         if: runner.os == 'Linux'
         run: ctest --test-dir build --output-on-failure --timeout 300
 
+  postgresql:
+    name: postgresql-libpq (linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client development files
+        run: sudo apt-get update && sudo apt-get install -y libpq-dev
+      - name: Configure PostgreSQL authority adapter
+        run: cmake -S . -B build-postgresql -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_POSTGRESQL=ON
+      - name: Build PostgreSQL authority adapter
+        run: cmake --build build-postgresql --target dwe_postgresql --parallel
+
   mtls:
     name: mtls-openssl (linux)
     runs-on: ubuntu-24.04

@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DWE_WITH_GNS "Build the EXPERIMENTAL GameNetworkingSockets transport adapter (needs the library)" OFF)
 option(DWE_WITH_MTLS "Build the optional OpenSSL mutual-TLS server identity adapter" OFF)
+option(DWE_WITH_POSTGRESQL "Build the optional PostgreSQL region authority store (needs libpq)" OFF)
 option(DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS "Build the experimental process-to-process mTLS integration test" OFF)
 
 if(MSVC)
@@ -70,6 +71,14 @@ endif()
 add_library(dwe_world INTERFACE)
 target_include_directories(dwe_world INTERFACE engine/world/include)
 target_link_libraries(dwe_world INTERFACE dwe_network)
+
+# --------------------------------------------------- durable region authority
+if(DWE_WITH_POSTGRESQL)
+    find_package(PostgreSQL REQUIRED)
+    add_library(dwe_postgresql engine/world/src/PostgreSqlRegionAuthorityStore.cpp)
+    target_include_directories(dwe_postgresql PUBLIC engine/world/include)
+    target_link_libraries(dwe_postgresql PUBLIC dwe_world PostgreSQL::PostgreSQL)
+endif()
 
 # --------------------------------------------------------- server control plane
 if(DWE_WITH_MTLS)
