@@ -268,6 +268,32 @@ int main(){
         recovered_active_journal.next_sequence()==2&&
         recovered_active_journal.latest(5201,{7},{10},{20},12).has_value(),
         "recover the post-checkpoint mutable suffix after restart");
+
+  // If the active manifest cannot resolve its mutable file, recovery must
+  // select the previous manifest's generation-specific active file.
+  FileRegionHandoffJournalActiveSegmentStore next_live(
+   active_recovery_root/"active-53.dwhl");
+  check(next_live.initialize(53,0,active_recovery_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize next generation active segment before manifest publication");
+  RegionHandoffJournalCheckpoint next_checkpoint{53,0,{}};
+  RegionHandoffJournalLogSegment next_boundary{53,0,{}};
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         next_checkpoint,next_boundary,2,active_cps,active_sealed,
+         active_manifests,active_recovery_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,
+        "publish next generation while retaining previous manifest");
+  RegionHandoffJournal previous_generation_journal;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         previous_generation_journal,active_manifests,active_cps,active_sealed,
+         [&active_live](std::uint64_t generation)
+          ->const FileRegionHandoffJournalActiveSegmentStore* {
+          return generation==52?&active_live:nullptr;
+         },active_recovery_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+        previous_generation_journal.next_sequence()==2&&
+        previous_generation_journal.latest(5201,{7},{10},{20},12).has_value(),
+        "fall back to the previous manifest's own mutable active segment");
  }
  std::error_code active_recovery_cleanup_error;
  std::filesystem::remove_all(active_recovery_root,active_recovery_cleanup_error);

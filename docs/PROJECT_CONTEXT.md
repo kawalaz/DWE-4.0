@@ -1,3 +1,7 @@
+### Verify generation-specific active-segment fallback (2026-12-28)
+- Added a two-generation recovery regression: after publishing generation 53, its resolver intentionally returns no active file; recovery must continue to the previous manifest and load generation 52's retained mutable segment.
+- The assertion verifies the previous generation is reported and its post-checkpoint transfer suffix remains present. This checks resolver-based fallback without treating a missing generation-specific active file as ambiguous I/O. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Reject cross-writer transfer identity reuse (2026-12-28)
 - Extended the file-backed multi-writer regression: after writer A durably records transfer ID 9101, writer B must reject reuse of that ID for a different region while holding the shared journal lock, then successfully append a distinct transfer with the next contiguous sequence.
 - This verifies stale in-memory transfer-identity state is refreshed from durable history before a second writer appends. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
