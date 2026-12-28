@@ -1,3 +1,6 @@
+### Verify PostgreSQL statement timeout independently (2026-12-28)
+- Added an integration regression that holds the shared revision row lock, disables lock_timeout, and verifies statement_timeout independently bounds the blocked mutation and fails closed.
+- The existing lock-timeout scenario remains separate, so both session-level PostgreSQL bounds are exercised independently. No local build/PostgreSQL test was run; exact-SHA CI is required.
 
 ### Clarify ambiguous PostgreSQL COMMIT outcomes (2026-12-28)
 - Documented the remote-store contract: a failed/false mutation result can be ambiguous if the database commits but the acknowledgement is lost. Callers must resolve owner, epoch, and registry revision through authoritative reads before retrying a transfer; they must not blindly select another owner.

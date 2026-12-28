@@ -83,6 +83,22 @@ int main() {
         ok &= check(!assigned, "mutation fails closed when revision-row lock wait expires");
         ok &= check(elapsed < std::chrono::milliseconds{1500},
                     "configured lock_timeout bounds revision-row lock wait");
+
+        // With lock_timeout disabled, statement_timeout must independently bound
+        // the same blocked statement and leave the failed transaction isolated.
+        PostgreSqlRegionAuthorityStoreOptions statement_bound;
+        statement_bound.statement_timeout = std::chrono::milliseconds{100};
+        statement_bound.lock_timeout = std::chrono::milliseconds{0};
+        PostgreSqlRegionAuthorityStore statement_bounded(connection, statement_bound);
+        const auto statement_started = std::chrono::steady_clock::now();
+        const bool statement_assigned =
+            statement_bounded.assign(RegionID{998}, ServerID{998});
+        const auto statement_elapsed = std::chrono::steady_clock::now() - statement_started;
+        ok &= check(!statement_assigned,
+                    "mutation fails closed when statement execution timeout expires");
+        ok &= check(statement_elapsed < std::chrono::milliseconds{1500},
+                    "configured statement_timeout independently bounds blocked SQL");
+
         PGresult* rollback = PQexec(blocker, "ROLLBACK");
         if (rollback) PQclear(rollback);
     }
