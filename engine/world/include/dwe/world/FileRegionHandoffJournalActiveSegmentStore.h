@@ -139,11 +139,13 @@ public:
         const FileRegionHandoffJournalCoordinationLock& lock) const {
         if (!lock.owns_lock())
             return FileRegionHandoffJournalActiveSegmentResult::LockNotHeld;
+        if (record.sequence != expected_sequence)
+            return FileRegionHandoffJournalActiveSegmentResult::Conflict;
+        if (expected_sequence <= base_sequence)
+            return FileRegionHandoffJournalActiveSegmentResult::InvalidRecord;
         const auto encoded = RegionHandoffJournalLogSegmentCodec::encode_next_record(
             record, expected_sequence);
         if (!encoded)
-            return FileRegionHandoffJournalActiveSegmentResult::InvalidRecord;
-        if (expected_sequence <= base_sequence)
             return FileRegionHandoffJournalActiveSegmentResult::InvalidRecord;
 #ifndef _WIN32
         if (!directory_is_linked())
