@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <thread>
 using namespace dwe::world;
 namespace {
@@ -32,6 +33,17 @@ int main() {
     }
     PostgreSqlRegionAuthorityStore store(connection);
     bool ok = true;
+    PostgreSqlRegionAuthorityStoreOptions negative_timeout;
+    negative_timeout.statement_timeout = std::chrono::milliseconds{-1};
+    PostgreSqlRegionAuthorityStore invalid_negative_timeout(connection, negative_timeout);
+    ok &= check(!invalid_negative_timeout.is_revision_current(0),
+                "negative PostgreSQL timeout option is rejected before connecting");
+    PostgreSqlRegionAuthorityStoreOptions oversized_timeout;
+    oversized_timeout.lock_timeout = std::chrono::milliseconds{
+        static_cast<std::chrono::milliseconds::rep>(std::numeric_limits<int>::max()) + 1};
+    PostgreSqlRegionAuthorityStore invalid_oversized_timeout(connection, oversized_timeout);
+    ok &= check(!invalid_oversized_timeout.is_revision_current(0),
+                "out-of-range PostgreSQL timeout option is rejected before connecting");
     PostgreSqlRegionAuthorityStore unavailable(
         "host=127.0.0.1 port=1 dbname=dwe_connect_timeout_probe");
     ok &= check(!unavailable.is_revision_current(0),

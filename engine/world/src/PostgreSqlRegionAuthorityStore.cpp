@@ -17,6 +17,16 @@ using Result = std::unique_ptr<PGresult, decltype(&PQclear)>;
 
 Connection connect(const std::string& connection_string,
                    const PostgreSqlRegionAuthorityStoreOptions& timeout_options) {
+    // PostgreSQL timeout GUCs are non-negative 32-bit millisecond values.
+    // Reject invalid configuration before opening a network connection.
+    constexpr auto max_timeout = std::numeric_limits<int>::max();
+    const auto valid_timeout = [max_timeout](std::chrono::milliseconds value) {
+        return value.count() >= 0 && value.count() <= max_timeout;
+    };
+    if (!valid_timeout(timeout_options.statement_timeout) ||
+        !valid_timeout(timeout_options.lock_timeout))
+        return Connection(nullptr, &PQfinish);
+
     // libpq accepts a NUL-terminated C string; reject embedded NUL bytes rather
     // than silently connecting with a truncated, potentially different target.
     if (connection_string.find('\0') != std::string::npos)

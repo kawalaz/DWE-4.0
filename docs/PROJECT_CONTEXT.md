@@ -4022,3 +4022,7 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Every short-lived adapter connection applies both settings with parameterized `set_config` before exposing the session to store operations. Connection establishment remains separately bounded by `connect_timeout`.
 - Added a database integration regression that holds the singleton revision row from a second session and verifies a store configured with a 100 ms lock timeout fails its mutation within a bounded interval.
 - These limits apply per SQL statement / individual lock wait, not to the total duration of a multi-statement store operation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Validate PostgreSQL statement and lock timeout configuration (2026-12-28)
+- PostgreSQL timeout settings are non-negative 32-bit millisecond values. The adapter now rejects negative or out-of-range `statement_timeout` / `lock_timeout` options before opening a network connection; zero remains the documented way to disable either bound.
+- Added integration regressions for negative and oversized options, using the configured database connection string to verify rejection without relying on network failure. Exact-SHA CI is required; no local build/PostgreSQL test was run. No PR/merge; `master` remains untouched.

@@ -13,7 +13,8 @@ namespace dwe::world {
 // The connection string may use libpq keyword syntax or a PostgreSQL URI. A
 // five-second connect_timeout is applied unless the caller explicitly supplies one.
 struct PostgreSqlRegionAuthorityStoreOptions {
-    // Per-statement execution bound and per-lock wait bound. Zero disables a bound.
+    // Per-statement execution bound and per-lock wait bound. Values must be in
+    // [0, INT_MAX] milliseconds; zero disables a bound. Invalid values fail closed.
     std::chrono::milliseconds statement_timeout{5000};
     std::chrono::milliseconds lock_timeout{2000};
 };
