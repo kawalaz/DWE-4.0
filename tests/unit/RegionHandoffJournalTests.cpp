@@ -3257,7 +3257,7 @@ int main(){
          previous_only_recovery.next_sequence()==cp1.last_global_sequence+2&&
          previous_only_recovery.latest(9002,{7},{10},{20},12).has_value(),
          "classify recovery from the only surviving previous manifest correctly");
-   // If neither manifest is verifiably usable, recovery reports NoManifest
+   // If both manifest files exist but are corrupt, recovery reports InvalidManifest
    // and must leave the caller's live journal untouched.
    {
     std::ofstream corrupt_active(active_manifest_path,std::ios::binary|std::ios::trunc);
@@ -3276,7 +3276,7 @@ int main(){
          "seed live journal before all-manifests-corrupt recovery");
    const auto no_manifest_result=FileRegionHandoffJournalGenerationRecovery::recover(
     no_manifest_sentinel,mfs,cps,logs,corrupt_generation_lock);
-   check(no_manifest_result==RegionHandoffJournalGenerationRecoveryResult::NoManifest&&
+   check(no_manifest_result==RegionHandoffJournalGenerationRecoveryResult::InvalidManifest&&
          no_manifest_sentinel.transfer_count()==1&&
          no_manifest_sentinel.latest(9913,{7},{10},{20},12).has_value(),
          "reject recovery when both manifests are corrupt without mutating live journal");

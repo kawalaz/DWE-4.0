@@ -9,7 +9,7 @@
 #include <vector>
 namespace dwe::world {
 enum class RegionHandoffJournalGenerationRecoveryResult : std::uint8_t {
- RecoveredActive, RecoveredPrevious, NoManifest, NoRecoverableGeneration, LockNotHeld, Indeterminate
+ RecoveredActive, RecoveredPrevious, NoManifest, InvalidManifest, NoRecoverableGeneration, LockNotHeld, Indeterminate
 };
 namespace region_handoff_generation_recovery_detail {
 class SegmentSuffixStore final : public IRegionHandoffJournalStore {
@@ -52,8 +52,12 @@ public:
   const auto manifest_result=manifests.load_candidates_result(candidates,&active_candidate_count);
   if(manifest_result==FileRegionHandoffJournalLoadResult::IoError)
    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
-  if(manifest_result!=FileRegionHandoffJournalLoadResult::Loaded)
+  if(manifest_result==FileRegionHandoffJournalLoadResult::Missing)
    return RegionHandoffJournalGenerationRecoveryResult::NoManifest;
+  if(manifest_result==FileRegionHandoffJournalLoadResult::InvalidData)
+   return RegionHandoffJournalGenerationRecoveryResult::InvalidManifest;
+  if(manifest_result!=FileRegionHandoffJournalLoadResult::Loaded)
+   return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
   for(std::size_t index=0;index<candidates.size();++index) {
    const auto& manifest=candidates[index];
    RegionHandoffJournalCheckpoint checkpoint;

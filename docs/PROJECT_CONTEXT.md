@@ -1,3 +1,8 @@
+### Distinguish missing and corrupt handoff generation manifests (2026-12-28)
+- Generation recovery now reports `NoManifest` only when both manifest files are absent, and reports `InvalidManifest` when manifest files exist but none can be decoded. Genuine I/O ambiguity remains `Indeterminate`.
+- Added regression coverage proving corrupt manifests are classified distinctly and failed recovery leaves the caller's existing journal state untouched. This improves operational diagnosis without weakening fail-closed recovery.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify recovery after PostgreSQL timeout failures (2026-12-28)
 - Extended the PostgreSQL integration test to retry mutations after releasing a deliberately held revision-row lock. Both the lock_timeout and statement_timeout paths must recover on subsequent fresh adapter sessions and persist clean leases.
 - This covers post-timeout adapter usability, not a real network disconnect around COMMIT. No local build/PostgreSQL test was run; exact-SHA CI is required.
