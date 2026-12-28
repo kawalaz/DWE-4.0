@@ -4082,3 +4082,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extracted DWHL v1's fixed 32-byte generation/base-sequence header into independently callable encode/decode operations. An active mutable segment can durably write this header once and append fixed-size journal records without rebuilding the complete segment image after every append.
 - Header decoding validates magic, version, generation/base bounds, and checksum before changing caller outputs. The immutable segment codec now shares the same header implementation, keeping active and sealed segment identities byte-compatible.
 - This is a format primitive only: no active-file append adapter, atomic active-segment pointer, rotation orchestration, or manifest handoff is claimed yet. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Validate individual active-segment append records (2026-12-28)
+- Added a DWHL append-record encoder that validates the record and requires its sequence to equal the caller's expected next sequence, rejecting zero and exhausted sequence space. This lets a future active-file writer append one encoded record directly after the standalone segment header without re-encoding the existing suffix.
+- Added coverage for the valid next record, a sequence gap, and sequence exhaustion. This remains a codec primitive; durable file append and rotation are not yet integrated. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

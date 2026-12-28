@@ -1684,6 +1684,18 @@ int main(){
  segment_record.transfer_id=9002;
  segment_record.event=RegionHandoffJournalEvent::Begun;
  segment.records.push_back(segment_record);
+ // Active append encoding accepts only the exact next durable sequence.
+ auto next_record_bytes=RegionHandoffJournalLogSegmentCodec::encode_next_record(
+     segment_record,segment.base_sequence+1);
+ auto wrong_sequence_record=segment_record;
+ ++wrong_sequence_record.sequence;
+ check(next_record_bytes&&
+       RegionHandoffJournalCodec::decode(*next_record_bytes,segment_record)&&
+       !RegionHandoffJournalLogSegmentCodec::encode_next_record(
+           wrong_sequence_record,segment.base_sequence+1)&&
+       !RegionHandoffJournalLogSegmentCodec::encode_next_record(
+           segment_record,std::numeric_limits<std::uint64_t>::max()),
+       "encode only the exact next non-exhausting active segment record");
  // An active writer persists the DWHL header once, then appends records.
  const auto active_header=RegionHandoffJournalLogSegmentCodec::encode_header(
      segment.generation,segment.base_sequence);

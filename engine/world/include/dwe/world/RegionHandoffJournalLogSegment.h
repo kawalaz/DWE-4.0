@@ -68,6 +68,19 @@ public:
         return true;
     }
 
+    // Encode exactly the next record for an active segment append. The
+    // caller supplies the sequence derived from the durable segment tail.
+    static std::optional<std::vector<std::uint8_t>> encode_next_record(
+        const RegionHandoffJournalRecord& record,
+        std::uint64_t expected_sequence) {
+        if (expected_sequence == 0 ||
+            expected_sequence == std::numeric_limits<std::uint64_t>::max() ||
+            record.sequence != expected_sequence ||
+            !region_handoff_journal_detail::valid(record))
+            return std::nullopt;
+        return RegionHandoffJournalCodec::encode(record);
+    }
+
     static bool validate(const RegionHandoffJournalLogSegment& segment) noexcept {
         if (segment.generation == 0 ||
             segment.base_sequence == std::numeric_limits<std::uint64_t>::max())
