@@ -4010,3 +4010,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added an integration scenario that deliberately discards the transfer call's acknowledgement, then resolves the outcome through a separately constructed adapter by reading the durable lease and global revision.
 - The test verifies the committed target owner/epoch and revision, then retries the original expected-owner/epoch CAS and confirms it is rejected without changing the lease or revision.
 - This exercises the read/reconcile rule and guards against unsafe blind replay. It does not simulate a TCP connection drop or a lost PostgreSQL COMMIT response; fault-injected commit ambiguity remains a separate integration gap. No local PostgreSQL service was available; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Correct embedded-NUL regression literals (2026-12-28)
+- Corrected the C++ character literals in the PostgreSQL connection-string guard and its integration test from the multi-character `'\\0'` spelling to the actual NUL character literal `'\0'`.
+- The previous spelling compiled with `-Wmultichar` and did not test or reject embedded NUL bytes. The corrected test now inserts a real NUL byte before a trailing connection-string suffix, verifying fail-closed behavior. Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.

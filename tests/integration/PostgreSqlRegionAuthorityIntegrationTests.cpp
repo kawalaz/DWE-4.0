@@ -36,7 +36,7 @@ int main() {
     ok &= check(!unavailable.is_revision_current(0),
                 "unreachable PostgreSQL endpoint fails closed");
     std::string nul_connection = "host=127.0.0.1 port=1";
-    nul_connection.push_back('\\0');
+    nul_connection.push_back('\0');
     nul_connection += "host=localhost";
     PostgreSqlRegionAuthorityStore malformed_connection(std::move(nul_connection));
     ok &= check(!malformed_connection.is_revision_current(0),
