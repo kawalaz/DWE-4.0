@@ -1,3 +1,7 @@
+### Enforce file-journal capacity across store instances (2026-12-28)
+- Extended the byte-capacity regression so the over-limit append is attempted through a second independently constructed FileRegionHandoffJournalStore targeting the same file while holding the coordination lock.
+- This verifies the configured ceiling is derived from the durable file size under the file lock, rather than relying on per-object accounting; the original store must still read the single complete record afterward. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Fix bounded journal capacity regression fixture (2026-12-28)
 - Corrected the file-journal store variable name in the new capacity-boundary test so all references use the declared instance. CI exposed this compile-time fixture error across Linux and Windows builds.
 - No local build/test was run; exact-SHA CI is required to validate the correction. No PR/merge; `master` remains untouched.

@@ -147,9 +147,10 @@ int main(){
   auto second_bounded_record=first_bounded_record;
   second_bounded_record.sequence=2;second_bounded_record.transfer_id=9006;
   const auto second_bounded_bytes=RegionHandoffJournalCodec::encode(second_bounded_record);
-  check(second_bounded_bytes&&first_bounded_store.append_and_flush(*second_bounded_bytes,&bounded_lock)==
+  FileRegionHandoffJournalStore second_bounded_store(bounded_journal_root/"journal.log",one_record_limit);
+  check(second_bounded_bytes&&second_bounded_store.append_and_flush(*second_bounded_bytes,&bounded_lock)==
         RegionHandoffJournalAppendResult::NotWritten,
-        "reject a record that would exceed journal capacity without writing bytes");
+        "enforce journal capacity across independent store instances without writing bytes");
   std::vector<std::vector<std::uint8_t>> bounded_records;
   check(first_bounded_store.read_all(bounded_records)&&bounded_records.size()==1&&
         first_bounded_bytes&&bounded_records.front()==*first_bounded_bytes,
