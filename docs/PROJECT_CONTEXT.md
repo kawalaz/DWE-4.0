@@ -1,3 +1,6 @@
+### Verify recovery after PostgreSQL timeout failures (2026-12-28)
+- Extended the PostgreSQL integration test to retry mutations after releasing a deliberately held revision-row lock. Both the lock_timeout and statement_timeout paths must recover on subsequent fresh adapter sessions and persist clean leases.
+- This covers post-timeout adapter usability, not a real network disconnect around COMMIT. No local build/PostgreSQL test was run; exact-SHA CI is required.
 ### Verify PostgreSQL statement timeout independently (2026-12-28)
 - Added an integration regression that holds the shared revision row lock, disables lock_timeout, and verifies statement_timeout independently bounds the blocked mutation and fails closed.
 - The existing lock-timeout scenario remains separate, so both session-level PostgreSQL bounds are exercised independently. No local build/PostgreSQL test was run; exact-SHA CI is required.

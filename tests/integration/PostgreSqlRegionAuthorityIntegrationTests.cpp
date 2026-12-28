@@ -101,6 +101,21 @@ int main() {
 
         PGresult* rollback = PQexec(blocker, "ROLLBACK");
         if (rollback) PQclear(rollback);
+
+        // A timed-out operation must not poison later independent sessions.
+        ok &= check(bounded.assign(RegionID{997}, ServerID{997}),
+                    "store remains usable after a lock_timeout failure");
+        auto lock_timeout_recovery = bounded.lease(RegionID{997});
+        ok &= check(lock_timeout_recovery && lock_timeout_recovery->owner == ServerID{997} &&
+                    lock_timeout_recovery->epoch == 1,
+                    "lock_timeout recovery persists a clean lease");
+        ok &= check(statement_bounded.assign(RegionID{998}, ServerID{998}),
+                    "store remains usable after a statement_timeout failure");
+        auto statement_timeout_recovery = statement_bounded.lease(RegionID{998});
+        ok &= check(statement_timeout_recovery &&
+                    statement_timeout_recovery->owner == ServerID{998} &&
+                    statement_timeout_recovery->epoch == 1,
+                    "statement_timeout recovery persists a clean lease");
     }
     if (blocker) PQfinish(blocker);
     ok &= check(store.is_revision_current(0), "initial revision is zero");
