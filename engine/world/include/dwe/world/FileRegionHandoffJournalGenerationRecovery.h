@@ -89,12 +89,13 @@ public:
  // rotation boundary and whose post-checkpoint suffix lives in the mutable
  // active DWHL file. The immutable image still authenticates the manifest's
  // generation/base identity; the active file supplies the live suffix.
+ template <typename ActiveSegmentResolver>
  static RegionHandoffJournalGenerationRecoveryResult recover_active(
   RegionHandoffJournal& journal,
   const FileRegionHandoffJournalManifestStore& manifests,
   const FileRegionHandoffJournalCheckpointStore& checkpoints,
   const FileRegionHandoffJournalLogSegmentStore& sealed_segments,
-  const FileRegionHandoffJournalActiveSegmentStore& active_segment,
+  ActiveSegmentResolver&& active_segment_for_generation,
   const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
   if(!coordination_lock.owns_lock())
    return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
@@ -126,8 +127,10 @@ public:
    if(sealed_result==FileRegionHandoffJournalLoadResult::IoError)
     return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
    if(sealed_result!=FileRegionHandoffJournalLoadResult::Loaded||!sealed.records.empty())continue;
+   const auto* active_segment=active_segment_for_generation(manifest.log_generation);
+   if(active_segment==nullptr)continue;
    RegionHandoffJournalLogSegment active;
-   const auto active_result=active_segment.load(
+   const auto active_result=active_segment->load(
     manifest.log_generation,manifest.base_sequence,active,coordination_lock);
    if(active_result==FileRegionHandoffJournalLoadResult::IoError)
     return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
@@ -140,6 +143,22 @@ public:
                                         RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious;
   }
   return RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration;
+ }
+
+ // Convenience overload for deployments with one configured active generation.
+ // Multi-generation recovery should provide a resolver keyed by manifest generation
+ // so a previous manifest can open its own retained mutable segment.
+ static RegionHandoffJournalGenerationRecoveryResult recover_active(
+  RegionHandoffJournal& journal,
+  const FileRegionHandoffJournalManifestStore& manifests,
+  const FileRegionHandoffJournalCheckpointStore& checkpoints,
+  const FileRegionHandoffJournalLogSegmentStore& sealed_segments,
+  const FileRegionHandoffJournalActiveSegmentStore& active_segment,
+  const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+  return recover_active(journal,manifests,checkpoints,sealed_segments,
+   [&active_segment](std::uint64_t)->const FileRegionHandoffJournalActiveSegmentStore* {
+    return &active_segment;
+   },coordination_lock);
  }
 
 };
