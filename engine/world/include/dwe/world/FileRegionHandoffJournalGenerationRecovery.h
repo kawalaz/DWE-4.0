@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <type_traits>
 #include <vector>
 namespace dwe::world {
 enum class RegionHandoffJournalGenerationRecoveryResult : std::uint8_t {
@@ -90,6 +91,8 @@ public:
  // active DWHL file. The immutable image still authenticates the manifest's
  // generation/base identity; the active file supplies the live suffix.
  template <typename ActiveSegmentResolver>
+  requires std::is_invocable_r_v<const FileRegionHandoffJournalActiveSegmentStore*,
+                                  ActiveSegmentResolver&, std::uint64_t>
  static RegionHandoffJournalGenerationRecoveryResult recover_active(
   RegionHandoffJournal& journal,
   const FileRegionHandoffJournalManifestStore& manifests,
