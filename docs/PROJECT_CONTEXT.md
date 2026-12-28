@@ -4093,3 +4093,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a dedicated file-backed active-segment adapter. It persists the DWHL header once, appends one fixed-size checksummed journal record at a time, and never rewrites the existing suffix. Every operation requires the shared journal coordination lock; POSIX paths are pinned with no-follow directory/file opens, and Windows opens reject reparse points.
 - Append validates the stored generation/base identity, file alignment, expected sequence derived from the durable file length, and the previous record's sequence before writing. It enforces a byte limit, flushes the file (and parent directory on POSIX), and reports ambiguous post-write failures as Indeterminate. Loading validates the entire segment codec before exposing output.
 - Added tests for idempotent/conflicting initialization, append/reopen, sequence gaps, capacity limits, and checksum corruption. This is a standalone active-segment writer primitive: no atomic rotation, manifest handoff, legacy journal migration, or generation GC is claimed. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Preserve checkpoint base across active-suffix appends (2026-12-28)
+- RegionHandoffJournal now retains the validated checkpoint used for recovery. When a caller appends under the journal-wide lock, it refreshes from that checkpoint plus the current suffix instead of replaying the suffix as a legacy sequence-1 journal.
+- Checkpoint capture uses the same checkpoint-aware refresh path. This is a prerequisite for an active segment whose first sequence is checkpoint.last_global_sequence + 1; it does not itself rotate files, publish manifests, or migrate legacy journals.
+- Added regressions for two consecutive locked appends after checkpoint recovery. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

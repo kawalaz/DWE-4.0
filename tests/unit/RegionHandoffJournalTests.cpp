@@ -1254,6 +1254,36 @@ int main(){
  check(suffix_bytes&&suffix_latest_expected&&checkpoint_recovery.next_sequence()==checkpoint.last_global_sequence+2&&
        suffix_latest&&suffix_latest->event==RegionHandoffJournalEvent::Begun,
        "recover checkpoint state and replay contiguous suffix");
+
+ // Once a checkpoint is the recovery base, locked appends must replay that
+ // base plus the active suffix rather than incorrectly restarting at sequence 1.
+ const auto checkpoint_append_lock_path=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-checkpoint-append-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count())+".lock");
+ {
+  FileRegionHandoffJournalCoordinationLock checkpoint_append_lock(checkpoint_append_lock_path);
+  check(checkpoint_append_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire journal lock for checkpoint-based append");
+  auto checkpoint_append_record=r;
+  checkpoint_append_record.transfer_id=9003;
+  const bool checkpoint_append_ok=checkpoint_recovery.append(
+      suffix_store,checkpoint_append_record,&checkpoint_append_lock);
+  auto checkpoint_appended=checkpoint_recovery.latest(9003,{7},{10},{20},12);
+  check(checkpoint_append_ok&&checkpoint_recovery.next_sequence()==checkpoint.last_global_sequence+3&&
+        checkpoint_appended&&checkpoint_appended->event==RegionHandoffJournalEvent::Begun&&
+        suffix_store.records.size()==2,
+        "append after checkpoint recovery using the checkpoint sequence base");
+  auto second_checkpoint_append=checkpoint_append_record;
+  second_checkpoint_append.transfer_id=9004;
+  const bool second_checkpoint_append_ok=checkpoint_recovery.append(
+      suffix_store,second_checkpoint_append,&checkpoint_append_lock);
+  check(second_checkpoint_append_ok&&checkpoint_recovery.next_sequence()==checkpoint.last_global_sequence+4&&
+        suffix_store.records.size()==3,
+        "refresh checkpoint plus active suffix before consecutive appends");
+ }
+ std::error_code checkpoint_append_lock_cleanup_error;
+ std::filesystem::remove(checkpoint_append_lock_path,checkpoint_append_lock_cleanup_error);
+ check(!checkpoint_append_lock_cleanup_error,"remove checkpoint append lock fixture");
  MemoryStore empty_suffix;
  RegionHandoffJournal checkpoint_only_recovery;
  auto checkpoint_only_ok=checkpoint_only_recovery.recover_from_checkpoint(checkpoint,empty_suffix);

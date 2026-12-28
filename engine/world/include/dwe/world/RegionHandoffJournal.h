@@ -214,6 +214,7 @@ class RegionHandoffJournal {
  using Key=std::tuple<std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t>;
  std::map<Key,RegionHandoffJournalRecord> latest_;
  std::uint64_t next_{1};
+ std::optional<RegionHandoffJournalCheckpoint> checkpoint_base_;
  bool recovery_required_{false};
  RegionHandoffJournalRecoveryIssue recovery_issue_{RegionHandoffJournalRecoveryIssue::None};
  std::size_t failed_record_index_{0};
@@ -221,7 +222,7 @@ class RegionHandoffJournal {
 public:
  bool recover_from_checkpoint(const RegionHandoffJournalCheckpoint& checkpoint,
                             IRegionHandoffJournalStore& suffix_store) {
-    latest_.clear(); next_=1;
+    latest_.clear(); next_=1; checkpoint_base_.reset();
     recovery_required_=true; recovery_issue_=RegionHandoffJournalRecoveryIssue::None;
     failed_record_index_=0; failed_sequence_=0;
     if (!RegionHandoffJournalCheckpointCodec::validate(checkpoint) ||
@@ -280,9 +281,11 @@ public:
     latest_=std::move(rebuilt);next_=expected;recovery_required_=false;
     recovery_issue_=RegionHandoffJournalRecoveryIssue::None;
     failed_record_index_=0;failed_sequence_=0;
+    checkpoint_base_=checkpoint;
     return true;
  }
  bool recover(IRegionHandoffJournalStore& store){
+    checkpoint_base_.reset();
     // Never leave records from an earlier successful recovery visible when a
     // later read or validation fails. A failed recovery exposes no trusted state.
     latest_.clear(); next_=1;
@@ -320,7 +323,8 @@ public:
     // the one that last appended. Rebuild from durable storage while the lock
     // is held so this instance never appends using a stale global sequence or
     // stale transfer-identity map.
-    if(coordination_lock && coordination_lock->owns_lock() && !recover(store))return false;
+    if(coordination_lock && coordination_lock->owns_lock() &&
+       !(checkpoint_base_ ? recover_from_checkpoint(*checkpoint_base_,store) : recover(store)))return false;
     if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
@@ -360,7 +364,8 @@ public:
     // have appended since this instance last recovered; capturing the local
     // cache alone could publish a checkpoint that silently omits those records.
     if (!coordination_lock.owns_lock() || generation == 0) return std::nullopt;
-    if (!recover(store) || next_ == 0) return std::nullopt;
+    if (!(checkpoint_base_ ? recover_from_checkpoint(*checkpoint_base_,store) : recover(store)) ||
+        next_ == 0) return std::nullopt;
     RegionHandoffJournalCheckpoint checkpoint;
     checkpoint.generation = generation;
     checkpoint.last_global_sequence = next_ - 1;
