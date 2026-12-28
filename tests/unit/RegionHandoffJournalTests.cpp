@@ -7,6 +7,7 @@
 #include "dwe/world/RegionHandoffJournalLogSegment.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
+#include "dwe/world/FileRegionHandoffJournalActiveSegmentStore.h"
 #include "dwe/world/FileStorePathSafety.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
@@ -97,6 +98,148 @@ struct CommitThenIndeterminateLogSegmentPublisher {
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
+ // Active DWHL files persist the header once and append one contiguous record at a time.
+ const auto active_segment_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-active-segment-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  constexpr std::uint64_t active_generation=41, active_base=0;
+  constexpr auto header_bytes=RegionHandoffJournalLogSegmentCodec::header_size();
+  constexpr auto record_bytes=region_handoff_journal_detail::encoded_bytes;
+  FileRegionHandoffJournalActiveSegmentStore active_store(
+   active_segment_root/"active.dwhl",header_bytes+record_bytes);
+  FileRegionHandoffJournalCoordinationLock active_lock(active_segment_root/"journal.lock");
+  check(active_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire coordination lock for active segment append");
+  check(active_store.initialize(active_generation,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize active segment with durable DWHL header");
+  check(active_store.initialize(active_generation,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::AlreadyInitialized,
+        "accept idempotent initialization only for the exact empty segment header");
+  check(active_store.initialize(active_generation+1,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Conflict,
+        "reject active segment generation identity changes");
+  RegionHandoffJournalRecord first;
+  first.sequence=1;first.transfer_id=4101;first.region={7};first.source={10};
+  first.target={20};first.source_epoch=12;
+  check(active_store.append(active_generation,active_base,first,1,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "durably append first active segment record");
+  RegionHandoffJournalRecord second=first;
+  second.sequence=2;second.transfer_id=4102;
+  check(active_store.append(active_generation,active_base,second,3,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Conflict,
+        "reject active segment sequence gap without appending");
+  check(active_store.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::CapacityExceeded,
+        "reject append that exceeds active segment byte capacity");
+  RegionHandoffJournalLogSegment loaded_active;
+  check(active_store.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::Loaded&&loaded_active.records.size()==1&&
+        loaded_active.records.front().sequence==1,
+        "load and validate the durable active segment");
+  check(active_store.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::CapacityExceeded,
+        "capacity rejection leaves the active segment readable");
+  FileRegionHandoffJournalActiveSegmentStore reopened_active(
+   active_segment_root/"active.dwhl",header_bytes+record_bytes*2);
+  check(reopened_active.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "reopened active writer appends using the durable segment tail");
+  check(reopened_active.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::Loaded&&loaded_active.records.size()==2&&
+        loaded_active.records.back().sequence==2,
+        "reopened active segment validates the complete contiguous suffix");
+  {
+   std::fstream file(active_segment_root/"active.dwhl",
+                     std::ios::binary|std::ios::in|std::ios::out);
+   file.seekg(-1,std::ios::end);
+   char value{};
+   file.read(&value,1);
+   value=static_cast<char>(value^0x01);
+   file.seekp(-1,std::ios::end);
+   file.write(&value,1);
+   file.flush();
+  }
+  check(reopened_active.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::InvalidData,
+        "reject active segment with a corrupted record checksum");
+ }
+ std::error_code active_segment_cleanup_error;
+ std::filesystem::remove_all(active_segment_root,active_segment_cleanup_error);
+ check(!active_segment_cleanup_error,"remove active segment test directory");
+
+ // Active DWHL files persist the header once and append one contiguous record at a time.
+ const auto active_segment_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-active-segment-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  constexpr std::uint64_t active_generation=41, active_base=0;
+  constexpr auto header_bytes=RegionHandoffJournalLogSegmentCodec::header_size();
+  constexpr auto record_bytes=region_handoff_journal_detail::encoded_bytes;
+  FileRegionHandoffJournalActiveSegmentStore active_store(
+   active_segment_root/"active.dwhl",header_bytes+record_bytes);
+  FileRegionHandoffJournalCoordinationLock active_lock(active_segment_root/"journal.lock");
+  check(active_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire coordination lock for active segment append");
+  check(active_store.initialize(active_generation,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize active segment with durable DWHL header");
+  check(active_store.initialize(active_generation,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::AlreadyInitialized,
+        "accept idempotent initialization only for the exact empty segment header");
+  check(active_store.initialize(active_generation+1,active_base,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Conflict,
+        "reject active segment generation identity changes");
+  RegionHandoffJournalRecord first;
+  first.sequence=1;first.transfer_id=4101;first.region={7};first.source={10};
+  first.target={20};first.source_epoch=12;
+  check(active_store.append(active_generation,active_base,first,1,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "durably append first active segment record");
+  RegionHandoffJournalRecord second=first;
+  second.sequence=2;second.transfer_id=4102;
+  check(active_store.append(active_generation,active_base,second,3,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Conflict,
+        "reject active segment sequence gap without appending");
+  check(active_store.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::CapacityExceeded,
+        "reject append that exceeds active segment byte capacity");
+  RegionHandoffJournalLogSegment loaded_active;
+  check(active_store.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::Loaded&&loaded_active.records.size()==1&&
+        loaded_active.records.front().sequence==1,
+        "load and validate the durable active segment");
+  check(active_store.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::CapacityExceeded,
+        "capacity rejection leaves the active segment readable");
+  FileRegionHandoffJournalActiveSegmentStore reopened_active(
+   active_segment_root/"active.dwhl",header_bytes+record_bytes*2);
+  check(reopened_active.append(active_generation,active_base,second,2,active_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "reopened active writer appends using the durable segment tail");
+  check(reopened_active.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::Loaded&&loaded_active.records.size()==2&&
+        loaded_active.records.back().sequence==2,
+        "reopened active segment validates the complete contiguous suffix");
+  {
+   std::fstream file(active_segment_root/"active.dwhl",
+                     std::ios::binary|std::ios::in|std::ios::out);
+   file.seekg(-1,std::ios::end);
+   char value{};
+   file.read(&value,1);
+   value=static_cast<char>(value^0x01);
+   file.seekp(-1,std::ios::end);
+   file.write(&value,1);
+   file.flush();
+  }
+  check(reopened_active.load(active_generation,active_base,loaded_active,active_lock)==
+        FileRegionHandoffJournalLoadResult::InvalidData,
+        "reject active segment with a corrupted record checksum");
+ }
+ std::error_code active_segment_cleanup_error;
+ std::filesystem::remove_all(active_segment_root,active_segment_cleanup_error);
+ check(!active_segment_cleanup_error,"remove active segment test directory");
+
  // The append-only journal must reject a symlink/reparse point on both read and write.
  const auto journal_link_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-journal-link-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
