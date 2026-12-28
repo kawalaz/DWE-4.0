@@ -55,7 +55,6 @@ int main() {
     ok &= check(!malformed_connection.is_revision_current(0),
                 "embedded NUL in connection string is rejected");
 
-    if (blocker) PQfinish(blocker);
     ok &= check(store.is_revision_current(0), "initial revision is zero");
     ok &= check(store.assign(RegionID{10}, ServerID{1}), "assign region 10");
     ok &= check(store.assign(RegionID{20}, ServerID{2}), "assign region 20");
@@ -353,6 +352,7 @@ int main() {
                     statement_timeout_recovery->epoch == 1,
                     "statement_timeout recovery persists a clean lease");
     }
+    if (blocker) PQfinish(blocker);
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,
