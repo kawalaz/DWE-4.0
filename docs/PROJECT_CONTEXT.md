@@ -4105,3 +4105,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added `FileRegionHandoffJournalActiveSegmentAdapter`, an `IRegionHandoffJournalStore` bridge over the DWHL active-segment writer. It requires the exact journal coordination lock instance, validates encoded records, maps ambiguous writes to `Indeterminate`, and exposes the validated active suffix to checkpoint recovery.
 - Added a regression that recovers from a checkpoint plus an empty active segment, then appends two contiguous records through the existing `RegionHandoffJournal::append` API and verifies the persisted suffix.
 - This connects journal append/replay to the mutable segment primitive. It does not yet orchestrate checkpoint rotation, manifest publication, active-file replacement, legacy migration, or generation garbage collection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+ 
+### Recover mutable active-segment suffixes from a committed generation (2026-12-28)
+- Added a generation-recovery path for the rotation layout where the manifest commits an immutable empty DWHL boundary segment and subsequent appends go to a generation-bound mutable active file.
+- Recovery validates the manifest candidate, checkpoint digest, and immutable empty segment identity/digest, then loads and replays the mutable active suffix before exposing journal state. Corrupt/missing candidates may fall back to the previous manifest; ambiguous I/O remains fail-closed.
+- This closes the restart gap for post-checkpoint active appends. It is not yet a complete rotation coordinator: callers must still quiesce writers, create the next active file before manifest commit, publish the checkpoint/boundary manifest, and switch the live adapter only after commit. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

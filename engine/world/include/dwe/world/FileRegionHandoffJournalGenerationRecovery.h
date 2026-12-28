@@ -1,5 +1,6 @@
 #pragma once
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
+#include "dwe/world/FileRegionHandoffJournalActiveSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalCoordinationLock.h"
@@ -84,5 +85,62 @@ public:
   }
   return RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration;
  }
+ // Recover a committed generation whose immutable log image is the empty
+ // rotation boundary and whose post-checkpoint suffix lives in the mutable
+ // active DWHL file. The immutable image still authenticates the manifest's
+ // generation/base identity; the active file supplies the live suffix.
+ static RegionHandoffJournalGenerationRecoveryResult recover_active(
+  RegionHandoffJournal& journal,
+  const FileRegionHandoffJournalManifestStore& manifests,
+  const FileRegionHandoffJournalCheckpointStore& checkpoints,
+  const FileRegionHandoffJournalLogSegmentStore& sealed_segments,
+  const FileRegionHandoffJournalActiveSegmentStore& active_segment,
+  const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+  if(!coordination_lock.owns_lock())
+   return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
+  std::vector<RegionHandoffJournalManifest> candidates;
+  std::size_t active_candidate_count=0;
+  const auto manifest_result=manifests.load_candidates_result(candidates,&active_candidate_count);
+  if(manifest_result==FileRegionHandoffJournalLoadResult::IoError)
+   return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+  if(manifest_result==FileRegionHandoffJournalLoadResult::Missing)
+   return RegionHandoffJournalGenerationRecoveryResult::NoManifest;
+  if(manifest_result==FileRegionHandoffJournalLoadResult::InvalidData)
+   return RegionHandoffJournalGenerationRecoveryResult::InvalidManifest;
+  if(manifest_result!=FileRegionHandoffJournalLoadResult::Loaded)
+   return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+  for(std::size_t index=0;index<candidates.size();++index) {
+   const auto& manifest=candidates[index];
+   RegionHandoffJournalCheckpoint checkpoint;
+   const auto checkpoint_result=checkpoints.load_result(manifest.checkpoint_generation,checkpoint);
+   if(checkpoint_result==FileRegionHandoffJournalLoadResult::IoError)
+    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+   if(checkpoint_result!=FileRegionHandoffJournalLoadResult::Loaded||
+      checkpoint.last_global_sequence!=manifest.base_sequence)continue;
+   const auto checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
+   if(!checkpoint_bytes||
+      region_handoff_journal_detail::checksum(*checkpoint_bytes)!=manifest.checkpoint_digest)continue;
+   RegionHandoffJournalLogSegment sealed;
+   const auto sealed_result=sealed_segments.load_result(
+    manifest.log_generation,manifest.base_sequence,manifest.log_segment_digest,sealed);
+   if(sealed_result==FileRegionHandoffJournalLoadResult::IoError)
+    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+   if(sealed_result!=FileRegionHandoffJournalLoadResult::Loaded||!sealed.records.empty())continue;
+   RegionHandoffJournalLogSegment active;
+   const auto active_result=active_segment.load(
+    manifest.log_generation,manifest.base_sequence,active,coordination_lock);
+   if(active_result==FileRegionHandoffJournalLoadResult::IoError)
+    return RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+   if(active_result!=FileRegionHandoffJournalLoadResult::Loaded)continue;
+   region_handoff_generation_recovery_detail::SegmentSuffixStore suffix(active);
+   RegionHandoffJournal staged;
+   if(!staged.recover_from_checkpoint(checkpoint,suffix))continue;
+   journal=std::move(staged);
+   return index<active_candidate_count?RegionHandoffJournalGenerationRecoveryResult::RecoveredActive:
+                                        RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious;
+  }
+  return RegionHandoffJournalGenerationRecoveryResult::NoRecoverableGeneration;
+ }
+
 };
 } // namespace dwe::world

@@ -224,6 +224,55 @@ int main(){
  check(!active_adapter_cleanup_error,"remove active segment adapter test directory");
 
 
+
+ // Recovery of a committed rotation must replay the mutable active suffix,
+ // not just the immutable empty segment that records the checkpoint boundary.
+ const auto active_recovery_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-active-recovery-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore active_cps(active_recovery_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore active_sealed(active_recovery_root/"sealed");
+  FileRegionHandoffJournalManifestStore active_manifests(active_recovery_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore active_live(
+   active_recovery_root/"active-52.dwhl");
+  FileRegionHandoffJournalCoordinationLock active_recovery_lock(
+   active_recovery_root/"journal.lock");
+  check(active_recovery_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for active-segment generation recovery");
+  RegionHandoffJournalCheckpoint active_checkpoint{52,0,{}};
+  RegionHandoffJournalLogSegment sealed_boundary{52,0,{}};
+  check(active_live.initialize(52,0,active_recovery_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize mutable segment before publishing its manifest");
+  check(FileRegionHandoffJournalGenerationPublisher::publish(
+         active_checkpoint,sealed_boundary,1,active_cps,active_sealed,
+         active_manifests,active_recovery_lock)==
+        RegionHandoffJournalGenerationPublishResult::Durable,
+        "commit checkpoint and empty immutable rotation boundary");
+  FileRegionHandoffJournalActiveSegmentAdapter active_writer(
+   active_live,52,0,active_recovery_lock);
+  RegionHandoffJournal live_journal;
+  check(live_journal.recover_from_checkpoint(active_checkpoint,active_writer),
+        "open the newly committed active generation");
+  RegionHandoffJournalRecord active_record;
+  active_record.transfer_id=5201;active_record.region={7};active_record.source={10};
+  active_record.target={20};active_record.source_epoch=12;
+  check(live_journal.append(active_writer,active_record,&active_recovery_lock),
+        "append a post-commit record to the mutable active suffix");
+  RegionHandoffJournal recovered_active_journal;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         recovered_active_journal,active_manifests,active_cps,active_sealed,
+         active_live,active_recovery_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_active_journal.next_sequence()==2&&
+        recovered_active_journal.latest(5201,{7},{10},{20},12).has_value(),
+        "recover the post-checkpoint mutable suffix after restart");
+ }
+ std::error_code active_recovery_cleanup_error;
+ std::filesystem::remove_all(active_recovery_root,active_recovery_cleanup_error);
+ check(!active_recovery_cleanup_error,"remove active generation recovery directory");
+
  // The append-only journal must reject a symlink/reparse point on both read and write.
  const auto journal_link_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-journal-link-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
