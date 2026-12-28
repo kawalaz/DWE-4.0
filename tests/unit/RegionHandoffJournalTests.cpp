@@ -1684,6 +1684,26 @@ int main(){
  segment_record.transfer_id=9002;
  segment_record.event=RegionHandoffJournalEvent::Begun;
  segment.records.push_back(segment_record);
+ // An active writer persists the DWHL header once, then appends records.
+ const auto active_header=RegionHandoffJournalLogSegmentCodec::encode_header(
+     segment.generation,segment.base_sequence);
+ std::uint64_t active_generation=999,active_base=999;
+ check(active_header&&active_header->size()==RegionHandoffJournalLogSegmentCodec::header_size()&&
+       RegionHandoffJournalLogSegmentCodec::decode_header(*active_header,active_generation,active_base)&&
+       active_generation==segment.generation&&active_base==segment.base_sequence,
+       "round-trip standalone active handoff segment header");
+ auto damaged_active_header=active_header.value_or(std::vector<std::uint8_t>{});
+ if(!damaged_active_header.empty()) damaged_active_header[24]^=1;
+ active_generation=999;active_base=999;
+ check(!RegionHandoffJournalLogSegmentCodec::decode_header(
+           damaged_active_header,active_generation,active_base)&&
+       active_generation==999&&active_base==999,
+       "reject damaged active segment header without modifying decoded identity");
+ check(!RegionHandoffJournalLogSegmentCodec::encode_header(
+           0,segment.base_sequence)&&
+       !RegionHandoffJournalLogSegmentCodec::encode_header(
+           segment.generation,std::numeric_limits<std::uint64_t>::max()),
+       "reject invalid active segment header identity");
  auto segment_bytes=RegionHandoffJournalLogSegmentCodec::encode(segment);
  RegionHandoffJournalLogSegment segment_decoded;
  check(segment_bytes&&RegionHandoffJournalLogSegmentCodec::decode(*segment_bytes,segment_decoded)&&

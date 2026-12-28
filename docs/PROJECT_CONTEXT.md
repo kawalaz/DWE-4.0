@@ -4076,3 +4076,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fall back when an active handoff checkpoint is missing (2026-12-28)
 - Added a recovery regression distinct from corrupt-file and ambiguous-I/O cases: when the active manifest is valid but its checkpoint file is absent, recovery must select the previous complete generation and preserve its validated sequence/transfer state.
 - The fixture restores the active checkpoint afterward to keep later log-segment tests independent. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Separate DWHL active-segment header codec (2026-12-28)
+- Extracted DWHL v1's fixed 32-byte generation/base-sequence header into independently callable encode/decode operations. An active mutable segment can durably write this header once and append fixed-size journal records without rebuilding the complete segment image after every append.
+- Header decoding validates magic, version, generation/base bounds, and checksum before changing caller outputs. The immutable segment codec now shares the same header implementation, keeping active and sealed segment identities byte-compatible.
+- This is a format primitive only: no active-file append adapter, atomic active-segment pointer, rotation orchestration, or manifest handoff is claimed yet. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
