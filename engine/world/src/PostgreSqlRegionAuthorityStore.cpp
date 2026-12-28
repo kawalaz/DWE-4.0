@@ -16,6 +16,11 @@ using Connection = std::unique_ptr<PGconn, decltype(&PQfinish)>;
 using Result = std::unique_ptr<PGresult, decltype(&PQclear)>;
 
 Connection connect(const std::string& connection_string) {
+    // libpq accepts a NUL-terminated C string; reject embedded NUL bytes rather
+    // than silently connecting with a truncated, potentially different target.
+    if (connection_string.find('\\0') != std::string::npos)
+        return Connection(nullptr, &PQfinish);
+
     // Parse both libpq keyword strings and PostgreSQL URIs, preserving caller
     // options while supplying a bounded default for connection establishment.
     char* parse_error = nullptr;
