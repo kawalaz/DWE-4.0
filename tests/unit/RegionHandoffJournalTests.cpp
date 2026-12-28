@@ -886,10 +886,16 @@ int main(){
         writer_a.append(durable_store,first_record,&writer_a_lock),
         "first durable writer appends sequence one under journal lock");
   writer_a_lock.unlock();
+  check(writer_b_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "second durable writer acquires shared journal lock");
+  auto conflicting_record=r;
+  conflicting_record.transfer_id=9101;
+  conflicting_record.region={8};
+  check(!writer_b.append(durable_store,conflicting_record,&writer_b_lock),
+        "second writer rejects transfer ID reused for a different region");
   auto second_record=r;
   second_record.transfer_id=9102;
-  check(writer_b_lock.lock()==FileRegionHandoffJournalLockResult::Acquired&&
-        writer_b.append(durable_store,second_record,&writer_b_lock),
+  check(writer_b.append(durable_store,second_record,&writer_b_lock),
         "second durable writer refreshes journal before appending");
   writer_b_lock.unlock();
   RegionHandoffJournal multi_writer_recovery;

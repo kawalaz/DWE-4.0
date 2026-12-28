@@ -1,3 +1,7 @@
+### Reject cross-writer transfer identity reuse (2026-12-28)
+- Extended the file-backed multi-writer regression: after writer A durably records transfer ID 9101, writer B must reject reuse of that ID for a different region while holding the shared journal lock, then successfully append a distinct transfer with the next contiguous sequence.
+- This verifies stale in-memory transfer-identity state is refreshed from durable history before a second writer appends. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Reject pre-existing journals above a reopened store capacity (2026-12-28)
 - Added a regression that writes two durable records under a two-record limit, then reopens the same journal through a store configured for one record. The restricted store must reject both reads and further appends while the original store confirms both existing records remain intact.
 - This covers capacity tightening across process/object restarts and prevents a smaller configured bound from silently accepting an already-oversized journal. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
