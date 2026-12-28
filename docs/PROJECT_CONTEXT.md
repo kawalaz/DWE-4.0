@@ -4049,3 +4049,7 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 
 ### Fix PostgreSQL timeout test resource cleanup placement (2026-12-28)
 - The timeout scenario was moved below the baseline integration assertions, but its `PGconn* blocker` declaration moved with it while the connection cleanup statement remained at the original location. The PostgreSQL-enabled build caught the out-of-scope reference. Moved `PQfinish(blocker)` alongside the timeout scenario, after its lock has been rolled back and recovery checks have completed. Exact-SHA CI is required; no local build/PostgreSQL test was run. No PR/merge; `master` remains untouched.
+ 
+### Fall back from a corrupt active handoff checkpoint (2026-12-28)
+- Added a generation-recovery regression where the active manifest remains valid but its referenced immutable checkpoint is corrupted. Recovery must reject the active candidate, load the previous complete generation, and expose only the previous checkpoint's sequence and transfer state.
+- The fixture restores the active checkpoint after the assertion so later generation tests remain isolated. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

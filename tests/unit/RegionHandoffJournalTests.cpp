@@ -2631,6 +2631,42 @@ int main(){
         !final_generation_recovery.append(final_recoverable_suffix, append_after_exhaustion),
         "recover final generation and continue refusing sequence overflow");
 
+  // A valid active manifest is not sufficient if its immutable checkpoint
+  // has been lost or corrupted. Recovery must stage it, reject it, and fall
+  // back to the last fully recoverable previous generation without exposing
+  // any state from the damaged active generation.
+  const auto active_checkpoint_path = publish_root / "checkpoints" / "checkpoint-80.dwhc";
+  std::vector<char> active_checkpoint_bytes;
+  {
+    std::ifstream active_checkpoint(active_checkpoint_path, std::ios::binary);
+    active_checkpoint_bytes.assign(std::istreambuf_iterator<char>(active_checkpoint),
+                                   std::istreambuf_iterator<char>());
+  }
+  check(!active_checkpoint_bytes.empty(), "read active checkpoint before fallback corruption test");
+  {
+    std::ofstream corrupt_active_checkpoint(active_checkpoint_path,
+                                             std::ios::binary | std::ios::trunc);
+    const char damaged_checkpoint[] = {'D', 'W', 'H', 'C'};
+    corrupt_active_checkpoint.write(damaged_checkpoint, sizeof(damaged_checkpoint));
+  }
+  RegionHandoffJournal fallback_after_checkpoint_damage;
+  check(FileRegionHandoffJournalGenerationRecovery::recover(
+          fallback_after_checkpoint_damage, publish_manifests, publish_checkpoints,
+          publish_segments, publish_lock) ==
+          RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious &&
+        fallback_after_checkpoint_damage.next_sequence() == 3 &&
+        fallback_after_checkpoint_damage.transfer_count() == 2 &&
+        !fallback_after_checkpoint_damage.recovery_required(),
+        "fall back to previous complete generation when active checkpoint is corrupt");
+  {
+    std::ofstream restore_active_checkpoint(active_checkpoint_path,
+                                             std::ios::binary | std::ios::trunc);
+    restore_active_checkpoint.write(active_checkpoint_bytes.data(),
+                                    static_cast<std::streamsize>(active_checkpoint_bytes.size()));
+  }
+  check(std::filesystem::file_size(active_checkpoint_path) == active_checkpoint_bytes.size(),
+        "restore active checkpoint after fallback recovery regression");
+
 
   // Invalid generation metadata must be rejected before either immutable
   // generation file is written; otherwise a failed transaction leaks artifacts.
