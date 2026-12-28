@@ -304,7 +304,9 @@ int main() {
                 independent_competing_lease->epoch == 1 && store.is_revision_current(79),
                 "independent stores serialize competing assignments to one durable owner and revision");
 
-    // Resolve a transfer whose acknowledgement the caller cannot rely on.
+    // Exercise the caller-side reconciliation path by discarding the transfer result.
+    // This verifies authoritative read + stale-CAS safety, but does not inject a real
+    // transport failure between PostgreSQL COMMIT and delivery of its acknowledgement.
     ok &= check(store.assign(RegionID{110}, ServerID{25}),
                 "assign region for ambiguous transfer outcome reconciliation");
     (void)store.transfer(RegionID{110}, ServerID{25}, 1, ServerID{26});

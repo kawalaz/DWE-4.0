@@ -1,3 +1,8 @@
+
+### Clarify ambiguous PostgreSQL COMMIT outcomes (2026-12-28)
+- Documented the remote-store contract: a failed/false mutation result can be ambiguous if the database commits but the acknowledgement is lost. Callers must resolve owner, epoch, and registry revision through authoritative reads before retrying a transfer; they must not blindly select another owner.
+- Clarified the existing integration scenario's scope: it discards the mutation result and verifies authoritative reconciliation plus stale-CAS safety, but does not simulate a real transport break between server-side COMMIT and acknowledgement delivery. Fault-injection through a PostgreSQL-aware proxy remains future test infrastructure, not a claim of current coverage.
+- No production behavior changed and no local build/PostgreSQL test was run. Exact-SHA CI is required. No PR/merge; `master` remains untouched.
 ### Reject truncated PostgreSQL connection strings (2026-12-28)
 - The libpq adapter now rejects connection strings containing embedded NUL bytes before passing them to its C-string parser. Without this guard, the suffix would be silently ignored and the adapter could connect to a different endpoint than the caller supplied.
 - Added an integration regression that constructs a connection string with an embedded NUL and verifies the adapter fails closed. No local build/PostgreSQL test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

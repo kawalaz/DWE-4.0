@@ -12,6 +12,8 @@ namespace dwe::world {
 // object across threads. PostgreSQL must be reachable by every server process.
 // The connection string may use libpq keyword syntax or a PostgreSQL URI. A
 // five-second connect_timeout is applied unless the caller explicitly supplies one.
+// A false mutation result can be ambiguous if the connection is lost around COMMIT; callers
+// must resolve uncertain outcomes with an authoritative lease() read before retrying a transfer.
 struct PostgreSqlRegionAuthorityStoreOptions {
     // Per-statement execution bound and per-lock wait bound. Values must be in
     // [0, INT_MAX] milliseconds; zero disables a bound. Invalid values fail closed.

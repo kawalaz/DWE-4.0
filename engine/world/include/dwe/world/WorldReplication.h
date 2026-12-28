@@ -71,6 +71,10 @@ inline constexpr std::size_t kMaxRegionAuthorityPageSize = 1024;
 // The revision increments on every successful lease mutation and must never wrap; callers can
 // reject a multi-page scan if its revision changes. Production stores should implement this as
 // an indexed keyset query and document their consistency guarantees.
+// IMPORTANT: for remote durable stores, false from a mutation does not prove that no commit
+// occurred: the connection may fail after the database commits but before the acknowledgement
+// reaches the caller. On an uncertain result, read lease() and reconcile owner/epoch/revision
+// before retrying. Never retry a transfer with a different owner based only on a false result.
 class IRegionAuthorityStore {
 public:
  virtual ~IRegionAuthorityStore() = default;
