@@ -1,6 +1,7 @@
 #include "dwe/world/PostgreSqlRegionAuthorityStore.h"
 #include <libpq-fe.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -41,6 +42,39 @@ int main() {
     PostgreSqlRegionAuthorityStore malformed_connection(std::move(nul_connection));
     ok &= check(!malformed_connection.is_revision_current(0),
                 "embedded NUL in connection string is rejected");
+
+    // Hold the registry revision row from a second session. The adapter's
+    // configured lock_timeout must bound the wait and fail the mutation closed.
+    PGconn* blocker = PQconnectdb(connection);
+    bool revision_locked = false;
+    if (blocker && PQstatus(blocker) == CONNECTION_OK) {
+        PGresult* begin = PQexec(blocker, "BEGIN");
+        const bool began = begin && PQresultStatus(begin) == PGRES_COMMAND_OK;
+        if (begin) PQclear(begin);
+        if (began) {
+            PGresult* lock = PQexec(blocker,
+                "SELECT revision FROM dwe_region_authority_revision WHERE singleton_id = 1 FOR UPDATE");
+            revision_locked = lock && PQresultStatus(lock) == PGRES_TUPLES_OK &&
+                             PQntuples(lock) == 1;
+            if (lock) PQclear(lock);
+        }
+    }
+    ok &= check(revision_locked, "second PostgreSQL session acquires revision-row lock");
+    if (revision_locked) {
+        PostgreSqlRegionAuthorityStoreOptions short_timeouts;
+        short_timeouts.statement_timeout = std::chrono::milliseconds{5000};
+        short_timeouts.lock_timeout = std::chrono::milliseconds{100};
+        PostgreSqlRegionAuthorityStore bounded(connection, short_timeouts);
+        const auto started = std::chrono::steady_clock::now();
+        const bool assigned = bounded.assign(RegionID{999}, ServerID{999});
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        ok &= check(!assigned, "mutation fails closed when revision-row lock wait expires");
+        ok &= check(elapsed < std::chrono::milliseconds{1500},
+                    "configured lock_timeout bounds revision-row lock wait");
+        PGresult* rollback = PQexec(blocker, "ROLLBACK");
+        if (rollback) PQclear(rollback);
+    }
+    if (blocker) PQfinish(blocker);
     ok &= check(store.is_revision_current(0), "initial revision is zero");
     ok &= check(store.assign(RegionID{10}, ServerID{1}), "assign region 10");
     ok &= check(store.assign(RegionID{20}, ServerID{2}), "assign region 20");

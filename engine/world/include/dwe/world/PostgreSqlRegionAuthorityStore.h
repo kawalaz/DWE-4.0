@@ -2,6 +2,7 @@
 
 #include "dwe/world/WorldReplication.h"
 
+#include <chrono>
 #include <string>
 
 namespace dwe::world {
@@ -11,9 +12,17 @@ namespace dwe::world {
 // object across threads. PostgreSQL must be reachable by every server process.
 // The connection string may use libpq keyword syntax or a PostgreSQL URI. A
 // five-second connect_timeout is applied unless the caller explicitly supplies one.
+struct PostgreSqlRegionAuthorityStoreOptions {
+    // Per-statement execution bound and per-lock wait bound. Zero disables a bound.
+    std::chrono::milliseconds statement_timeout{5000};
+    std::chrono::milliseconds lock_timeout{2000};
+};
+
 class PostgreSqlRegionAuthorityStore final : public IRegionAuthorityStore {
 public:
-    explicit PostgreSqlRegionAuthorityStore(std::string connection_string);
+    explicit PostgreSqlRegionAuthorityStore(
+        std::string connection_string,
+        PostgreSqlRegionAuthorityStoreOptions options = {});
 
     bool assign(RegionID region, ServerID owner) override;
     bool can_transfer(RegionID region, ServerID expected_owner,
@@ -27,6 +36,7 @@ public:
 
 private:
     std::string connection_string_;
+    PostgreSqlRegionAuthorityStoreOptions options_;
 };
 
 } // namespace dwe::world

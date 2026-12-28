@@ -15,7 +15,8 @@ namespace {
 using Connection = std::unique_ptr<PGconn, decltype(&PQfinish)>;
 using Result = std::unique_ptr<PGresult, decltype(&PQclear)>;
 
-Connection connect(const std::string& connection_string) {
+Connection connect(const std::string& connection_string,
+                   const PostgreSqlRegionAuthorityStoreOptions& timeout_options) {
     // libpq accepts a NUL-terminated C string; reject embedded NUL bytes rather
     // than silently connecting with a truncated, potentially different target.
     if (connection_string.find('\0') != std::string::npos)
@@ -50,6 +51,19 @@ Connection connect(const std::string& connection_string) {
     Connection connection(PQconnectdbParams(keywords.data(), values.data(), 0), &PQfinish);
     PQconninfoFree(options);
     if (!connection || PQstatus(connection.get()) != CONNECTION_OK)
+        return Connection(nullptr, &PQfinish);
+
+    // Apply bounded execution and lock waits to every short-lived adapter session.
+    // set_config parameters avoid interpolating caller-controlled values into SQL.
+    const auto statement_timeout = std::to_string(timeout_options.statement_timeout.count()) + "ms";
+    const auto lock_timeout = std::to_string(timeout_options.lock_timeout.count()) + "ms";
+    const char* timeout_values[] = {statement_timeout.c_str(), lock_timeout.c_str()};
+    Result timeout_result(PQexecParams(
+        connection.get(),
+        "SELECT set_config('statement_timeout', $1, false), "
+        "set_config('lock_timeout', $2, false)",
+        2, nullptr, timeout_values, nullptr, nullptr, 0), &PQclear);
+    if (!timeout_result || PQresultStatus(timeout_result.get()) != PGRES_TUPLES_OK)
         return Connection(nullptr, &PQfinish);
     return connection;
 }
@@ -118,12 +132,13 @@ private:
 
 } // namespace
 
-PostgreSqlRegionAuthorityStore::PostgreSqlRegionAuthorityStore(std::string connection_string)
-    : connection_string_(std::move(connection_string)) {}
+PostgreSqlRegionAuthorityStore::PostgreSqlRegionAuthorityStore(
+    std::string connection_string, PostgreSqlRegionAuthorityStoreOptions options)
+    : connection_string_(std::move(connection_string)), options_(options) {}
 
 bool PostgreSqlRegionAuthorityStore::assign(RegionID region, ServerID owner) {
     if (!region || !owner) return false;
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return false;
     Transaction transaction(connection.get());
     if (!transaction.active()) return false;
@@ -157,7 +172,7 @@ bool PostgreSqlRegionAuthorityStore::can_transfer(
     ServerID next_owner) const {
     if (!region || !expected_owner || !next_owner ||
         expected_epoch == std::numeric_limits<std::uint64_t>::max()) return false;
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return false;
     std::uint64_t revision = 0;
     if (!read_revision(connection.get(), revision, false) ||
@@ -175,7 +190,7 @@ bool PostgreSqlRegionAuthorityStore::transfer(
     ServerID next_owner) {
     if (!region || !expected_owner || !next_owner ||
         expected_epoch == std::numeric_limits<std::uint64_t>::max()) return false;
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return false;
     Transaction transaction(connection.get());
     if (!transaction.active()) return false;
@@ -197,7 +212,7 @@ bool PostgreSqlRegionAuthorityStore::transfer(
 
 std::optional<RegionLease> PostgreSqlRegionAuthorityStore::lease(RegionID region) const {
     if (!region) return std::nullopt;
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return std::nullopt;
     auto result = query(connection.get(),
         "SELECT owner_server_id::text, ownership_epoch::text "
@@ -213,7 +228,7 @@ std::optional<RegionLease> PostgreSqlRegionAuthorityStore::lease(RegionID region
 
 bool PostgreSqlRegionAuthorityStore::is_revision_current(
     std::uint64_t expected_revision) const {
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return false;
     std::uint64_t revision = 0;
     return read_revision(connection.get(), revision, false) &&
@@ -223,7 +238,7 @@ bool PostgreSqlRegionAuthorityStore::is_revision_current(
 std::optional<RegionAuthorityPage> PostgreSqlRegionAuthorityStore::list_leases_after(
     RegionID after_region, std::size_t limit) const {
     if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
-    auto connection = connect(connection_string_);
+    auto connection = connect(connection_string_, options_);
     if (!connection) return std::nullopt;
     if (!execute(connection.get(), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         return std::nullopt;

@@ -4015,3 +4015,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Correct embedded-NUL regression literals (2026-12-28)
 - Corrected the C++ character literals in the PostgreSQL connection-string guard and its integration test from the multi-character `'\\0'` spelling to the actual NUL character literal `'\0'`.
 - The previous spelling compiled with `-Wmultichar` and did not test or reject embedded NUL bytes. The corrected test now inserts a real NUL byte before a trailing connection-string suffix, verifying fail-closed behavior. Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+
+### Bound PostgreSQL statement execution and lock waits (2026-12-28)
+- Added per-store PostgreSQL timeout options: a 5-second default `statement_timeout` and 2-second default `lock_timeout`, independently configurable in milliseconds; zero explicitly disables the corresponding bound.
+- Every short-lived adapter connection applies both settings with parameterized `set_config` before exposing the session to store operations. Connection establishment remains separately bounded by `connect_timeout`.
+- Added a database integration regression that holds the singleton revision row from a second session and verifies a store configured with a 100 ms lock timeout fails its mutation within a bounded interval.
+- These limits apply per SQL statement / individual lock wait, not to the total duration of a multi-statement store operation. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
