@@ -4037,3 +4037,7 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Validate PostgreSQL statement and lock timeout configuration (2026-12-28)
 - PostgreSQL timeout settings are non-negative 32-bit millisecond values. The adapter now rejects negative or out-of-range `statement_timeout` / `lock_timeout` options before opening a network connection; zero remains the documented way to disable either bound.
 - Added integration regressions for negative and oversized options, using the configured database connection string to verify rejection without relying on network failure. Exact-SHA CI is required; no local build/PostgreSQL test was run. No PR/merge; `master` remains untouched.
+
+### Preserve PostgreSQL integration-test baseline before timeout recovery checks (2026-12-28)
+- Moved the lock/statement-timeout and post-timeout recovery scenario after the baseline revision, lease, concurrency, pagination, and reconciliation assertions. Its successful recovery assignments intentionally mutate the registry revision, so running it first invalidated the earlier tests' expected zero-based revision sequence and caused cascading failures.
+- The timeout scenario still verifies both independent timeout bounds and successful follow-up operations; it now runs after the tests that require a clean revision baseline. Exact-SHA CI is required; no local build/PostgreSQL test was run. No PR/merge; `master` remains untouched.

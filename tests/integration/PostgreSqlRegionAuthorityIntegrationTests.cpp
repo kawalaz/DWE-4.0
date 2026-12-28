@@ -55,68 +55,6 @@ int main() {
     ok &= check(!malformed_connection.is_revision_current(0),
                 "embedded NUL in connection string is rejected");
 
-    // Hold the registry revision row from a second session. The adapter's
-    // configured lock_timeout must bound the wait and fail the mutation closed.
-    PGconn* blocker = PQconnectdb(connection);
-    bool revision_locked = false;
-    if (blocker && PQstatus(blocker) == CONNECTION_OK) {
-        PGresult* begin = PQexec(blocker, "BEGIN");
-        const bool began = begin && PQresultStatus(begin) == PGRES_COMMAND_OK;
-        if (begin) PQclear(begin);
-        if (began) {
-            PGresult* lock = PQexec(blocker,
-                "SELECT revision FROM dwe_region_authority_revision WHERE singleton_id = 1 FOR UPDATE");
-            revision_locked = lock && PQresultStatus(lock) == PGRES_TUPLES_OK &&
-                             PQntuples(lock) == 1;
-            if (lock) PQclear(lock);
-        }
-    }
-    ok &= check(revision_locked, "second PostgreSQL session acquires revision-row lock");
-    if (revision_locked) {
-        PostgreSqlRegionAuthorityStoreOptions short_timeouts;
-        short_timeouts.statement_timeout = std::chrono::milliseconds{5000};
-        short_timeouts.lock_timeout = std::chrono::milliseconds{100};
-        PostgreSqlRegionAuthorityStore bounded(connection, short_timeouts);
-        const auto started = std::chrono::steady_clock::now();
-        const bool assigned = bounded.assign(RegionID{999}, ServerID{999});
-        const auto elapsed = std::chrono::steady_clock::now() - started;
-        ok &= check(!assigned, "mutation fails closed when revision-row lock wait expires");
-        ok &= check(elapsed < std::chrono::milliseconds{1500},
-                    "configured lock_timeout bounds revision-row lock wait");
-
-        // With lock_timeout disabled, statement_timeout must independently bound
-        // the same blocked statement and leave the failed transaction isolated.
-        PostgreSqlRegionAuthorityStoreOptions statement_bound;
-        statement_bound.statement_timeout = std::chrono::milliseconds{100};
-        statement_bound.lock_timeout = std::chrono::milliseconds{0};
-        PostgreSqlRegionAuthorityStore statement_bounded(connection, statement_bound);
-        const auto statement_started = std::chrono::steady_clock::now();
-        const bool statement_assigned =
-            statement_bounded.assign(RegionID{998}, ServerID{998});
-        const auto statement_elapsed = std::chrono::steady_clock::now() - statement_started;
-        ok &= check(!statement_assigned,
-                    "mutation fails closed when statement execution timeout expires");
-        ok &= check(statement_elapsed < std::chrono::milliseconds{1500},
-                    "configured statement_timeout independently bounds blocked SQL");
-
-        PGresult* rollback = PQexec(blocker, "ROLLBACK");
-        if (rollback) PQclear(rollback);
-
-        // A timed-out operation must not poison later independent sessions.
-        ok &= check(bounded.assign(RegionID{997}, ServerID{997}),
-                    "store remains usable after a lock_timeout failure");
-        auto lock_timeout_recovery = bounded.lease(RegionID{997});
-        ok &= check(lock_timeout_recovery && lock_timeout_recovery->owner == ServerID{997} &&
-                    lock_timeout_recovery->epoch == 1,
-                    "lock_timeout recovery persists a clean lease");
-        ok &= check(statement_bounded.assign(RegionID{998}, ServerID{998}),
-                    "store remains usable after a statement_timeout failure");
-        auto statement_timeout_recovery = statement_bounded.lease(RegionID{998});
-        ok &= check(statement_timeout_recovery &&
-                    statement_timeout_recovery->owner == ServerID{998} &&
-                    statement_timeout_recovery->epoch == 1,
-                    "statement_timeout recovery persists a clean lease");
-    }
     if (blocker) PQfinish(blocker);
     ok &= check(store.is_revision_current(0), "initial revision is zero");
     ok &= check(store.assign(RegionID{10}, ServerID{1}), "assign region 10");
@@ -353,6 +291,68 @@ int main() {
                 after_stale_replay->epoch == 2 && outcome_resolver.is_revision_current(81),
                 "stale replay leaves the reconciled authority state and revision unchanged");
 
+    // Hold the registry revision row from a second session. The adapter's
+    // configured lock_timeout must bound the wait and fail the mutation closed.
+    PGconn* blocker = PQconnectdb(connection);
+    bool revision_locked = false;
+    if (blocker && PQstatus(blocker) == CONNECTION_OK) {
+        PGresult* begin = PQexec(blocker, "BEGIN");
+        const bool began = begin && PQresultStatus(begin) == PGRES_COMMAND_OK;
+        if (begin) PQclear(begin);
+        if (began) {
+            PGresult* lock = PQexec(blocker,
+                "SELECT revision FROM dwe_region_authority_revision WHERE singleton_id = 1 FOR UPDATE");
+            revision_locked = lock && PQresultStatus(lock) == PGRES_TUPLES_OK &&
+                             PQntuples(lock) == 1;
+            if (lock) PQclear(lock);
+        }
+    }
+    ok &= check(revision_locked, "second PostgreSQL session acquires revision-row lock");
+    if (revision_locked) {
+        PostgreSqlRegionAuthorityStoreOptions short_timeouts;
+        short_timeouts.statement_timeout = std::chrono::milliseconds{5000};
+        short_timeouts.lock_timeout = std::chrono::milliseconds{100};
+        PostgreSqlRegionAuthorityStore bounded(connection, short_timeouts);
+        const auto started = std::chrono::steady_clock::now();
+        const bool assigned = bounded.assign(RegionID{999}, ServerID{999});
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        ok &= check(!assigned, "mutation fails closed when revision-row lock wait expires");
+        ok &= check(elapsed < std::chrono::milliseconds{1500},
+                    "configured lock_timeout bounds revision-row lock wait");
+
+        // With lock_timeout disabled, statement_timeout must independently bound
+        // the same blocked statement and leave the failed transaction isolated.
+        PostgreSqlRegionAuthorityStoreOptions statement_bound;
+        statement_bound.statement_timeout = std::chrono::milliseconds{100};
+        statement_bound.lock_timeout = std::chrono::milliseconds{0};
+        PostgreSqlRegionAuthorityStore statement_bounded(connection, statement_bound);
+        const auto statement_started = std::chrono::steady_clock::now();
+        const bool statement_assigned =
+            statement_bounded.assign(RegionID{998}, ServerID{998});
+        const auto statement_elapsed = std::chrono::steady_clock::now() - statement_started;
+        ok &= check(!statement_assigned,
+                    "mutation fails closed when statement execution timeout expires");
+        ok &= check(statement_elapsed < std::chrono::milliseconds{1500},
+                    "configured statement_timeout independently bounds blocked SQL");
+
+        PGresult* rollback = PQexec(blocker, "ROLLBACK");
+        if (rollback) PQclear(rollback);
+
+        // A timed-out operation must not poison later independent sessions.
+        ok &= check(bounded.assign(RegionID{997}, ServerID{997}),
+                    "store remains usable after a lock_timeout failure");
+        auto lock_timeout_recovery = bounded.lease(RegionID{997});
+        ok &= check(lock_timeout_recovery && lock_timeout_recovery->owner == ServerID{997} &&
+                    lock_timeout_recovery->epoch == 1,
+                    "lock_timeout recovery persists a clean lease");
+        ok &= check(statement_bounded.assign(RegionID{998}, ServerID{998}),
+                    "store remains usable after a statement_timeout failure");
+        auto statement_timeout_recovery = statement_bounded.lease(RegionID{998});
+        ok &= check(statement_timeout_recovery &&
+                    statement_timeout_recovery->owner == ServerID{998} &&
+                    statement_timeout_recovery->epoch == 1,
+                    "statement_timeout recovery persists a clean lease");
+    }
     // Drive the durable revision to its uint64 boundary and verify that a
     // failed state-changing transaction cannot leave a lease behind.
     ok &= check(execute_sql(connection,
