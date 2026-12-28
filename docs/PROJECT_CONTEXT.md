@@ -4099,3 +4099,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - RegionHandoffJournal now retains the validated checkpoint used for recovery. When a caller appends under the journal-wide lock, it refreshes from that checkpoint plus the current suffix instead of replaying the suffix as a legacy sequence-1 journal.
 - Checkpoint capture uses the same checkpoint-aware refresh path. This is a prerequisite for an active segment whose first sequence is checkpoint.last_global_sequence + 1; it does not itself rotate files, publish manifests, or migrate legacy journals.
 - Added regressions for two consecutive locked appends after checkpoint recovery. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+
+### Adapt the journal state machine to mutable active segments (2026-12-28)
+- Added `FileRegionHandoffJournalActiveSegmentAdapter`, an `IRegionHandoffJournalStore` bridge over the DWHL active-segment writer. It requires the exact journal coordination lock instance, validates encoded records, maps ambiguous writes to `Indeterminate`, and exposes the validated active suffix to checkpoint recovery.
+- Added a regression that recovers from a checkpoint plus an empty active segment, then appends two contiguous records through the existing `RegionHandoffJournal::append` API and verifies the persisted suffix.
+- This connects journal append/replay to the mutable segment primitive. It does not yet orchestrate checkpoint rotation, manifest publication, active-file replacement, legacy migration, or generation garbage collection. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

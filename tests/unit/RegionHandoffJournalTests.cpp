@@ -8,6 +8,7 @@
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalActiveSegmentStore.h"
+#include "dwe/world/FileRegionHandoffJournalActiveSegmentAdapter.h"
 #include "dwe/world/FileStorePathSafety.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
@@ -168,6 +169,60 @@ int main(){
  std::error_code active_segment_cleanup_error;
  std::filesystem::remove_all(active_segment_root,active_segment_cleanup_error);
  check(!active_segment_cleanup_error,"remove active segment test directory");
+
+ // The adapter lets the journal state machine append to a checkpoint-based
+ // mutable segment without treating the suffix as a legacy sequence-1 file.
+ const auto active_adapter_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-active-adapter-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  constexpr std::uint64_t adapter_generation=42, adapter_base=8;
+  FileRegionHandoffJournalActiveSegmentStore adapter_segment(
+   active_adapter_root/"active.dwhl");
+  FileRegionHandoffJournalCoordinationLock adapter_lock(active_adapter_root/"journal.lock");
+  check(adapter_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for checkpoint active-segment adapter");
+  check(adapter_segment.initialize(adapter_generation,adapter_base,adapter_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize checkpoint-based active segment");
+  RegionHandoffJournalRecord checkpoint_record;
+  checkpoint_record.sequence=adapter_base;
+  checkpoint_record.transfer_id=4201;
+  checkpoint_record.region={7};checkpoint_record.source={10};
+  checkpoint_record.target={20};checkpoint_record.source_epoch=12;
+  RegionHandoffJournalCheckpoint adapter_checkpoint{
+   adapter_generation,adapter_base,{checkpoint_record}};
+  FileRegionHandoffJournalActiveSegmentAdapter adapter(
+   adapter_segment,adapter_generation,adapter_base,adapter_lock);
+  RegionHandoffJournal adapter_journal;
+  check(adapter_journal.recover_from_checkpoint(adapter_checkpoint,adapter)&&
+        adapter_journal.next_sequence()==adapter_base+1&&
+        adapter_journal.transfer_count()==1,
+        "recover journal from checkpoint and empty active segment adapter");
+  auto first_active_append=checkpoint_record;
+  first_active_append.sequence=0;
+  first_active_append.transfer_id=4202;
+  check(adapter_journal.append(adapter,first_active_append,&adapter_lock)&&
+        adapter_journal.next_sequence()==adapter_base+2&&
+        adapter_journal.latest(4202,{7},{10},{20},12).has_value(),
+        "append through journal API into checkpoint-based active segment");
+  auto second_active_append=first_active_append;
+  second_active_append.sequence=0;
+  second_active_append.transfer_id=4203;
+  check(adapter_journal.append(adapter,second_active_append,&adapter_lock)&&
+        adapter_journal.next_sequence()==adapter_base+3,
+        "append consecutive record through active segment adapter");
+  RegionHandoffJournalLogSegment adapter_loaded;
+  check(adapter_segment.load(adapter_generation,adapter_base,adapter_loaded,adapter_lock)==
+        FileRegionHandoffJournalLoadResult::Loaded&&adapter_loaded.records.size()==2&&
+        adapter_loaded.records[0].sequence==adapter_base+1&&
+        adapter_loaded.records[1].sequence==adapter_base+2,
+        "verify adapter persists contiguous checkpoint suffix records");
+ }
+ std::error_code active_adapter_cleanup_error;
+ std::filesystem::remove_all(active_adapter_root,active_adapter_cleanup_error);
+ check(!active_adapter_cleanup_error,"remove active segment adapter test directory");
+
 
  // The append-only journal must reject a symlink/reparse point on both read and write.
  const auto journal_link_root=std::filesystem::temp_directory_path()/
