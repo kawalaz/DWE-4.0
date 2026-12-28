@@ -19,8 +19,27 @@ public:
         std::uint64_t generation,
         std::uint64_t base_sequence,
         const FileRegionHandoffJournalCoordinationLock& coordination_lock) noexcept
-        : segment_(segment), generation_(generation), base_sequence_(base_sequence),
+        : segment_(&segment), generation_(generation), base_sequence_(base_sequence),
           coordination_lock_(coordination_lock) {}
+
+    // Switch only after the caller has durably committed the matching manifest.
+    bool switch_to(
+        const FileRegionHandoffJournalActiveSegmentStore& segment,
+        std::uint64_t generation,
+        std::uint64_t base_sequence,
+        const FileRegionHandoffJournalCoordinationLock& coordination_lock) noexcept {
+        if (&coordination_lock != &coordination_lock_ || !coordination_lock_.owns_lock() ||
+            generation == 0)
+            return false;
+        RegionHandoffJournalLogSegment loaded;
+        if (segment.load(generation, base_sequence, loaded, coordination_lock_) !=
+                FileRegionHandoffJournalLoadResult::Loaded)
+            return false;
+        segment_ = &segment;
+        generation_ = generation;
+        base_sequence_ = base_sequence;
+        return true;
+    }
 
     RegionHandoffJournalAppendResult append_and_flush(
         std::span<const std::uint8_t> bytes,
@@ -33,7 +52,7 @@ public:
         if (!RegionHandoffJournalCodec::decode(bytes, record))
             return RegionHandoffJournalAppendResult::NotWritten;
 
-        switch (segment_.append(generation_, base_sequence_, record,
+        switch (segment_->append(generation_, base_sequence_, record,
                                 record.sequence, coordination_lock_)) {
         case FileRegionHandoffJournalActiveSegmentResult::Durable:
             return RegionHandoffJournalAppendResult::Durable;
@@ -54,7 +73,7 @@ public:
     bool read_all(std::vector<std::vector<std::uint8_t>>& out) override {
         if (!coordination_lock_.owns_lock()) return false;
         RegionHandoffJournalLogSegment loaded;
-        if (segment_.load(generation_, base_sequence_, loaded, coordination_lock_) !=
+        if (segment_->load(generation_, base_sequence_, loaded, coordination_lock_) !=
             FileRegionHandoffJournalLoadResult::Loaded)
             return false;
 
@@ -70,7 +89,7 @@ public:
     }
 
 private:
-    const FileRegionHandoffJournalActiveSegmentStore& segment_;
+    const FileRegionHandoffJournalActiveSegmentStore* segment_;
     std::uint64_t generation_;
     std::uint64_t base_sequence_;
     const FileRegionHandoffJournalCoordinationLock& coordination_lock_;

@@ -221,6 +221,62 @@ int main(){
  }
  std::error_code active_adapter_cleanup_error;
  std::filesystem::remove_all(active_adapter_root,active_adapter_cleanup_error);
+
+ // Rebinding the live writer is permitted only to a validated generation under
+ // the exact journal lock; subsequent appends must not touch the old file.
+ const auto adapter_rotation_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-adapter-rotation-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock rotation_lock(adapter_rotation_root/"journal.lock");
+  check(rotation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for active adapter generation switch");
+  FileRegionHandoffJournalActiveSegmentStore old_segment(adapter_rotation_root/"active-old.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore new_segment(adapter_rotation_root/"active-new.dwhl");
+  constexpr std::uint64_t old_generation=71, new_generation=72;
+  check(old_segment.initialize(old_generation,0,rotation_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old active segment for adapter switch");
+  FileRegionHandoffJournalActiveSegmentAdapter switching_adapter(
+   old_segment,old_generation,0,rotation_lock);
+  RegionHandoffJournal switching_journal;
+  check(switching_journal.recover(switching_adapter),
+        "recover old active segment before adapter switch");
+  RegionHandoffJournalRecord before_switch;
+  before_switch.transfer_id=7101;before_switch.region={7};
+  before_switch.source={10};before_switch.target={20};before_switch.source_epoch=12;
+  check(switching_journal.append(switching_adapter,before_switch,&rotation_lock),
+        "append record before active adapter switch");
+  auto next_checkpoint=switching_journal.create_checkpoint(
+   new_generation,switching_adapter,rotation_lock);
+  check(next_checkpoint.has_value(),"capture checkpoint before active adapter switch");
+  const auto next_base=next_checkpoint?next_checkpoint->last_global_sequence:0;
+  check(new_segment.initialize(new_generation,next_base,rotation_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize new active segment before adapter switch");
+  check(switching_adapter.switch_to(new_segment,new_generation,next_base,rotation_lock),
+        "switch adapter to validated new active generation");
+  check(next_checkpoint&&switching_journal.recover_from_checkpoint(
+         *next_checkpoint,switching_adapter)&&switching_journal.next_sequence()==next_base+1,
+        "recover checkpoint through switched active adapter");
+  RegionHandoffJournalRecord after_switch;
+  after_switch.transfer_id=7102;after_switch.region={7};
+  after_switch.source={10};after_switch.target={20};after_switch.source_epoch=12;
+  check(switching_journal.append(switching_adapter,after_switch,&rotation_lock)&&
+        switching_journal.next_sequence()==next_base+2,
+        "append to new generation after adapter switch");
+  RegionHandoffJournalLogSegment old_loaded,new_loaded;
+  check(old_segment.load(old_generation,0,old_loaded,rotation_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&old_loaded.records.size()==1&&
+        new_segment.load(new_generation,next_base,new_loaded,rotation_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&new_loaded.records.size()==1&&
+        new_loaded.records.front().transfer_id==7102,
+        "adapter switch leaves old segment intact and writes only to new segment");
+ }
+ std::error_code adapter_rotation_cleanup_error;
+ std::filesystem::remove_all(adapter_rotation_root,adapter_rotation_cleanup_error);
+ check(!adapter_rotation_cleanup_error,"remove active adapter rotation test directory");
+
  check(!active_adapter_cleanup_error,"remove active segment adapter test directory");
 
 
