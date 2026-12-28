@@ -156,6 +156,44 @@ int main(){
         first_bounded_bytes&&bounded_records.front()==*first_bounded_bytes,
         "preserve the complete readable journal after capacity rejection");
  }
+ // Reopening an existing journal with a stricter capacity must fail closed
+ // when the durable file is already larger than the new store's configured limit.
+ const auto oversized_journal_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-journal-oversized-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  constexpr auto one_record_limit=region_handoff_journal_detail::encoded_bytes;
+  FileRegionHandoffJournalStore seeded_store(oversized_journal_root/"journal.log",one_record_limit*2);
+  FileRegionHandoffJournalCoordinationLock oversized_lock(oversized_journal_root/"journal.lock");
+  check(oversized_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for pre-existing oversized journal regression");
+  RegionHandoffJournalRecord seeded_record;
+  seeded_record.sequence=1;seeded_record.transfer_id=9007;seeded_record.region={7};
+  seeded_record.source={10};seeded_record.target={20};seeded_record.source_epoch=12;
+  const auto seeded_bytes=RegionHandoffJournalCodec::encode(seeded_record);
+  check(seeded_bytes&&seeded_store.append_and_flush(*seeded_bytes,&oversized_lock)==
+        RegionHandoffJournalAppendResult::Durable,
+        "write first record before reopening journal with smaller capacity");
+  seeded_record.sequence=2;seeded_record.transfer_id=9008;
+  const auto second_seeded_bytes=RegionHandoffJournalCodec::encode(seeded_record);
+  check(second_seeded_bytes&&seeded_store.append_and_flush(*second_seeded_bytes,&oversized_lock)==
+        RegionHandoffJournalAppendResult::Durable,
+        "write second record before reopening journal with smaller capacity");
+  FileRegionHandoffJournalStore restricted_store(oversized_journal_root/"journal.log",one_record_limit);
+  std::vector<std::vector<std::uint8_t>> restricted_records;
+  check(!restricted_store.read_all(restricted_records)&&restricted_records.empty(),
+        "reject reading a pre-existing journal larger than configured capacity");
+  seeded_record.sequence=3;seeded_record.transfer_id=9009;
+  const auto third_seeded_bytes=RegionHandoffJournalCodec::encode(seeded_record);
+  check(third_seeded_bytes&&restricted_store.append_and_flush(*third_seeded_bytes,&oversized_lock)==
+        RegionHandoffJournalAppendResult::NotWritten,
+        "reject append to a pre-existing journal larger than configured capacity");
+  std::vector<std::vector<std::uint8_t>> preserved_records;
+  check(seeded_store.read_all(preserved_records)&&preserved_records.size()==2,
+        "preserve pre-existing oversized journal records without mutation");
+ }
+ std::error_code oversized_journal_cleanup_error;
+ std::filesystem::remove_all(oversized_journal_root,oversized_journal_cleanup_error);
+ check(!oversized_journal_cleanup_error,"remove oversized journal capacity fixture");
  std::error_code bounded_journal_cleanup_error;
  std::filesystem::remove_all(bounded_journal_root,bounded_journal_cleanup_error);
  check(!bounded_journal_cleanup_error,"remove bounded journal capacity fixture");

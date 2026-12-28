@@ -1,3 +1,7 @@
+### Reject pre-existing journals above a reopened store capacity (2026-12-28)
+- Added a regression that writes two durable records under a two-record limit, then reopens the same journal through a store configured for one record. The restricted store must reject both reads and further appends while the original store confirms both existing records remain intact.
+- This covers capacity tightening across process/object restarts and prevents a smaller configured bound from silently accepting an already-oversized journal. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Enforce file-journal capacity across store instances (2026-12-28)
 - Extended the byte-capacity regression so the over-limit append is attempted through a second independently constructed FileRegionHandoffJournalStore targeting the same file while holding the coordination lock.
 - This verifies the configured ceiling is derived from the durable file size under the file lock, rather than relying on per-object accounting; the original store must still read the single complete record afterward. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
