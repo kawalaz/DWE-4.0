@@ -1,3 +1,7 @@
+### Enforce the configured file-journal capacity (2026-12-28)
+- Added a cross-platform regression for the append-only file journal's configured byte ceiling. A record that exactly fills the capacity is durable; the next record is rejected as a definite non-write, and the original complete record remains readable.
+- This verifies the bounded-storage contract without claiming journal rotation or checkpoint integration. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Distinguish missing and corrupt handoff generation manifests (2026-12-28)
 - Generation recovery now reports `NoManifest` only when both manifest files are absent, and reports `InvalidManifest` when manifest files exist but none can be decoded. Genuine I/O ambiguity remains `Indeterminate`.
 - Added regression coverage proving corrupt manifests are classified distinctly and failed recovery leaves the caller's existing journal state untouched. This improves operational diagnosis without weakening fail-closed recovery.

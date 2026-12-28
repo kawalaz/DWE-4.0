@@ -126,6 +126,39 @@ int main(){
   std::vector<std::vector<std::uint8_t>> linked_records;
   check(!linked_store.read_all(linked_records),"reject read through journal symlink");
  }
+ // The configured byte limit is enforced before a record can be partially appended.
+ // An exactly-full journal remains readable, while the next complete record is rejected.
+ const auto bounded_journal_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-journal-capacity-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  constexpr auto one_record_limit=region_handoff_journal_detail::encoded_bytes;
+  FileRegionHandoffJournalStore bounded_store(bounded_journal_root/"journal.log",one_record_limit);
+  FileRegionHandoffJournalCoordinationLock bounded_lock(bounded_journal_root/"journal.lock");
+  check(bounded_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for bounded journal capacity regression");
+  RegionHandoffJournalRecord first_bounded_record;
+  first_bounded_record.sequence=1;first_bounded_record.transfer_id=9005;
+  first_bounded_record.region={7};first_bounded_record.source={10};
+  first_bounded_record.target={20};first_bounded_record.source_epoch=12;
+  const auto first_bounded_bytes=RegionHandoffJournalCodec::encode(first_bounded_record);
+  check(first_bounded_bytes&&first_bounded_store.append_and_flush(*first_bounded_bytes,&bounded_lock)==
+        RegionHandoffJournalAppendResult::Durable,
+        "allow a record that exactly fills the configured journal capacity");
+  auto second_bounded_record=first_bounded_record;
+  second_bounded_record.sequence=2;second_bounded_record.transfer_id=9006;
+  const auto second_bounded_bytes=RegionHandoffJournalCodec::encode(second_bounded_record);
+  check(second_bounded_bytes&&first_bounded_store.append_and_flush(*second_bounded_bytes,&bounded_lock)==
+        RegionHandoffJournalAppendResult::NotWritten,
+        "reject a record that would exceed journal capacity without writing bytes");
+  std::vector<std::vector<std::uint8_t>> bounded_records;
+  check(first_bounded_store.read_all(bounded_records)&&bounded_records.size()==1&&
+        first_bounded_bytes&&bounded_records.front()==*first_bounded_bytes,
+        "preserve the complete readable journal after capacity rejection");
+ }
+ std::error_code bounded_journal_cleanup_error;
+ std::filesystem::remove_all(bounded_journal_root,bounded_journal_cleanup_error);
+ check(!bounded_journal_cleanup_error,"remove bounded journal capacity fixture");
+
 #ifndef _WIN32
  // A journal pins its parent directory at construction. Replacing the path
  // afterwards must not redirect reads or appends into the replacement.
