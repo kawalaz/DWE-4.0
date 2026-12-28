@@ -16,7 +16,34 @@ using Connection = std::unique_ptr<PGconn, decltype(&PQfinish)>;
 using Result = std::unique_ptr<PGresult, decltype(&PQclear)>;
 
 Connection connect(const std::string& connection_string) {
-    Connection connection(PQconnectdb(connection_string.c_str()), &PQfinish);
+    // Parse both libpq keyword strings and PostgreSQL URIs, preserving caller
+    // options while supplying a bounded default for connection establishment.
+    char* parse_error = nullptr;
+    auto* options = PQconninfoParse(connection_string.c_str(), &parse_error);
+    if (!options) {
+        if (parse_error) PQfreemem(parse_error);
+        return Connection(nullptr, &PQfinish);
+    }
+
+    std::vector<const char*> keywords;
+    std::vector<const char*> values;
+    bool has_connect_timeout = false;
+    for (auto* option = options; option->keyword; ++option) {
+        if (!option->val) continue;
+        keywords.push_back(option->keyword);
+        values.push_back(option->val);
+        if (std::string_view(option->keyword) == "connect_timeout")
+            has_connect_timeout = true;
+    }
+    if (!has_connect_timeout) {
+        keywords.push_back("connect_timeout");
+        values.push_back("5");
+    }
+    keywords.push_back(nullptr);
+    values.push_back(nullptr);
+
+    Connection connection(PQconnectdbParams(keywords.data(), values.data(), 0), &PQfinish);
+    PQconninfoFree(options);
     if (!connection || PQstatus(connection.get()) != CONNECTION_OK)
         return Connection(nullptr, &PQfinish);
     return connection;

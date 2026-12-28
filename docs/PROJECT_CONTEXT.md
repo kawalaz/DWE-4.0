@@ -1,3 +1,8 @@
+### Bound PostgreSQL connection establishment time (2026-12-28)
+- The libpq adapter now parses both keyword-style connection strings and PostgreSQL URIs, preserves supplied options, and applies a five-second connect_timeout when the caller has not configured one. Explicit caller timeout values remain authoritative.
+- Added a PostgreSQL integration regression that verifies an unreachable loopback endpoint fails closed instead of being treated as an available authority store. This bounds connection establishment only; query/statement deadlines, pooling, retry policy, and operational metrics remain separate work.
+- No local PostgreSQL service/build was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Correct integration-test include separation (2026-12-27)
 - Corrected the algorithm/stdlib include boundary in the concurrent PostgreSQL page-snapshot integration fixture. This is a source-formatting correction discovered during post-commit inspection; the preceding CI run for the parent SHA was green, but this exact follow-up SHA must be validated independently.
 - No local build/test was run. No PR/merge; `master` remains untouched.

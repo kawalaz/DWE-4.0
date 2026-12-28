@@ -31,6 +31,10 @@ int main() {
     }
     PostgreSqlRegionAuthorityStore store(connection);
     bool ok = true;
+    PostgreSqlRegionAuthorityStore unavailable(
+        "host=127.0.0.1 port=1 dbname=dwe_connect_timeout_probe");
+    ok &= check(!unavailable.is_revision_current(0),
+                "unreachable PostgreSQL endpoint fails closed");
     ok &= check(store.is_revision_current(0), "initial revision is zero");
     ok &= check(store.assign(RegionID{10}, ServerID{1}), "assign region 10");
     ok &= check(store.assign(RegionID{20}, ServerID{2}), "assign region 20");
