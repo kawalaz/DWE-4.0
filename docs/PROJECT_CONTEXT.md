@@ -4053,3 +4053,6 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fall back from a corrupt active handoff checkpoint (2026-12-28)
 - Added a generation-recovery regression where the active manifest remains valid but its referenced immutable checkpoint is corrupted. Recovery must reject the active candidate, load the previous complete generation, and expose only the previous checkpoint's sequence and transfer state.
 - The fixture restores the active checkpoint after the assertion so later generation tests remain isolated. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+### Fall back when an active handoff checkpoint is missing (2026-12-28)
+- Added a recovery regression distinct from corrupt-file and ambiguous-I/O cases: when the active manifest is valid but its checkpoint file is absent, recovery must select the previous complete generation and preserve its validated sequence/transfer state.
+- The fixture restores the active checkpoint afterward to keep later log-segment tests independent. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

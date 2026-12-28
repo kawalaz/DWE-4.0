@@ -3207,6 +3207,25 @@ int main(){
     std::ofstream restore(active_checkpoint_path,std::ios::binary|std::ios::trunc);
     restore.write(reinterpret_cast<const char*>(cp2_bytes->data()),
                   static_cast<std::streamsize>(cp2_bytes->size()));
+    check(static_cast<bool>(restore),"restore active checkpoint after corruption fallback test");
+   }
+   // A missing active checkpoint is also an unusable candidate, not an
+   // ambiguous read. The previous complete generation remains recoverable.
+   std::error_code missing_checkpoint_error;
+   std::filesystem::remove(active_checkpoint_path,missing_checkpoint_error);
+   check(!missing_checkpoint_error,"remove active checkpoint before missing-artifact fallback test");
+   RegionHandoffJournal recovered_missing_checkpoint;
+   const auto missing_checkpoint_fallback=FileRegionHandoffJournalGenerationRecovery::recover(
+    recovered_missing_checkpoint,mfs,cps,logs,corrupt_generation_lock);
+   check(missing_checkpoint_fallback==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+         recovered_missing_checkpoint.next_sequence()==cp1.last_global_sequence+2&&
+         recovered_missing_checkpoint.latest(9002,{7},{10},{20},12).has_value(),
+         "fall back to previous generation when active checkpoint is missing");
+   {
+    std::ofstream restore(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+    restore.write(reinterpret_cast<const char*>(cp2_bytes->data()),
+                  static_cast<std::streamsize>(cp2_bytes->size()));
+    check(static_cast<bool>(restore),"restore active checkpoint after missing-artifact fallback test");
    }
    const auto active_segment_path=corrupt_generation_root/"segments"/"log-segment-62.dwhl";
    // Apply the same fail-closed rule to a present but unreadable log segment.
