@@ -323,8 +323,12 @@ public:
     // the one that last appended. Rebuild from durable storage while the lock
     // is held so this instance never appends using a stale global sequence or
     // stale transfer-identity map.
-    if(coordination_lock && coordination_lock->owns_lock() &&
-       !(checkpoint_base_ ? recover_from_checkpoint(*checkpoint_base_,store) : recover(store)))return false;
+    if(coordination_lock && coordination_lock->owns_lock()) {
+      if (checkpoint_base_) {
+        const auto base = *checkpoint_base_;
+        if (!recover_from_checkpoint(base,store)) return false;
+      } else if (!recover(store)) return false;
+    }
     if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
@@ -364,8 +368,11 @@ public:
     // have appended since this instance last recovered; capturing the local
     // cache alone could publish a checkpoint that silently omits those records.
     if (!coordination_lock.owns_lock() || generation == 0) return std::nullopt;
-    if (!(checkpoint_base_ ? recover_from_checkpoint(*checkpoint_base_,store) : recover(store)) ||
-        next_ == 0) return std::nullopt;
+    if (checkpoint_base_) {
+      const auto base = *checkpoint_base_;
+      if (!recover_from_checkpoint(base,store)) return std::nullopt;
+    } else if (!recover(store)) return std::nullopt;
+    if (next_ == 0) return std::nullopt;
     RegionHandoffJournalCheckpoint checkpoint;
     checkpoint.generation = generation;
     checkpoint.last_global_sequence = next_ - 1;
