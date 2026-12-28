@@ -132,7 +132,7 @@ int main(){
   ("dwe-handoff-journal-capacity-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  {
   constexpr auto one_record_limit=region_handoff_journal_detail::encoded_bytes;
-  FileRegionHandoffJournalStore bounded_store(bounded_journal_root/"journal.log",one_record_limit);
+  FileRegionHandoffJournalStore first_bounded_store(bounded_journal_root/"journal.log",one_record_limit);
   FileRegionHandoffJournalCoordinationLock bounded_lock(bounded_journal_root/"journal.lock");
   check(bounded_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
         "acquire lock for bounded journal capacity regression");

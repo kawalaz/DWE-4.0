@@ -1,3 +1,7 @@
+### Fix bounded journal capacity regression fixture (2026-12-28)
+- Corrected the file-journal store variable name in the new capacity-boundary test so all references use the declared instance. CI exposed this compile-time fixture error across Linux and Windows builds.
+- No local build/test was run; exact-SHA CI is required to validate the correction. No PR/merge; `master` remains untouched.
+
 ### Enforce the configured file-journal capacity (2026-12-28)
 - Added a cross-platform regression for the append-only file journal's configured byte ceiling. A record that exactly fills the capacity is durable; the next record is rejected as a definite non-write, and the original complete record remains readable.
 - This verifies the bounded-storage contract without claiming journal rotation or checkpoint integration. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
