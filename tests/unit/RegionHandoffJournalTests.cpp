@@ -281,6 +281,60 @@ int main(){
 
 
 
+ // End-to-end rotation publishes the manifest before rebinding the live writer.
+ const auto rotation_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-rotation-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock rotation_lock(rotation_root/"journal.lock");
+  check(rotation_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for coordinated journal rotation");
+  FileRegionHandoffJournalCheckpointStore rotation_checkpoints(rotation_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore rotation_sealed(rotation_root/"sealed");
+  FileRegionHandoffJournalManifestStore rotation_manifests(rotation_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore old_active(rotation_root/"active-80.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore new_active(rotation_root/"active-81.dwhl");
+  check(old_active.initialize(80,0,rotation_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old active file for coordinated rotation");
+  FileRegionHandoffJournalActiveSegmentAdapter writer(old_active,80,0,rotation_lock);
+  RegionHandoffJournal journal;
+  check(journal.recover(writer),"recover old active file before coordinated rotation");
+  RegionHandoffJournalRecord first;
+  first.transfer_id=8001;first.region={7};first.source={10};
+  first.target={20};first.source_epoch=12;
+  check(journal.append(writer,first,&rotation_lock),
+        "append source record before coordinated rotation");
+  const auto rotation_result=FileRegionHandoffJournalRotation::rotate(
+   journal,writer,new_active,81,rotation_checkpoints,rotation_sealed,
+   rotation_manifests,rotation_lock);
+  check(rotation_result==FileRegionHandoffJournalRotationResult::Durable,
+        "commit coordinated generation rotation");
+  RegionHandoffJournalRecord second;
+  second.transfer_id=8002;second.region={7};second.source={10};
+  second.target={20};second.source_epoch=12;
+  check(journal.append(writer,second,&rotation_lock),
+        "append after coordinated rotation");
+  RegionHandoffJournalLogSegment old_image,new_image;
+  check(old_active.load(80,0,old_image,rotation_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&old_image.records.size()==1&&
+        new_active.load(81,1,new_image,rotation_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&new_image.records.size()==1&&
+        new_image.records.front().transfer_id==8002,
+        "coordinated rotation routes post-commit appends to new active file");
+  RegionHandoffJournal restarted;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         restarted,rotation_manifests,rotation_checkpoints,rotation_sealed,
+         new_active,rotation_lock)==
+         RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        restarted.next_sequence()==3&&restarted.latest(8001,{7},{10},{20},12).has_value()&&
+        restarted.latest(8002,{7},{10},{20},12).has_value(),
+        "restart recovery replays checkpoint and new active suffix after rotation");
+ }
+ std::error_code rotation_cleanup_error;
+ std::filesystem::remove_all(rotation_root,rotation_cleanup_error);
+ check(!rotation_cleanup_error,"remove coordinated rotation test directory");
+
  // Recovery of a committed rotation must replay the mutable active suffix,
  // not just the immutable empty segment that records the checkpoint boundary.
  const auto active_recovery_root=std::filesystem::temp_directory_path()/
