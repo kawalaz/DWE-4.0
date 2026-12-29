@@ -4135,3 +4135,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This establishes the required reconciliation path after an uncertain commit; callers must stop writes and resolve the durable manifest before resuming. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
 
 - Extended the lost-acknowledgement regression to retry the exact same generation while writes remain quiesced. The idempotent `AlreadyCurrent` result must rebind the live writer, after which a new suffix append is recovered together with the checkpointed history.
+
+
+### Retry a committed journal rotation after live-writer rebind failure (2026-12-29)
+- Added a failure-window regression where the manifest publication succeeds durably but the prepared mutable active file becomes unavailable before the adapter can switch. Rotation must report `CommittedSwitchFailed` while leaving the committed manifest authoritative and the old writer selected.
+- After restoring the prepared active file, retrying the same generation must return `AlreadyCurrent`, rebind the writer, and permit suffix appends. Restart recovery must reconstruct both the checkpointed history and the post-retry suffix. This distinguishes a durable commit from a failed in-memory handoff and verifies idempotent reconciliation.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

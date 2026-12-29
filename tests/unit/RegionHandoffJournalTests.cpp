@@ -79,6 +79,21 @@ struct CommitThenIndeterminateManifestPublisher {
       ? RegionHandoffJournalManifestStoreResult::Indeterminate : result;
  }
 };
+struct CommitThenRemoveActiveManifestPublisher {
+ const FileRegionHandoffJournalManifestStore& store;
+ std::filesystem::path active_path;
+ bool* removed{};
+ RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  const auto result=store.publish(value,lock);
+  if(result==RegionHandoffJournalManifestStoreResult::Durable) {
+   std::error_code error;
+   const bool did_remove=std::filesystem::remove(active_path,error);
+   if(removed) *removed=did_remove&&!error;
+  }
+  return result;
+ }
+};
 struct CommitThenIndeterminateCheckpointPublisher {
  const FileRegionHandoffJournalCheckpointStore& store;
  RegionHandoffJournalCheckpointStoreResult publish(const RegionHandoffJournalCheckpoint& value,
@@ -477,6 +492,76 @@ int main(){
  std::filesystem::remove_all(rotation_ambiguous_root,rotation_ambiguous_cleanup_error);
  check(!rotation_ambiguous_cleanup_error,
        "remove ambiguous committed rotation test directory");
+
+ // A durable manifest commit followed by a failed live-writer rebind must
+ // remain recoverable and retryable without advancing to another generation.
+ const auto rotation_switch_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-switch-retry-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCheckpointStore switch_checkpoints(rotation_switch_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore switch_sealed(rotation_switch_root/"sealed");
+  FileRegionHandoffJournalManifestStore switch_manifests(rotation_switch_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore switch_old(rotation_switch_root/"active-110.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore switch_new(rotation_switch_root/"active-111.dwhl");
+  FileRegionHandoffJournalCoordinationLock switch_lock(rotation_switch_root/"journal.lock");
+  check(switch_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for committed rotation switch-failure recovery");
+  check(switch_old.initialize(110,0,switch_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old segment for committed switch-failure recovery");
+  FileRegionHandoffJournalActiveSegmentAdapter switch_writer(
+   switch_old,110,0,switch_lock);
+  RegionHandoffJournal switch_journal;
+  check(switch_journal.recover(switch_writer),
+        "recover old writer before injected post-commit switch failure");
+  RegionHandoffJournalRecord first_switch_record;
+  first_switch_record.transfer_id=11001;first_switch_record.region={7};
+  first_switch_record.source={10};first_switch_record.target={20};
+  first_switch_record.source_epoch=12;
+  check(switch_journal.append(switch_writer,first_switch_record,&switch_lock),
+        "append record before injected post-commit switch failure");
+  bool active_file_removed=false;
+  const CommitThenRemoveActiveManifestPublisher remove_after_commit{
+   switch_manifests,rotation_switch_root/"active-111.dwhl",&active_file_removed};
+  check(FileRegionHandoffJournalRotation::rotate(
+         switch_journal,switch_writer,switch_new,111,switch_checkpoints,
+         switch_sealed,remove_after_commit,switch_lock)==
+        FileRegionHandoffJournalRotationResult::CommittedSwitchFailed&&
+        active_file_removed,
+        "report committed manifest separately when active writer rebind fails");
+  std::vector<RegionHandoffJournalManifest> switch_candidates;
+  check(switch_manifests.load_candidates(switch_candidates)&&
+        switch_candidates.size()==1&&switch_candidates.front().generation==111,
+        "keep committed generation authoritative after live switch failure");
+  check(switch_new.initialize(111,1,switch_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "recreate prepared active file after injected transient switch failure");
+  check(FileRegionHandoffJournalRotation::rotate(
+         switch_journal,switch_writer,switch_new,111,switch_checkpoints,
+         switch_sealed,switch_manifests,switch_lock)==
+        FileRegionHandoffJournalRotationResult::AlreadyCurrent,
+        "retry committed generation and rebind live writer after switch failure");
+  RegionHandoffJournalRecord second_switch_record;
+  second_switch_record.transfer_id=11002;second_switch_record.region={7};
+  second_switch_record.source={10};second_switch_record.target={20};
+  second_switch_record.source_epoch=12;
+  check(switch_journal.append(switch_writer,second_switch_record,&switch_lock),
+        "append to active segment after committed switch retry");
+  RegionHandoffJournal switch_restart;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         switch_restart,switch_manifests,switch_checkpoints,switch_sealed,
+         switch_new,switch_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        switch_restart.next_sequence()==3&&
+        switch_restart.latest(11001,{7},{10},{20},12).has_value()&&
+        switch_restart.latest(11002,{7},{10},{20},12).has_value(),
+        "restart recovery retains checkpoint history and suffix after switch retry");
+ }
+ std::error_code rotation_switch_cleanup_error;
+ std::filesystem::remove_all(rotation_switch_root,rotation_switch_cleanup_error);
+ check(!rotation_switch_cleanup_error,
+       "remove committed rotation switch-failure test directory");
 
  // Recovery of a committed rotation must replay the mutable active suffix,
  // not just the immutable empty segment that records the checkpoint boundary.
