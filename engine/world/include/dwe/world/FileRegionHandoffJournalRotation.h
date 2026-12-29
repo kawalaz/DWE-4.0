@@ -74,7 +74,7 @@ public:
         if (!active_writer.switch_to(next_active_segment, next_generation,
                                      base_sequence, coordination_lock))
             return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
-        if (published == FileRegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
+        if (published == RegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
             return FileRegionHandoffJournalRotationResult::AlreadyCurrent;
         return FileRegionHandoffJournalRotationResult::Durable;
     }
