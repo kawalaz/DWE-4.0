@@ -377,7 +377,7 @@ int main(){
   check(!retry_manifests.load_candidates(retry_candidates)&&retry_candidates.empty(),
         "failed manifest publication leaves recovery view unchanged");
   check(FileRegionHandoffJournalRotation::rotate(
-         retry_journal,retry_writer,retry_new,91,retry_checkpoints,retry_sealed,
+         retry_journal,retry_writer,retry_new,92,retry_checkpoints,retry_sealed,
          retry_manifests,retry_lock)==FileRegionHandoffJournalRotationResult::Durable,
         "retry rotation under a fresh generation commits accumulated old-segment history");
   RegionHandoffJournalRecord after_retry;
