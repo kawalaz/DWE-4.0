@@ -497,6 +497,8 @@ int main(){
   rejected.transfer_id=11002;rejected.region={7};rejected.source={10};rejected.target={20};rejected.source_epoch=12;
   check(!fence_journal.append(fence_writer,rejected,&fence_lock),
         "reject stale-writer append after indeterminate manifest commit");
+  check(!fence_journal.recover(fence_writer)&&fence_journal.recovery_required(),
+        "reject legacy recovery through stale writer while generation outcome is uncertain");
   RegionHandoffJournal restarted;
   check(FileRegionHandoffJournalGenerationRecovery::recover_active(restarted,fence_manifests,
         fence_checkpoints,fence_sealed,fence_new,fence_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive

@@ -216,6 +216,7 @@ class RegionHandoffJournal {
  std::uint64_t next_{1};
  std::optional<RegionHandoffJournalCheckpoint> checkpoint_base_;
  bool recovery_required_{false};
+ bool generation_recovery_required_{false};
  RegionHandoffJournalRecoveryIssue recovery_issue_{RegionHandoffJournalRecoveryIssue::None};
  std::size_t failed_record_index_{0};
  std::uint64_t failed_sequence_{0};
@@ -279,12 +280,17 @@ public:
       rebuilt[k]=record;
     }
     latest_=std::move(rebuilt);next_=expected;recovery_required_=false;
+    generation_recovery_required_=false;
     recovery_issue_=RegionHandoffJournalRecoveryIssue::None;
     failed_record_index_=0;failed_sequence_=0;
     checkpoint_base_=checkpoint;
     return true;
  }
  bool recover(IRegionHandoffJournalStore& store){
+    // A generation-level ambiguity cannot be resolved by replaying the old
+    // adapter as a legacy sequence-1 journal. Only checkpoint/manifest-backed
+    // recovery may clear this stronger fence.
+    if (generation_recovery_required_) return false;
     checkpoint_base_.reset();
     // Never leave records from an earlier successful recovery visible when a
     // later read or validation fails. A failed recovery exposes no trusted state.
@@ -388,7 +394,10 @@ public:
     return checkpoint;
  }
  std::uint64_t next_sequence()const noexcept{return next_;}
- void require_recovery() noexcept { recovery_required_=true; }
+ void require_recovery() noexcept {
+    recovery_required_=true;
+    generation_recovery_required_=true;
+ }
  bool recovery_required()const noexcept{return recovery_required_;}
  RegionHandoffJournalRecoveryIssue recovery_issue()const noexcept{return recovery_issue_;}
  std::size_t failed_record_index()const noexcept{return failed_record_index_;}

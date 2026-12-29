@@ -4183,3 +4183,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fall back when a committed mutable active file is missing (2026-12-29)
 - Extended active-generation recovery coverage beyond a resolver returning no store: the resolver now returns the correct store object for the active manifest, but its generation-bound mutable file is absent on disk.
 - Recovery must classify the missing file as an unavailable candidate and restore the retained previous manifest's own active segment, including its validated checkpoint/suffix state. This distinguishes a missing file from ambiguous I/O (such as a directory or unreadable path), which must remain fail-closed. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Require manifest-backed recovery after an uncertain rotation (2026-12-29)
+- Split the general recovery fence from the stronger generation-ambiguity fence. After an indeterminate rotation or a post-commit writer handoff failure, legacy `recover(store)` now refuses to replay the currently bound adapter; otherwise an old segment could be mistaken for the authoritative journal and clear the write fence.
+- Successful checkpoint-based recovery clears both fences, and manifest-driven active-generation recovery remains the supported path for resolving the uncertain commit. Added a regression that attempts legacy recovery through the stale pre-rotation writer and verifies the fence remains active before fresh generation recovery.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
