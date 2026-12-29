@@ -1,3 +1,8 @@
+### Serialize generation recovery with journal writers (2026-12-29)
+- Both immutable-generation recovery and mutable active-segment recovery now acquire the coordination lock's process-local transaction gate before checking lock ownership or reading candidate files.
+- The gate remains held until the staged journal is fully validated and replaces the live journal, preventing a same-lock-object append or rotation thread from racing recovery. The OS file lock continues to provide cross-process exclusion.
+- This serializes only operations that use the same coordination-lock object; independent lock objects in one process still rely on the OS lock semantics and must not be treated as sharing the process-local gate. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Serialize journal appends and rotation within one process (2026-12-29)
 - Added a process-local recursive transaction gate to the coordination-lock object. Journal append acquires it before refreshing state and writing; rotation holds it from checkpoint capture through manifest commit, writer rebinding, and journal re-anchoring.
 - OS-level file locking still provides cross-process exclusion. The new gate closes the separate same-process race where two threads share one lock object and both could observe its OS lock as already owned.

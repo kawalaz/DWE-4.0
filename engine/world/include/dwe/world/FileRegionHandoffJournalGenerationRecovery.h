@@ -47,6 +47,9 @@ public:
   const FileRegionHandoffJournalCheckpointStore& checkpoints,
   const FileRegionHandoffJournalLogSegmentStore& segments,
   const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+  // Serialize recovery with append and rotation in this process. Keep the
+  // gate through candidate validation and the final journal state replacement.
+  auto local_transaction=coordination_lock.acquire_local_transaction();
   if(!coordination_lock.owns_lock())
    return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
   std::vector<RegionHandoffJournalManifest> candidates;
