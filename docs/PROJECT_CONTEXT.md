@@ -1,3 +1,8 @@
+### Verify generation recovery waits for local journal transactions (2026-12-29)
+- Extended the active-generation recovery regression to run recovery on a worker thread while the main thread holds the same coordination lock's local transaction guard.
+- The test verifies recovery cannot finish until the guard is released, then confirms it recovers the checkpoint plus mutable active suffix. This directly tests the recovery-side serialization added in the preceding commit.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Serialize generation recovery with journal writers (2026-12-29)
 - Both immutable-generation recovery and mutable active-segment recovery now acquire the coordination lock's process-local transaction gate before checking lock ownership or reading candidate files.
 - The gate remains held until the staged journal is fully validated and replaces the live journal, preventing a same-lock-object append or rotation thread from racing recovery. The OS file lock continues to provide cross-process exclusion.

@@ -654,10 +654,24 @@ int main(){
   check(live_journal.append(active_writer,active_record,&active_recovery_lock),
         "append a post-commit record to the mutable active suffix");
   RegionHandoffJournal recovered_active_journal;
-  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
-         recovered_active_journal,active_manifests,active_cps,active_sealed,
-         active_live,active_recovery_lock)==
-        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+  std::atomic<bool> recovery_started{false};
+  std::atomic<bool> recovery_finished{false};
+  auto recovery_result=RegionHandoffJournalGenerationRecoveryResult::Indeterminate;
+  auto held_recovery_transaction=active_recovery_lock.acquire_local_transaction();
+  std::thread recovery_worker([&] {
+   recovery_started.store(true,std::memory_order_release);
+   recovery_result=FileRegionHandoffJournalGenerationRecovery::recover_active(
+    recovered_active_journal,active_manifests,active_cps,active_sealed,
+    active_live,active_recovery_lock);
+   recovery_finished.store(true,std::memory_order_release);
+  });
+  while(!recovery_started.load(std::memory_order_acquire))std::this_thread::yield();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  const bool recovery_waited=!recovery_finished.load(std::memory_order_acquire);
+  held_recovery_transaction.unlock();
+  recovery_worker.join();
+  check(recovery_waited,"generation recovery waits for an in-flight local journal transaction");
+  check(recovery_result==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
         recovered_active_journal.next_sequence()==2&&
         recovered_active_journal.latest(5201,{7},{10},{20},12).has_value(),
         "recover the post-checkpoint mutable suffix after restart");
