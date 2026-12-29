@@ -103,6 +103,9 @@ public:
   const FileRegionHandoffJournalLogSegmentStore& sealed_segments,
   ActiveSegmentResolver&& active_segment_for_generation,
   const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+  // Keep the process-local gate for the entire active-suffix validation and
+  // journal replacement, not merely for the initial lock-ownership check.
+  auto local_transaction=coordination_lock.acquire_local_transaction();
   if(!coordination_lock.owns_lock())
    return RegionHandoffJournalGenerationRecoveryResult::LockNotHeld;
   std::vector<RegionHandoffJournalManifest> candidates;

@@ -4163,3 +4163,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a failure-window regression where the manifest publication succeeds durably but the prepared mutable active file becomes unavailable before the adapter can switch. Rotation must report `CommittedSwitchFailed` while leaving the committed manifest authoritative and the old writer selected.
 - After restoring the prepared active file, retrying the same generation must return `AlreadyCurrent`, rebind the writer, and permit suffix appends. Restart recovery must reconstruct both the checkpointed history and the post-retry suffix. This distinguishes a durable commit from a failed in-memory handoff and verifies idempotent reconciliation. The regression also releases the original coordination lock and reconstructs fresh store objects before recovery, checking that the committed state is sufficient without the prior process's in-memory objects.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Hold the local transaction gate throughout active-generation recovery (2026-12-29)
+- Extended the active mutable-suffix recovery entry point to acquire the coordination lock's process-local transaction guard before checking lock ownership and retain it through manifest candidate validation, checkpoint/segment reads, suffix replay, and live journal replacement.
+- This closes the race where an append or rotation sharing the same lock object could begin after the ownership check but while active recovery was still staging/replacing journal state. The guard complements, rather than replaces, the cross-process OS lock. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
