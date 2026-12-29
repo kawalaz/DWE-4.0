@@ -4133,3 +4133,5 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a rotation regression in which manifest publication durably commits the new generation but the publisher reports an indeterminate outcome, modeling a lost acknowledgement after the commit point.
 - The live writer remains on the old segment and is not used for further appends after the ambiguous result. The test verifies the committed manifest references the new generation and that restart recovery opens its prepared active file and restores the checkpointed record.
 - This establishes the required reconciliation path after an uncertain commit; callers must stop writes and resolve the durable manifest before resuming. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
+- Extended the lost-acknowledgement regression to retry the exact same generation while writes remain quiesced. The idempotent `AlreadyCurrent` result must rebind the live writer, after which a new suffix append is recovered together with the checkpointed history.

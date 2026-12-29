@@ -452,6 +452,26 @@ int main(){
         recovered_after_ambiguity.next_sequence()==2&&
         recovered_after_ambiguity.latest(10001,{7},{10},{20},12).has_value(),
         "restart recovery follows durably committed manifest after lost rotation acknowledgement");
+  check(FileRegionHandoffJournalRotation::rotate(
+         ambiguous_journal,ambiguous_writer,ambiguous_new,101,
+         ambiguous_checkpoints,ambiguous_sealed,ambiguous_manifests,ambiguous_lock)==
+        FileRegionHandoffJournalRotationResult::AlreadyCurrent,
+        "retry same generation reconciles lost commit acknowledgement and switches live writer");
+  RegionHandoffJournalRecord after_reconcile;
+  after_reconcile.transfer_id=10002;after_reconcile.region={7};
+  after_reconcile.source={10};after_reconcile.target={20};
+  after_reconcile.source_epoch=12;
+  check(ambiguous_journal.append(ambiguous_writer,after_reconcile,&ambiguous_lock),
+        "append succeeds after same-generation ambiguous rotation reconciliation");
+  RegionHandoffJournal reconciled_restart;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         reconciled_restart,ambiguous_manifests,ambiguous_checkpoints,
+         ambiguous_sealed,ambiguous_new,ambiguous_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        reconciled_restart.next_sequence()==3&&
+        reconciled_restart.latest(10001,{7},{10},{20},12).has_value()&&
+        reconciled_restart.latest(10002,{7},{10},{20},12).has_value(),
+        "restart recovery preserves suffix appended after ambiguous rotation reconciliation");
  }
  std::error_code rotation_ambiguous_cleanup_error;
  std::filesystem::remove_all(rotation_ambiguous_root,rotation_ambiguous_cleanup_error);
