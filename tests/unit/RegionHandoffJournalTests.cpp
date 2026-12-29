@@ -548,15 +548,30 @@ int main(){
   second_switch_record.source_epoch=12;
   check(switch_journal.append(switch_writer,second_switch_record,&switch_lock),
         "append to active segment after committed switch retry");
+  // Drop the original process lock and construct fresh store objects before
+  // recovery, so the test does not rely on the pre-crash writer's in-memory state.
+  switch_lock.unlock();
+  FileRegionHandoffJournalCoordinationLock restarted_lock(
+   rotation_switch_root/"journal.lock");
+  check(restarted_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "reacquire journal lock from a fresh process context");
+  FileRegionHandoffJournalCheckpointStore restarted_checkpoints(
+   rotation_switch_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore restarted_sealed(
+   rotation_switch_root/"sealed");
+  FileRegionHandoffJournalManifestStore restarted_manifests(
+   rotation_switch_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore restarted_active(
+   rotation_switch_root/"active-111.dwhl");
   RegionHandoffJournal switch_restart;
   check(FileRegionHandoffJournalGenerationRecovery::recover_active(
-         switch_restart,switch_manifests,switch_checkpoints,switch_sealed,
-         switch_new,switch_lock)==
+         switch_restart,restarted_manifests,restarted_checkpoints,restarted_sealed,
+         restarted_active,restarted_lock)==
         RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
         switch_restart.next_sequence()==3&&
         switch_restart.latest(11001,{7},{10},{20},12).has_value()&&
         switch_restart.latest(11002,{7},{10},{20},12).has_value(),
-        "restart recovery retains checkpoint history and suffix after switch retry");
+        "fresh-process recovery retains checkpoint history and suffix after switch retry");
  }
  std::error_code rotation_switch_cleanup_error;
  std::filesystem::remove_all(rotation_switch_root,rotation_switch_cleanup_error);
