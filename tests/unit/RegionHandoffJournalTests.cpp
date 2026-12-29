@@ -71,6 +71,20 @@ struct FailingManifestPublisher {
          (fail?RegionHandoffJournalManifestStoreResult::IoError:store.publish(value,lock));
  }
 };
+
+struct BlockingManifestPublisher {
+ const FileRegionHandoffJournalManifestStore& store;
+ std::atomic<bool>& entered;
+ std::atomic<bool>& release;
+ RegionHandoffJournalManifestStoreResult publish(
+  const RegionHandoffJournalManifest& value,
+  const FileRegionHandoffJournalCoordinationLock& lock) const {
+  entered.store(true,std::memory_order_release);
+  while(!release.load(std::memory_order_acquire)) std::this_thread::yield();
+  return store.publish(value,lock);
+ }
+};
+
 struct CommitThenIndeterminateManifestPublisher {
  const FileRegionHandoffJournalManifestStore& store;
  RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
@@ -4475,6 +4489,84 @@ int main(){
  std::error_code generation_cleanup_error;
  std::filesystem::remove_all(generation_root,generation_cleanup_error);
  check(!generation_cleanup_error,"remove generation recovery test directory");
+
+
+ // An append racing the manifest commit must wait for rotation and land only
+ // in the newly committed mutable segment.
+ const auto rotation_append_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-rotation-append-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock append_lock(rotation_append_root/"journal.lock");
+  check(append_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for append-versus-rotation serialization");
+  FileRegionHandoffJournalCheckpointStore append_checkpoints(rotation_append_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore append_sealed(rotation_append_root/"sealed");
+  FileRegionHandoffJournalManifestStore append_manifests(rotation_append_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore append_old(rotation_append_root/"active-100.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore append_new(rotation_append_root/"active-101.dwhl");
+  check(append_old.initialize(100,0,append_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old segment for append-versus-rotation test");
+  FileRegionHandoffJournalActiveSegmentAdapter append_writer(append_old,100,0,append_lock);
+  RegionHandoffJournal append_journal;
+  check(append_journal.recover(append_writer),"recover old segment before racing append");
+  RegionHandoffJournalRecord first;
+  first.transfer_id=10001;first.region={7};first.source={10};
+  first.target={20};first.source_epoch=12;
+  check(append_journal.append(append_writer,first,&append_lock),
+        "append initial record before racing rotation");
+
+  std::atomic<bool> manifest_entered{false},allow_manifest_commit{false};
+  BlockingManifestPublisher blocking_manifests{append_manifests,manifest_entered,allow_manifest_commit};
+  FileRegionHandoffJournalRotationResult rotate_result=
+      FileRegionHandoffJournalRotationResult::InvalidRequest;
+  std::thread rotate_thread([&] {
+   rotate_result=FileRegionHandoffJournalRotation::rotate(
+    append_journal,append_writer,append_new,101,append_checkpoints,append_sealed,
+    blocking_manifests,append_lock);
+  });
+  while(!manifest_entered.load(std::memory_order_acquire)) std::this_thread::yield();
+
+  std::atomic<bool> append_started{false},append_finished{false},append_succeeded{false};
+  RegionHandoffJournalRecord concurrent_record;
+  concurrent_record.transfer_id=10002;concurrent_record.region={7};
+  concurrent_record.source={10};concurrent_record.target={20};concurrent_record.source_epoch=12;
+  std::thread append_thread([&] {
+   append_started.store(true,std::memory_order_release);
+   append_succeeded.store(append_journal.append(append_writer,concurrent_record,&append_lock),
+                          std::memory_order_release);
+   append_finished.store(true,std::memory_order_release);
+  });
+  while(!append_started.load(std::memory_order_acquire)) std::this_thread::yield();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  check(!append_finished.load(std::memory_order_acquire),
+        "concurrent append waits while rotation owns the local transaction");
+  allow_manifest_commit.store(true,std::memory_order_release);
+  rotate_thread.join();
+  append_thread.join();
+  check(rotate_result==FileRegionHandoffJournalRotationResult::Durable&&
+        append_succeeded.load(std::memory_order_acquire),
+        "racing append completes after the generation switch");
+  RegionHandoffJournalLogSegment old_image,new_image;
+  check(append_old.load(100,0,old_image,append_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&old_image.records.size()==1&&
+        append_new.load(101,1,new_image,append_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&new_image.records.size()==1&&
+        new_image.records.front().transfer_id==10002,
+        "append racing rotation is written only to the committed new segment");
+  RegionHandoffJournal restarted;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+   restarted,append_manifests,append_checkpoints,append_sealed,append_new,append_lock)==
+   RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+   restarted.next_sequence()==3&&
+   restarted.latest(10001,{7},{10},{20},12).has_value()&&
+   restarted.latest(10002,{7},{10},{20},12).has_value(),
+   "restart recovery retains both pre-rotation and racing append records");
+ }
+ std::error_code rotation_append_cleanup_error;
+ std::filesystem::remove_all(rotation_append_root,rotation_append_cleanup_error);
+ check(!rotation_append_cleanup_error,"remove append-versus-rotation test directory");
 
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;

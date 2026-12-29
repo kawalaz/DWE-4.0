@@ -1,3 +1,8 @@
+### Verify append waits across the journal generation commit (2026-12-29)
+- Added a deterministic manifest-publication barrier to the rotation regression. A concurrent append is started while rotation is paused immediately before manifest publication completes; it must remain blocked behind the same process-local transaction gate.
+- After releasing the manifest commit, rotation must switch and re-anchor the live writer before the waiting append proceeds. The test verifies the racing record exists only in the new mutable segment and survives fresh active-generation recovery alongside the checkpointed history.
+- This tests the real append-versus-rotation ordering rather than only testing that rotation waits for an externally held mutex. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify generation recovery waits for local journal transactions (2026-12-29)
 - Extended the active-generation recovery regression to run recovery on a worker thread while the main thread holds the same coordination lock's local transaction guard.
 - The test verifies recovery cannot finish until the guard is released, then confirms it recovers the checkpoint plus mutable active suffix. This directly tests the recovery-side serialization added in the preceding commit.
