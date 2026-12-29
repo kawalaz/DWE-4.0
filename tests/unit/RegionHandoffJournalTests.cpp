@@ -12,6 +12,7 @@
 #include "dwe/world/FileStorePathSafety.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
+#include "dwe/world/FileRegionHandoffJournalRotation.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
