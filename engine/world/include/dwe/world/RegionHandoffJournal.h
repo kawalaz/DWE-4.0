@@ -398,6 +398,11 @@ public:
     recovery_required_=true;
     generation_recovery_required_=true;
  }
+ bool generation_recovery_required()const noexcept{return generation_recovery_required_;}
+ std::optional<std::uint64_t> checkpoint_base_sequence()const noexcept {
+    if (!checkpoint_base_) return std::nullopt;
+    return checkpoint_base_->last_global_sequence;
+ }
  bool recovery_required()const noexcept{return recovery_required_;}
  RegionHandoffJournalRecoveryIssue recovery_issue()const noexcept{return recovery_issue_;}
  std::size_t failed_record_index()const noexcept{return failed_record_index_;}

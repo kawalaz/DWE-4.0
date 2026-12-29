@@ -2,6 +2,7 @@
 
 #include "dwe/world/FileRegionHandoffJournalActiveSegmentAdapter.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 
 namespace dwe::world {
 
@@ -34,6 +35,28 @@ public:
             return FileRegionHandoffJournalRotationResult::LockNotHeld;
         if (!next_generation)
             return FileRegionHandoffJournalRotationResult::InvalidRequest;
+
+        // A previous attempt may have committed the manifest but lost its
+        // acknowledgement, or failed while rebinding the live writer. Reconcile
+        // only through the manifest-authenticated active generation; never
+        // replay the stale pre-rotation adapter as a legacy journal.
+        if (journal.generation_recovery_required()) {
+            const auto recovered = FileRegionHandoffJournalGenerationRecovery::recover_active(
+                journal, manifests, checkpoints, sealed_segments, next_active_segment,
+                coordination_lock);
+            if (recovered != RegionHandoffJournalGenerationRecoveryResult::RecoveredActive)
+                return recovered == RegionHandoffJournalGenerationRecoveryResult::LockNotHeld
+                    ? FileRegionHandoffJournalRotationResult::LockNotHeld
+                    : FileRegionHandoffJournalRotationResult::Indeterminate;
+            const auto base_sequence = journal.checkpoint_base_sequence();
+            if (!base_sequence ||
+                !active_writer.switch_to(next_active_segment, next_generation,
+                                         *base_sequence, coordination_lock)) {
+                journal.require_recovery();
+                return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
+            }
+            return FileRegionHandoffJournalRotationResult::AlreadyCurrent;
+        }
 
         auto checkpoint = journal.create_checkpoint(next_generation, active_writer,
                                                      coordination_lock);

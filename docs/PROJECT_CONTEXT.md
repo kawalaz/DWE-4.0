@@ -4189,3 +4189,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Split the general recovery fence from the stronger generation-ambiguity fence. After an indeterminate rotation or a post-commit writer handoff failure, legacy `recover(store)` now refuses to replay the currently bound adapter; otherwise an old segment could be mistaken for the authoritative journal and clear the write fence.
 - Successful checkpoint-based recovery clears both fences, and manifest-driven active-generation recovery remains the supported path for resolving the uncertain commit. Added a regression that attempts legacy recovery through the stale pre-rotation writer and verifies the fence remains active before fresh generation recovery.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Reconcile uncertain rotation through the committed manifest (2026-12-29)
+- Retrying a rotation after an indeterminate manifest acknowledgement or failed active-writer switch now performs manifest-backed active-generation recovery before attempting any checkpoint capture. The retry verifies the active candidate, obtains its checkpoint base, and rebinds the mutable writer to that committed generation; it does not read the stale pre-rotation adapter.
+- This preserves the stronger recovery fence while allowing idempotent same-generation reconciliation. Existing retry regressions cover lost manifest acknowledgement, post-commit writer-switch failure, append after reconciliation, and fresh-process suffix recovery.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
