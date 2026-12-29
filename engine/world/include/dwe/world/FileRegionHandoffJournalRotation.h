@@ -41,9 +41,44 @@ public:
         // only through the manifest-authenticated active generation; never
         // replay the stale pre-rotation adapter as a legacy journal.
         if (journal.generation_recovery_required()) {
+            // Rotation accepts publisher decorators (fault injectors and
+            // synchronization barriers) as well as the concrete manifest
+            // store. Resolve the underlying durable store without requiring
+            // every publisher wrapper to duplicate the recovery API.
+            const FileRegionHandoffJournalManifestStore* recovery_manifests = nullptr;
+            if constexpr (requires(const ManifestStore& candidate,
+                                   std::vector<RegionHandoffJournalManifest>& out,
+                                   std::size_t* active_count) {
+                              candidate.load_candidates_result(out, active_count);
+                          }) {
+                recovery_manifests = &manifests;
+            } else if constexpr (requires(const ManifestStore& candidate,
+                                          std::vector<RegionHandoffJournalManifest>& out,
+                                          std::size_t* active_count) {
+                                     candidate.store.load_candidates_result(out, active_count);
+                                 }) {
+                recovery_manifests = &manifests.store;
+            } else {
+                // A publisher-only implementation cannot authenticate the
+                // committed generation. Keep the journal fenced rather than
+                // guessing that the requested generation is active.
+                return FileRegionHandoffJournalRotationResult::Indeterminate;
+            }
+
+            // Do not bind the writer to a caller-supplied generation unless
+            // the active manifest itself names that exact generation.
+            std::vector<RegionHandoffJournalManifest> candidates;
+            std::size_t active_candidate_count = 0;
+            const auto manifest_result = recovery_manifests->load_candidates_result(
+                candidates, &active_candidate_count);
+            if (manifest_result != FileRegionHandoffJournalLoadResult::Loaded ||
+                active_candidate_count == 0 || candidates.empty() ||
+                candidates.front().generation != next_generation)
+                return FileRegionHandoffJournalRotationResult::Indeterminate;
+
             const auto recovered = FileRegionHandoffJournalGenerationRecovery::recover_active(
-                journal, manifests, checkpoints, sealed_segments, next_active_segment,
-                coordination_lock);
+                journal, *recovery_manifests, checkpoints, sealed_segments,
+                next_active_segment, coordination_lock);
             if (recovered != RegionHandoffJournalGenerationRecoveryResult::RecoveredActive)
                 return recovered == RegionHandoffJournalGenerationRecoveryResult::LockNotHeld
                     ? FileRegionHandoffJournalRotationResult::LockNotHeld

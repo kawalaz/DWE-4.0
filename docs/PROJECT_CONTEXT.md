@@ -1,3 +1,8 @@
+### Preserve manifest-publisher decorators during uncertain rotation recovery (2026-12-29)
+- Rotation retry now resolves the underlying durable manifest store from either the concrete store or a publisher decorator exposing its backing `store`. Publisher-only implementations without a readable manifest store fail closed and keep the journal fenced.
+- Before active-segment recovery or writer rebinding, retry verifies that the active manifest candidate names exactly the requested generation. This prevents a retry for a different generation from binding the writer to a stale or unrelated active file.
+- CI for the preceding commit exposed this template-instantiation error on Linux and Windows. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Fence journal appends after an indeterminate rotation (2026-12-29)
 - Rotation now marks the in-memory journal as requiring explicit recovery when manifest publication is indeterminate or when the committed writer switch/re-anchor fails. `append()` checks this fence before refreshing from its currently bound store, preventing a stale old-segment adapter from clearing the fence and writing after the manifest may already reference a new generation.
 - Added a regression where the manifest is durably committed but its acknowledgement is lost. The original journal must reject a subsequent append; fresh active-generation recovery must select the committed generation and retain only the pre-rotation record.
