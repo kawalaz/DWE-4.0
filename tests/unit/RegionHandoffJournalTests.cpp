@@ -336,6 +336,68 @@ int main(){
  std::filesystem::remove_all(rotation_root,rotation_cleanup_error);
  check(!rotation_cleanup_error,"remove coordinated rotation test directory");
 
+ // A pre-commit manifest failure must leave the old writer usable. Retrying
+ // the same rotation must reuse the durable checkpoint/segment artifacts and
+ // include every record appended before the retry in the new checkpoint.
+ const auto rotation_retry_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-rotation-retry-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock retry_lock(rotation_retry_root/"journal.lock");
+  check(retry_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for retryable coordinated rotation");
+  FileRegionHandoffJournalCheckpointStore retry_checkpoints(rotation_retry_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore retry_sealed(rotation_retry_root/"sealed");
+  FileRegionHandoffJournalManifestStore retry_manifests(rotation_retry_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore retry_old(rotation_retry_root/"active-90.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore retry_new(rotation_retry_root/"active-91.dwhl");
+  check(retry_old.initialize(90,0,retry_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old active file for retryable rotation");
+  FileRegionHandoffJournalActiveSegmentAdapter retry_writer(retry_old,90,0,retry_lock);
+  RegionHandoffJournal retry_journal;
+  check(retry_journal.recover(retry_writer),"recover old writer before retryable rotation");
+  RegionHandoffJournalRecord before_failure;
+  before_failure.transfer_id=9001;before_failure.region={7};before_failure.source={10};
+  before_failure.target={20};before_failure.source_epoch=12;
+  check(retry_journal.append(retry_writer,before_failure,&retry_lock),
+        "append initial record before injected rotation failure");
+  FailingManifestPublisher fail_rotation_manifest{retry_manifests,true};
+  check(FileRegionHandoffJournalRotation::rotate(
+         retry_journal,retry_writer,retry_new,91,retry_checkpoints,retry_sealed,
+         fail_rotation_manifest,retry_lock)==FileRegionHandoffJournalRotationResult::PublishFailed,
+        "report pre-commit manifest failure without switching active writer");
+  RegionHandoffJournalRecord during_failure;
+  during_failure.transfer_id=9002;during_failure.region={7};during_failure.source={10};
+  during_failure.target={20};during_failure.source_epoch=12;
+  check(retry_journal.append(retry_writer,during_failure,&retry_lock),
+        "continue appending to old active segment after pre-commit failure");
+  std::vector<RegionHandoffJournalManifest> retry_candidates;
+  check(!retry_manifests.load_candidates(retry_candidates)&&retry_candidates.empty(),
+        "failed manifest publication leaves recovery view unchanged");
+  check(FileRegionHandoffJournalRotation::rotate(
+         retry_journal,retry_writer,retry_new,91,retry_checkpoints,retry_sealed,
+         retry_manifests,retry_lock)==FileRegionHandoffJournalRotationResult::Durable,
+        "retry rotation after manifest failure commits accumulated old-segment history");
+  RegionHandoffJournalRecord after_retry;
+  after_retry.transfer_id=9003;after_retry.region={7};after_retry.source={10};
+  after_retry.target={20};after_retry.source_epoch=12;
+  check(retry_journal.append(retry_writer,after_retry,&retry_lock),
+        "append to new active segment after successful retry");
+  RegionHandoffJournal recovered_retry;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         recovered_retry,retry_manifests,retry_checkpoints,retry_sealed,
+         retry_new,retry_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_retry.next_sequence()==4&&
+        recovered_retry.latest(9001,{7},{10},{20},12).has_value()&&
+        recovered_retry.latest(9002,{7},{10},{20},12).has_value()&&
+        recovered_retry.latest(9003,{7},{10},{20},12).has_value(),
+        "restart recovery preserves records across failed rotation, retry, and new suffix");
+ }
+ std::error_code rotation_retry_cleanup_error;
+ std::filesystem::remove_all(rotation_retry_root,rotation_retry_cleanup_error);
+ check(!rotation_retry_cleanup_error,"remove retryable rotation test directory");
+
  // Recovery of a committed rotation must replay the mutable active suffix,
  // not just the immutable empty segment that records the checkpoint boundary.
  const auto active_recovery_root=std::filesystem::temp_directory_path()/
