@@ -336,9 +336,9 @@ int main(){
  std::filesystem::remove_all(rotation_root,rotation_cleanup_error);
  check(!rotation_cleanup_error,"remove coordinated rotation test directory");
 
- // A pre-commit manifest failure must leave the old writer usable. Retrying
- // the same rotation must reuse the durable checkpoint/segment artifacts and
- // include every record appended before the retry in the new checkpoint.
+ // A pre-commit manifest failure leaves immutable generation-91 artifacts
+ // orphaned. The old writer remains usable; retrying with generation 92 must
+ // capture every record appended after the failed attempt without rewriting 91.
  const auto rotation_retry_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-rotation-retry-"+std::to_string(
    std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -350,7 +350,8 @@ int main(){
   FileRegionHandoffJournalLogSegmentStore retry_sealed(rotation_retry_root/"sealed");
   FileRegionHandoffJournalManifestStore retry_manifests(rotation_retry_root/"manifests");
   FileRegionHandoffJournalActiveSegmentStore retry_old(rotation_retry_root/"active-90.dwhl");
-  FileRegionHandoffJournalActiveSegmentStore retry_new(rotation_retry_root/"active-91.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore retry_failed_new(rotation_retry_root/"active-91.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore retry_new(rotation_retry_root/"active-92.dwhl");
   check(retry_old.initialize(90,0,retry_lock)==
         FileRegionHandoffJournalActiveSegmentResult::Durable,
         "initialize old active file for retryable rotation");
@@ -364,7 +365,7 @@ int main(){
         "append initial record before injected rotation failure");
   FailingManifestPublisher fail_rotation_manifest{retry_manifests,true};
   check(FileRegionHandoffJournalRotation::rotate(
-         retry_journal,retry_writer,retry_new,91,retry_checkpoints,retry_sealed,
+         retry_journal,retry_writer,retry_failed_new,91,retry_checkpoints,retry_sealed,
          fail_rotation_manifest,retry_lock)==FileRegionHandoffJournalRotationResult::PublishFailed,
         "report pre-commit manifest failure without switching active writer");
   RegionHandoffJournalRecord during_failure;
@@ -378,12 +379,12 @@ int main(){
   check(FileRegionHandoffJournalRotation::rotate(
          retry_journal,retry_writer,retry_new,91,retry_checkpoints,retry_sealed,
          retry_manifests,retry_lock)==FileRegionHandoffJournalRotationResult::Durable,
-        "retry rotation after manifest failure commits accumulated old-segment history");
+        "retry rotation under a fresh generation commits accumulated old-segment history");
   RegionHandoffJournalRecord after_retry;
   after_retry.transfer_id=9003;after_retry.region={7};after_retry.source={10};
   after_retry.target={20};after_retry.source_epoch=12;
   check(retry_journal.append(retry_writer,after_retry,&retry_lock),
-        "append to new active segment after successful retry");
+        "append to fresh active segment after successful retry");
   RegionHandoffJournal recovered_retry;
   check(FileRegionHandoffJournalGenerationRecovery::recover_active(
          recovered_retry,retry_manifests,retry_checkpoints,retry_sealed,
@@ -392,7 +393,7 @@ int main(){
         recovered_retry.latest(9001,{7},{10},{20},12).has_value()&&
         recovered_retry.latest(9002,{7},{10},{20},12).has_value()&&
         recovered_retry.latest(9003,{7},{10},{20},12).has_value(),
-        "restart recovery preserves records across failed rotation, retry, and new suffix");
+        "restart recovery preserves records across failed generation, retry, and new suffix");
  }
  std::error_code rotation_retry_cleanup_error;
  std::filesystem::remove_all(rotation_retry_root,rotation_retry_cleanup_error);
