@@ -1,3 +1,8 @@
+### Fence journal appends after an indeterminate rotation (2026-12-29)
+- Rotation now marks the in-memory journal as requiring explicit recovery when manifest publication is indeterminate or when the committed writer switch/re-anchor fails. `append()` checks this fence before refreshing from its currently bound store, preventing a stale old-segment adapter from clearing the fence and writing after the manifest may already reference a new generation.
+- Added a regression where the manifest is durably committed but its acknowledgement is lost. The original journal must reject a subsequent append; fresh active-generation recovery must select the committed generation and retain only the pre-rotation record.
+- Explicit recovery clears the fence. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Verify append waits across the journal generation commit (2026-12-29)
 - Added a deterministic manifest-publication barrier to the rotation regression. A concurrent append is started while rotation is paused immediately before manifest publication completes; it must remain blocked behind the same process-local transaction gate.
 - After releasing the manifest commit, rotation must switch and re-anchor the live writer before the waiting append proceeds. The test verifies the racing record exists only in the new mutable segment and survives fresh active-generation recovery alongside the checkpointed history.

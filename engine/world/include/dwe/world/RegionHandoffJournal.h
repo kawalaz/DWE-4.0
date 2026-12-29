@@ -328,13 +328,15 @@ public:
     // the one that last appended. Rebuild from durable storage while the lock
     // is held so this instance never appends using a stale global sequence or
     // stale transfer-identity map.
+    // An indeterminate append/rotation requires explicit recovery. Do not clear
+    // this fence by replaying a possibly stale writer before checking it.
+    if(recovery_required_)return false;
     if(coordination_lock && coordination_lock->owns_lock()) {
       if (checkpoint_base_) {
         const auto base = *checkpoint_base_;
         if (!recover_from_checkpoint(base,store)) return false;
       } else if (!recover(store)) return false;
     }
-    if(recovery_required_)return false;
     if(next_==std::numeric_limits<std::uint64_t>::max())return false;
     r.sequence=next_;if(!region_handoff_journal_detail::valid(r))return false;
     const auto k=region_handoff_journal_detail::key(r);
@@ -386,6 +388,7 @@ public:
     return checkpoint;
  }
  std::uint64_t next_sequence()const noexcept{return next_;}
+ void require_recovery() noexcept { recovery_required_=true; }
  bool recovery_required()const noexcept{return recovery_required_;}
  RegionHandoffJournalRecoveryIssue recovery_issue()const noexcept{return recovery_issue_;}
  std::size_t failed_record_index()const noexcept{return failed_record_index_;}

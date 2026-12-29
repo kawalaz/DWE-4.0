@@ -63,8 +63,10 @@ public:
             *checkpoint, empty_boundary, next_generation, checkpoints, sealed_segments,
             manifests, coordination_lock);
 
-        if (published == RegionHandoffJournalGenerationPublishResult::Indeterminate)
+        if (published == RegionHandoffJournalGenerationPublishResult::Indeterminate) {
+            journal.require_recovery();
             return FileRegionHandoffJournalRotationResult::Indeterminate;
+        }
         if (published == RegionHandoffJournalGenerationPublishResult::ManifestFailed ||
             published == RegionHandoffJournalGenerationPublishResult::CheckpointFailed ||
             published == RegionHandoffJournalGenerationPublishResult::LogSegmentFailed)
@@ -76,15 +78,19 @@ public:
         // Manifest is now the durable commit point. Only now may live appends
         // move to the new generation-bound file.
         if (!active_writer.switch_to(next_active_segment, next_generation,
-                                     base_sequence, coordination_lock))
+                                     base_sequence, coordination_lock)) {
+            journal.require_recovery();
             return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
+        }
 
         // The journal's next append refreshes its state from the active writer.
         // Re-anchor that refresh at the committed checkpoint; otherwise it
         // would parse the new suffix as a legacy sequence-1 journal and reject
         // the first post-rotation append whenever base_sequence is nonzero.
-        if (!journal.recover_from_checkpoint(*checkpoint, active_writer))
+        if (!journal.recover_from_checkpoint(*checkpoint, active_writer)) {
+            journal.require_recovery();
             return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
+        }
 
         if (published == RegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
             return FileRegionHandoffJournalRotationResult::AlreadyCurrent;

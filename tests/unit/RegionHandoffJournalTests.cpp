@@ -468,6 +468,46 @@ int main(){
  std::filesystem::remove_all(rotation_retry_root,rotation_retry_cleanup_error);
  check(!rotation_retry_cleanup_error,"remove retryable rotation test directory");
 
+ // An indeterminate manifest commit fences the old writer until explicit recovery.
+ const auto rotation_fence_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-rotation-fence-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock fence_lock(rotation_fence_root/"journal.lock");
+  check(fence_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for indeterminate rotation append fence");
+  FileRegionHandoffJournalCheckpointStore fence_checkpoints(rotation_fence_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore fence_sealed(rotation_fence_root/"sealed");
+  FileRegionHandoffJournalManifestStore fence_manifests(rotation_fence_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore fence_old(rotation_fence_root/"active-110.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore fence_new(rotation_fence_root/"active-111.dwhl");
+  check(fence_old.initialize(110,0,fence_lock)==FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old segment for indeterminate rotation fence");
+  FileRegionHandoffJournalActiveSegmentAdapter fence_writer(fence_old,110,0,fence_lock);
+  RegionHandoffJournal fence_journal;
+  check(fence_journal.recover(fence_writer),"recover old segment before indeterminate rotation");
+  RegionHandoffJournalRecord first;
+  first.transfer_id=11001;first.region={7};first.source={10};first.target={20};first.source_epoch=12;
+  check(fence_journal.append(fence_writer,first,&fence_lock),"append before indeterminate rotation");
+  CommitThenIndeterminateManifestPublisher uncertain{fence_manifests};
+  check(FileRegionHandoffJournalRotation::rotate(fence_journal,fence_writer,fence_new,111,
+        fence_checkpoints,fence_sealed,uncertain,fence_lock)==FileRegionHandoffJournalRotationResult::Indeterminate
+        &&fence_journal.recovery_required(),"fence journal after lost manifest acknowledgement");
+  RegionHandoffJournalRecord rejected;
+  rejected.transfer_id=11002;rejected.region={7};rejected.source={10};rejected.target={20};rejected.source_epoch=12;
+  check(!fence_journal.append(fence_writer,rejected,&fence_lock),
+        "reject stale-writer append after indeterminate manifest commit");
+  RegionHandoffJournal restarted;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(restarted,fence_manifests,
+        fence_checkpoints,fence_sealed,fence_new,fence_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive
+        &&restarted.next_sequence()==2&&restarted.latest(11001,{7},{10},{20},12).has_value()
+        &&!restarted.latest(11002,{7},{10},{20},12).has_value(),
+        "fresh recovery selects committed generation without stale-writer append");
+ }
+ std::error_code rotation_fence_cleanup_error;
+ std::filesystem::remove_all(rotation_fence_root,rotation_fence_cleanup_error);
+ check(!rotation_fence_cleanup_error,"remove indeterminate rotation fence test directory");
+
  // A manifest commit can succeed durably while its acknowledgement is lost.
  // Rotation must report Indeterminate without switching the live writer; a
  // restarted process must nevertheless recover the committed new generation.
