@@ -74,6 +74,14 @@ public:
         if (!active_writer.switch_to(next_active_segment, next_generation,
                                      base_sequence, coordination_lock))
             return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
+
+        // The journal's next append refreshes its state from the active writer.
+        // Re-anchor that refresh at the committed checkpoint; otherwise it
+        // would parse the new suffix as a legacy sequence-1 journal and reject
+        // the first post-rotation append whenever base_sequence is nonzero.
+        if (!journal.recover_from_checkpoint(*checkpoint, active_writer))
+            return FileRegionHandoffJournalRotationResult::CommittedSwitchFailed;
+
         if (published == RegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
             return FileRegionHandoffJournalRotationResult::AlreadyCurrent;
         return FileRegionHandoffJournalRotationResult::Durable;
