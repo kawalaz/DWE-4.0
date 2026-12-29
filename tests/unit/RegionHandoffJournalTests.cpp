@@ -399,6 +399,65 @@ int main(){
  std::filesystem::remove_all(rotation_retry_root,rotation_retry_cleanup_error);
  check(!rotation_retry_cleanup_error,"remove retryable rotation test directory");
 
+ // A manifest commit can succeed durably while its acknowledgement is lost.
+ // Rotation must report Indeterminate without switching the live writer; a
+ // restarted process must nevertheless recover the committed new generation.
+ const auto rotation_ambiguous_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-rotation-ambiguous-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock ambiguous_lock(rotation_ambiguous_root/"journal.lock");
+  check(ambiguous_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for ambiguous committed rotation");
+  FileRegionHandoffJournalCheckpointStore ambiguous_checkpoints(rotation_ambiguous_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore ambiguous_sealed(rotation_ambiguous_root/"sealed");
+  FileRegionHandoffJournalManifestStore ambiguous_manifests(rotation_ambiguous_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentStore ambiguous_old(rotation_ambiguous_root/"active-100.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore ambiguous_new(rotation_ambiguous_root/"active-101.dwhl");
+  check(ambiguous_old.initialize(100,0,ambiguous_lock)==
+        FileRegionHandoffJournalActiveSegmentResult::Durable,
+        "initialize old active file for ambiguous committed rotation");
+  FileRegionHandoffJournalActiveSegmentAdapter ambiguous_writer(
+   ambiguous_old,100,0,ambiguous_lock);
+  RegionHandoffJournal ambiguous_journal;
+  check(ambiguous_journal.recover(ambiguous_writer),
+        "recover old writer before ambiguous committed rotation");
+  RegionHandoffJournalRecord committed_record;
+  committed_record.transfer_id=10001;committed_record.region={7};
+  committed_record.source={10};committed_record.target={20};
+  committed_record.source_epoch=12;
+  check(ambiguous_journal.append(ambiguous_writer,committed_record,&ambiguous_lock),
+        "append record before ambiguous committed rotation");
+  const CommitThenIndeterminateManifestPublisher lost_ack{ambiguous_manifests};
+  check(FileRegionHandoffJournalRotation::rotate(
+         ambiguous_journal,ambiguous_writer,ambiguous_new,101,
+         ambiguous_checkpoints,ambiguous_sealed,lost_ack,ambiguous_lock)==
+        FileRegionHandoffJournalRotationResult::Indeterminate,
+        "report indeterminate when manifest commit acknowledgement is lost");
+  std::vector<RegionHandoffJournalManifest> ambiguous_candidates;
+  check(ambiguous_manifests.load_candidates(ambiguous_candidates)&&
+        ambiguous_candidates.size()==1&&ambiguous_candidates.front().generation==101,
+        "confirm the new manifest generation committed despite lost acknowledgement");
+  RegionHandoffJournalLogSegment old_after_ambiguity,new_after_ambiguity;
+  check(ambiguous_old.load(100,0,old_after_ambiguity,ambiguous_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&old_after_ambiguity.records.size()==1&&
+        ambiguous_new.load(101,1,new_after_ambiguity,ambiguous_lock)==
+         FileRegionHandoffJournalLoadResult::Loaded&&new_after_ambiguity.records.empty(),
+        "leave live writer's old segment untouched after ambiguous manifest outcome");
+  RegionHandoffJournal recovered_after_ambiguity;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         recovered_after_ambiguity,ambiguous_manifests,ambiguous_checkpoints,
+         ambiguous_sealed,ambiguous_new,ambiguous_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+        recovered_after_ambiguity.next_sequence()==2&&
+        recovered_after_ambiguity.latest(10001,{7},{10},{20},12).has_value(),
+        "restart recovery follows durably committed manifest after lost rotation acknowledgement");
+ }
+ std::error_code rotation_ambiguous_cleanup_error;
+ std::filesystem::remove_all(rotation_ambiguous_root,rotation_ambiguous_cleanup_error);
+ check(!rotation_ambiguous_cleanup_error,
+       "remove ambiguous committed rotation test directory");
+
  // Recovery of a committed rotation must replay the mutable active suffix,
  // not just the immutable empty segment that records the checkpoint boundary.
  const auto active_recovery_root=std::filesystem::temp_directory_path()/

@@ -4127,3 +4127,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added `FileRegionHandoffJournalRotation` to run the generation handoff under the shared coordination lock: refresh/capture the checkpoint from the current writer, initialize and validate the generation-specific empty active file, publish checkpoint plus immutable empty boundary and manifest, then rebind the live adapter only after a confirmed manifest commit.
 - An ambiguous publish result leaves the old live writer selected; recovery after a crash can discover the manifest commit and open the new generation. A post-commit in-memory switch failure is reported separately because the durable manifest has already advanced.
 - Added an end-to-end regression covering pre-rotation append, manifest-backed rotation, post-rotation append routing, and restart recovery of both transfers. The caller must quiesce local journal users while holding the cross-process lock. No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Recover a journal rotation after a lost manifest-commit acknowledgement (2026-12-29)
+- Added a rotation regression in which manifest publication durably commits the new generation but the publisher reports an indeterminate outcome, modeling a lost acknowledgement after the commit point.
+- The live writer remains on the old segment and is not used for further appends after the ambiguous result. The test verifies the committed manifest references the new generation and that restart recovery opens its prepared active file and restores the checkpointed record.
+- This establishes the required reconciliation path after an uncertain commit; callers must stop writes and resolve the durable manifest before resuming. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
