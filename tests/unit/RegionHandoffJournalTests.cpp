@@ -701,6 +701,30 @@ int main(){
         previous_generation_journal.next_sequence()==2&&
         previous_generation_journal.latest(5201,{7},{10},{20},12).has_value(),
         "fall back to the previous manifest's own mutable active segment");
+
+  // A resolver can find the active generation's store even though the
+  // generation-bound file itself has disappeared. Missing is recoverable
+  // corruption and must fall back to the retained previous generation.
+  std::error_code remove_missing_active_error;
+  std::filesystem::remove(active_recovery_root/"active-53.dwhl",
+                          remove_missing_active_error);
+  check(!remove_missing_active_error,
+        "remove active generation file before missing-file fallback fixture");
+  FileRegionHandoffJournalActiveSegmentStore missing_active(
+   active_recovery_root/"active-53.dwhl");
+  RegionHandoffJournal missing_active_fallback;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         missing_active_fallback,active_manifests,active_cps,active_sealed,
+         [&missing_active,&active_live](std::uint64_t generation)
+          ->const FileRegionHandoffJournalActiveSegmentStore* {
+          if(generation==53)return &missing_active;
+          if(generation==52)return &active_live;
+          return nullptr;
+         },active_recovery_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+        missing_active_fallback.next_sequence()==2&&
+        missing_active_fallback.latest(5201,{7},{10},{20},12).has_value(),
+        "fall back when the active manifest's mutable file is missing");
  }
  std::error_code active_recovery_cleanup_error;
  std::filesystem::remove_all(active_recovery_root,active_recovery_cleanup_error);

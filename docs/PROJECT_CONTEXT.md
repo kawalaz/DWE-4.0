@@ -4168,3 +4168,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Hold the local transaction gate throughout active-generation recovery (2026-12-29)
 - Extended the active mutable-suffix recovery entry point to acquire the coordination lock's process-local transaction guard before checking lock ownership and retain it through manifest candidate validation, checkpoint/segment reads, suffix replay, and live journal replacement.
 - This closes the race where an append or rotation sharing the same lock object could begin after the ownership check but while active recovery was still staging/replacing journal state. The guard complements, rather than replaces, the cross-process OS lock. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
+
+### Fall back when a committed mutable active file is missing (2026-12-29)
+- Extended active-generation recovery coverage beyond a resolver returning no store: the resolver now returns the correct store object for the active manifest, but its generation-bound mutable file is absent on disk.
+- Recovery must classify the missing file as an unavailable candidate and restore the retained previous manifest's own active segment, including its validated checkpoint/suffix state. This distinguishes a missing file from ambiguous I/O (such as a directory or unreadable path), which must remain fail-closed. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
