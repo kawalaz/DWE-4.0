@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
@@ -93,7 +94,15 @@ public:
     FileRegionHandoffJournalCoordinationLock& operator=(
         const FileRegionHandoffJournalCoordinationLock&) = delete;
 
+    // Serializes journal operations within this process. The OS lock above
+    // excludes other processes; this recursive mutex additionally prevents
+    // an append from racing a rotation on the same lock object.
+    std::unique_lock<std::recursive_mutex> acquire_local_transaction() const {
+        return std::unique_lock<std::recursive_mutex>(local_transaction_mutex_);
+    }
+
     FileRegionHandoffJournalLockResult try_lock_result() noexcept {
+        std::lock_guard<std::recursive_mutex> state_guard(local_transaction_mutex_);
 #ifndef _WIN32
         if (!parent_directory_is_linked()) return FileRegionHandoffJournalLockResult::IoError;
 #endif
@@ -119,6 +128,7 @@ public:
     }
 
     FileRegionHandoffJournalLockResult lock() noexcept {
+        std::lock_guard<std::recursive_mutex> state_guard(local_transaction_mutex_);
 #ifndef _WIN32
         if (!parent_directory_is_linked()) return FileRegionHandoffJournalLockResult::IoError;
 #endif
@@ -146,6 +156,7 @@ public:
     }
 
     void unlock() noexcept {
+        std::lock_guard<std::recursive_mutex> state_guard(local_transaction_mutex_);
         if (!locked_) return;
 #ifdef _WIN32
         UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &overlap_);
@@ -156,6 +167,7 @@ public:
     }
 
     bool owns_lock() const noexcept {
+        std::lock_guard<std::recursive_mutex> state_guard(local_transaction_mutex_);
 #ifndef _WIN32
         return locked_ && parent_directory_is_linked();
 #else
@@ -171,6 +183,7 @@ private:
                S_ISDIR(directory_info.st_mode) && directory_info.st_nlink != 0;
     }
 #endif
+    mutable std::recursive_mutex local_transaction_mutex_;
     std::filesystem::path file_;
 #ifdef _WIN32
     HANDLE handle_{INVALID_HANDLE_VALUE};

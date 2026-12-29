@@ -14,11 +14,13 @@
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
 #include "dwe/world/FileRegionHandoffJournalRotation.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <thread>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -342,11 +344,28 @@ int main(){
         FileRegionHandoffJournalLoadResult::Loaded,
         "contended rotation does not create the next active segment");
 
-  const auto rotation_result=FileRegionHandoffJournalRotation::rotate(
-   journal,writer,new_active,81,rotation_checkpoints,rotation_sealed,
-   rotation_manifests,rotation_lock);
-  check(rotation_result==FileRegionHandoffJournalRotationResult::Durable,
-        "commit coordinated generation rotation");
+  FileRegionHandoffJournalRotationResult rotation_result=
+      FileRegionHandoffJournalRotationResult::InvalidRequest;
+  std::atomic<bool> rotation_started{false};
+  std::atomic<bool> rotation_finished{false};
+  auto held_local_transaction=rotation_lock.acquire_local_transaction();
+  std::thread rotation_thread([&] {
+    rotation_started.store(true,std::memory_order_release);
+    rotation_result=FileRegionHandoffJournalRotation::rotate(
+        journal,writer,new_active,81,rotation_checkpoints,rotation_sealed,
+        rotation_manifests,rotation_lock);
+    rotation_finished.store(true,std::memory_order_release);
+  });
+  while(!rotation_started.load(std::memory_order_acquire))
+    std::this_thread::yield();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  check(!rotation_finished.load(std::memory_order_acquire),
+        "rotation waits for an in-process journal transaction to quiesce");
+  held_local_transaction.unlock();
+  rotation_thread.join();
+  check(rotation_finished.load(std::memory_order_acquire)&&
+        rotation_result==FileRegionHandoffJournalRotationResult::Durable,
+        "commit coordinated generation rotation after local transaction release");
   RegionHandoffJournalRecord second;
   second.transfer_id=8002;second.region={7};second.source={10};
   second.target={20};second.source_epoch=12;

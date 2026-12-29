@@ -1,3 +1,9 @@
+### Serialize journal appends and rotation within one process (2026-12-29)
+- Added a process-local recursive transaction gate to the coordination-lock object. Journal append acquires it before refreshing state and writing; rotation holds it from checkpoint capture through manifest commit, writer rebinding, and journal re-anchoring.
+- OS-level file locking still provides cross-process exclusion. The new gate closes the separate same-process race where two threads share one lock object and both could observe its OS lock as already owned.
+- The end-to-end rotation test now starts rotation on a worker thread while a local transaction guard is held, verifies rotation remains blocked, then releases the guard and verifies rotation completes. This tests serialization, not concurrent access to arbitrary journal objects that bypass the coordination-lock API.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Reject journal rotation while another process owns the lock (2026-12-29)
 - Extended the end-to-end rotation regression with a second independently opened coordination-lock handle targeting the same lock file.
 - While the original writer holds the lock, the competing handle must report Busy; attempting rotation through it must return LockNotHeld before checkpoint or manifest publication. The test verifies the journal state and manifest recovery view remain unchanged and the next active segment is not created.

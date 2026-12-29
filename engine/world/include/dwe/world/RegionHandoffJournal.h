@@ -319,6 +319,11 @@ public:
  }
  bool append(IRegionHandoffJournalStore& store,RegionHandoffJournalRecord r,
              const FileRegionHandoffJournalCoordinationLock* coordination_lock=nullptr){
+    // Keep local append/rotation transactions mutually exclusive in this
+    // process. Cross-process exclusion remains the OS coordination lock.
+    std::optional<std::unique_lock<std::recursive_mutex>> local_transaction;
+    if (coordination_lock)
+      local_transaction.emplace(coordination_lock->acquire_local_transaction());
     // A caller holding the journal-wide lock may be a different process than
     // the one that last appended. Rebuild from durable storage while the lock
     // is held so this instance never appends using a stale global sequence or

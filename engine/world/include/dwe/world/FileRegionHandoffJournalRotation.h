@@ -26,6 +26,10 @@ public:
         const LogSegmentStore& sealed_segments,
         const ManifestStore& manifests,
         const FileRegionHandoffJournalCoordinationLock& coordination_lock) {
+        // Hold the process-local transaction gate from checkpoint capture
+        // through manifest commit and live-writer rebinding. Appends using
+        // this lock object wait until the new generation is fully active.
+        auto local_transaction = coordination_lock.acquire_local_transaction();
         if (!coordination_lock.owns_lock())
             return FileRegionHandoffJournalRotationResult::LockNotHeld;
         if (!next_generation)
