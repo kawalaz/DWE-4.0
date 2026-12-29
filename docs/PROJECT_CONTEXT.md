@@ -1,3 +1,9 @@
+### Reject journal rotation while another process owns the lock (2026-12-29)
+- Extended the end-to-end rotation regression with a second independently opened coordination-lock handle targeting the same lock file.
+- While the original writer holds the lock, the competing handle must report Busy; attempting rotation through it must return LockNotHeld before checkpoint or manifest publication. The test verifies the journal state and manifest recovery view remain unchanged and the next active segment is not created.
+- This validates cross-process transaction exclusion at the rotation entry point. It does not replace the caller's separate responsibility to quiesce concurrent threads sharing one journal object.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.
+
 ### Verify generation-specific active-segment fallback (2026-12-28)
 - Added a two-generation recovery regression: after publishing generation 53, its resolver intentionally returns no active file; recovery must continue to the previous manifest and load generation 52's retained mutable segment.
 - The assertion verifies the previous generation is reported and its post-checkpoint transfer suffix remains present. This checks resolver-based fallback without treating a missing generation-specific active file as ambiguous I/O. No local build/test was run; exact-SHA CI is required. No PR/merge; master remains untouched.

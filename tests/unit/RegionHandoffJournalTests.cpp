@@ -321,6 +321,27 @@ int main(){
   first.target={20};first.source_epoch=12;
   check(journal.append(writer,first,&rotation_lock),
         "append source record before coordinated rotation");
+  // A second process cannot enter rotation while the active writer owns
+  // the journal-wide lock. The rejected attempt must not publish artifacts.
+  FileRegionHandoffJournalCoordinationLock competing_lock(rotation_root/"journal.lock");
+  check(competing_lock.try_lock_result()==FileRegionHandoffJournalLockResult::Busy&&
+        !competing_lock.owns_lock(),
+        "competing process cannot acquire the journal lock during rotation");
+  check(FileRegionHandoffJournalRotation::rotate(
+         journal,writer,new_active,81,rotation_checkpoints,rotation_sealed,
+         rotation_manifests,competing_lock)==
+        FileRegionHandoffJournalRotationResult::LockNotHeld&&
+        journal.next_sequence()==2&&journal.transfer_count()==1,
+        "reject competing rotation before checkpoint or manifest mutation");
+  std::vector<RegionHandoffJournalManifest> uncommitted_rotation_candidates;
+  check(!rotation_manifests.load_candidates(uncommitted_rotation_candidates)&&
+        uncommitted_rotation_candidates.empty(),
+        "contended rotation leaves manifest recovery view unchanged");
+  RegionHandoffJournalLogSegment absent_active_image;
+  check(new_active.load(81,1,absent_active_image,rotation_lock)!=
+        FileRegionHandoffJournalLoadResult::Loaded,
+        "contended rotation does not create the next active segment");
+
   const auto rotation_result=FileRegionHandoffJournalRotation::rotate(
    journal,writer,new_active,81,rotation_checkpoints,rotation_sealed,
    rotation_manifests,rotation_lock);
