@@ -53,6 +53,7 @@ public:
 
     bool valid() const noexcept { return connection_.valid(); }
     bool handshake_complete() const noexcept { return connection_.handshake_complete(); }
+    SSL* native_ssl() noexcept { return connection_.native_ssl(); }
     MtlsIoResult advance_handshake() { return connection_.advance_handshake(); }
     bool bind_authenticated_peer(OpenSslMtlsPeerRegistry& registry,
                                  dwe::core::SessionId session,
@@ -62,6 +63,10 @@ public:
     }
 
     bool queue(const ServerControlFrame& frame);
+    // Discards queued application data and starts the TLS close_notify exchange.
+    void begin_shutdown() noexcept;
+    ControlChannelResult pump_shutdown();
+    bool shutting_down() const noexcept { return shutting_down_; }
     ControlChannelResult pump_write();
     ControlChannelResult pump_read(std::vector<ServerControlFrame>& completed,
                                    std::size_t max_frames_this_feed = 0);
@@ -88,6 +93,7 @@ private:
     std::deque<PendingWrite> writes_;
     std::vector<std::uint8_t> pending_read_bytes_;
     std::size_t queued_bytes_{0};
+    bool shutting_down_{false};
 };
 
 } // namespace dwe::world

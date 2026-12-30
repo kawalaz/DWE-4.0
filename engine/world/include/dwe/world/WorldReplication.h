@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -51,25 +52,95 @@ private:
  double size_;
 };
 struct RegionLease{ServerID owner{};std::uint64_t epoch{0};};
-class RegionAuthority{
+struct RegionLeaseRecord { RegionID region{}; RegionLease lease{}; };
+struct RegionAuthorityPage {
+ std::vector<RegionLeaseRecord> leases;
+ RegionID next_after{};
+ bool has_more{false};
+ // Monotonic registry revision captured atomically with this page's contents.
+ std::uint64_t revision{0};
+};
+inline constexpr std::size_t kMaxRegionAuthorityPageSize = 1024;
+
+// Backing-store contract for region ownership. A production multi-process implementation
+// must make transfer() a linearizable compare-and-swap on (region, owner, epoch), and lease()
+// an authoritative read. can_transfer() is advisory preflight only; transfer() is decisive.
+// list_leases_after() uses ascending RegionID keyset pagination. Each page is bounded and
+// reflects reads at that page's execution time; pages do not imply a cross-page snapshot.
+// Every page must include a registry-wide monotonic revision captured atomically with its rows.
+// The revision increments on every successful lease mutation and must never wrap; callers can
+// reject a multi-page scan if its revision changes. Production stores should implement this as
+// an indexed keyset query and document their consistency guarantees.
+// IMPORTANT: for remote durable stores, false from a mutation does not prove that no commit
+// occurred: the connection may fail after the database commits but before the acknowledgement
+// reaches the caller. On an uncertain result, read lease() and reconcile owner/epoch/revision
+// before retrying. Never retry a transfer with a different owner based only on a false result.
+class IRegionAuthorityStore {
 public:
- bool assign(RegionID r,ServerID s){if(!r||!s)return false;auto&l=leases_[r.value];if(l.owner&&l.owner!=s)return false;if(!l.owner){l.owner=s;++l.epoch;}return true;}
- bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const{
+ virtual ~IRegionAuthorityStore() = default;
+ virtual bool assign(RegionID region, ServerID owner) = 0;
+ virtual bool can_transfer(RegionID region, ServerID expected_owner,
+                           std::uint64_t expected_epoch, ServerID next_owner) const = 0;
+ virtual bool transfer(RegionID region, ServerID expected_owner,
+                       std::uint64_t expected_epoch, ServerID next_owner) = 0;
+ virtual std::optional<RegionLease> lease(RegionID region) const = 0;
+ // Point-in-time fence check used before bootstrap readiness is published. This does not
+ // reserve the revision; serving paths must still perform authoritative lease checks.
+ virtual bool is_revision_current(std::uint64_t expected_revision) const = 0;
+ virtual std::optional<RegionAuthorityPage> list_leases_after(
+     RegionID after_region, std::size_t limit) const = 0;
+};
+
+// In-memory single-process implementation for local hosting and deterministic tests.
+// It is not a shared or durable authority store across server processes.
+class RegionAuthority final : public IRegionAuthorityStore{
+public:
+ bool assign(RegionID r,ServerID s) override{
+  if(!r||!s)return false;
+  auto i=leases_.find(r.value);
+  if(i!=leases_.end())return i->second.owner==s;
+  if(revision_==std::numeric_limits<std::uint64_t>::max())return false;
+  leases_.emplace(r.value,RegionLease{s,1});
+  ++revision_;
+  return true;
+ }
+ bool can_transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next)const override{
   auto i=leases_.find(r.value);
   return i!=leases_.end()&&i->second.owner==expected&&i->second.epoch==expected_epoch&&
-         next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max();
+         next&&expected_epoch!=std::numeric_limits<std::uint64_t>::max()&&
+         revision_!=std::numeric_limits<std::uint64_t>::max();
  }
  bool transfer(RegionID r,ServerID expected,ServerID next){
   auto i=leases_.find(r.value);
   return i!=leases_.end()&&transfer(r,expected,i->second.epoch,next);
  }
- bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next){
+ bool transfer(RegionID r,ServerID expected,std::uint64_t expected_epoch,ServerID next) override{
   if(!can_transfer(r,expected,expected_epoch,next))return false;
-  auto&i=leases_.at(r.value);i.owner=next;++i.epoch;return true;
+  auto&i=leases_.at(r.value);i.owner=next;++i.epoch;++revision_;return true;
  }
  bool is_authority(RegionID r,ServerID s)const{auto i=leases_.find(r.value);return i!=leases_.end()&&i->second.owner==s;}
- std::optional<RegionLease> lease(RegionID r)const{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
-private:std::unordered_map<std::uint64_t,RegionLease>leases_;
+ std::optional<RegionLease> lease(RegionID r)const override{auto i=leases_.find(r.value);if(i==leases_.end())return{};return i->second;}
+ bool is_revision_current(std::uint64_t expected_revision) const override {
+  return revision_ == expected_revision;
+ }
+ std::optional<RegionAuthorityPage> list_leases_after(
+     RegionID after_region, std::size_t limit) const override {
+  if (limit == 0 || limit > kMaxRegionAuthorityPageSize) return std::nullopt;
+  RegionAuthorityPage page;
+  auto it = after_region ? leases_.upper_bound(after_region.value) : leases_.begin();
+  page.leases.reserve(limit);
+  while (it != leases_.end() && page.leases.size() < limit) {
+   page.leases.push_back({RegionID{it->first}, it->second});
+   page.next_after = RegionID{it->first};
+   ++it;
+  }
+  page.has_more = it != leases_.end();
+  page.revision = revision_;
+  return page;
+ }
+private:
+ std::map<std::uint64_t,RegionLease>leases_;
+ std::uint64_t revision_{0};
 };
 class SpatialHashGrid{
 public:explicit SpatialHashGrid(double s=100):grid_(s){}
@@ -129,12 +200,36 @@ public:
   for(const auto&entry:c.revisions)if(!now.contains(entry.first)){b.despawns.push_back({entry.first});b.estimated_bytes+=sizeof(std::uint64_t);}
   return b;
  }
+ // Region-scoped build. Use a dedicated ReplicationManager instance per region so
+ // each client's revision baseline and despawn set cannot leak across region boundaries.
+ ReplicationBatch build_region(ClientID id,RegionID region,const EntityRegistry&entities,const SpatialHashGrid&spatial){
+  ReplicationBatch b;auto i=clients_.find(id.value);if(i==clients_.end()||!region)return b;auto&c=i->second;
+  if(c.sequence==std::numeric_limits<std::uint64_t>::max())throw std::overflow_error("replication sequence exhausted");
+  b.sequence=++c.sequence;b.kind=c.initialized?ReplicationKind::Delta:ReplicationKind::Snapshot;
+  auto visible=spatial.query(c.position,c.view_distance);std::unordered_set<std::uint64_t>now;now.reserve(visible.size());
+  for(auto entity_id:visible){auto*e=entities.find(entity_id);if(!e||e->region!=region)continue;now.insert(entity_id.value);auto old=c.revisions.find(entity_id.value);
+   if(old==c.revisions.end()||old->second!=e->state.revision){b.entities.push_back({entity_id,e->type,e->state});b.estimated_bytes+=sizeof(std::uint64_t)+sizeof(std::uint16_t)+sizeof(EntityState);}
+  }
+  for(const auto&entry:c.revisions)if(!now.contains(entry.first)){b.despawns.push_back({entry.first});b.estimated_bytes+=sizeof(std::uint64_t);}
+  return b;
+ }
  // Commits the exact state represented by a batch. Older/out-of-order completions cannot roll
  // client state backwards. A successful reliable-channel enqueue is the intended commit point.
  bool can_commit(ClientID id,const ReplicationBatch&batch)const{
   auto i=clients_.find(id.value);if(i==clients_.end()||batch.sequence==0||batch.sequence>i->second.sequence||batch.sequence<=i->second.last_committed_sequence)return false;
   for(const auto&e:batch.entities)if(!e.id)return false;
   for(auto entity_id:batch.despawns)if(!entity_id)return false;
+  return true;
+ }
+ // Releases the most recently allocated batch sequence when admission failed
+ // before any packet became visible to the client. Only the current tail reservation
+ // can be rolled back; earlier outstanding batches may still be committed.
+ bool discard_uncommitted(ClientID id,const ReplicationBatch&batch){
+  auto i=clients_.find(id.value);
+  if(i==clients_.end()||batch.sequence==0||
+     batch.sequence!=i->second.sequence||
+     batch.sequence<=i->second.last_committed_sequence)return false;
+  --i->second.sequence;
   return true;
  }
  bool commit(ClientID id,const ReplicationBatch&batch){

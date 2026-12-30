@@ -18,6 +18,11 @@ int main() {
     check(directory.register_server({10}), "register source server");
     check(directory.register_server({11}), "register target server");
     check(!directory.register_server({10}), "duplicate server rejected");
+    check(!directory.set_server_availability(
+              {10}, static_cast<ServerAvailability>(0xFF)),
+          "unknown server availability value rejected");
+    check(directory.server_availability({10}) == ServerAvailability::Online,
+          "invalid availability update leaves server state unchanged");
     check(!directory.assign_region({7}, {10}, 0), "zero ownership epoch rejected");
     check(directory.assign_region({7}, {10}, 1), "initial region assignment");
     check(!directory.assign_region({7}, {11}, 1), "duplicate region owner rejected");

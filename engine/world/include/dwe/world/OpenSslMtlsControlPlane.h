@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dwe/world/OpenSslMtlsControlChannel.h"
+#include "dwe/world/ControlPlaneServiceEvents.h"
 
 #include <chrono>
 #include <cstddef>
@@ -22,12 +23,14 @@ struct OpenSslMtlsControlPlaneLimits {
     std::size_t max_global_pending_bytes{64u * 1024u * 1024u};
     std::chrono::milliseconds handshake_timeout{std::chrono::seconds(10)};
     std::chrono::milliseconds connect_timeout{std::chrono::seconds(10)};
+    std::chrono::milliseconds shutdown_timeout{std::chrono::seconds(5)};
 };
 
 enum class ControlPlaneEventKind : std::uint8_t {
     PeerAuthenticated,
     FrameReceived,
-    PeerDisconnected
+    PeerDisconnected,
+    PeerConnectFailed
 };
 
 struct ControlPlaneEvent {
@@ -35,6 +38,15 @@ struct ControlPlaneEvent {
     dwe::core::SessionId session{0};
     ServerID server{};
     ServerControlFrame frame{};
+    // Meaningful only for PeerConnectFailed; false denotes a permanent/configuration failure.
+    bool retryable{false};
+    ControlPlaneFailureReason failure_reason{ControlPlaneFailureReason::None};
+    int ssl_error{0};
+    int native_error{0};
+    unsigned long openssl_error{0};
+    long certificate_verify_result{X509_V_OK};
+    // Bounded, sanitized diagnostic text; never contains certificate/private-key material.
+    std::string diagnostic;
 };
 
 struct ControlPlanePollResult {
@@ -47,8 +59,8 @@ struct ControlPlanePollResult {
 
 // Bounded multi-peer mTLS control-plane owner with optional inbound listener and outbound dialing.
 // All methods are serialized on one dedicated control-plane I/O thread; never call
-// poll/queue/close from the world simulation thread. Both SSL_CTX pointers, registry and
-// identity map are caller-owned and must outlive this object.
+// poll/queue/close from the world simulation thread. The manager retains its own references
+// to the SSL_CTX objects; the registry and identity map remain caller-owned and must outlive it.
 class OpenSslMtlsControlPlane {
 public:
     OpenSslMtlsControlPlane(SSL_CTX* server_context,
@@ -71,8 +83,19 @@ public:
     // from the dedicated control-plane I/O owner thread, never the world simulation thread.
     bool connect_peer(const std::string& host, std::uint16_t port, ServerID expected_server,
                       std::string server_name, dwe::core::SessionId* session = nullptr,
-                      std::string* error = nullptr);
+                      std::string* error = nullptr, bool* retryable = nullptr);
     bool queue(dwe::core::SessionId session, const ServerControlFrame& frame);
+    // Immediate administrative close; does not perform TLS close_notify.
+    bool close_peer(dwe::core::SessionId session);
+    // Begins bounded non-blocking TLS close_notify. Queued application frames are discarded;
+    // completion or timeout is reported as PeerDisconnected with AdministrativeShutdown.
+    // Call poll() until the resulting event is emitted. Only authenticated peers can retire.
+    bool retire_peer(dwe::core::SessionId session);
+    // Atomically changes supplied contexts used by future TLS handshakes; nullptr keeps
+    // that direction's current context. Existing SSL sessions retain their original context.
+    // Call only on the control-plane owner thread. The manager retains its own refs.
+    bool rotate_contexts(SSL_CTX* server_context, SSL_CTX* client_context,
+                         std::string* error = nullptr);
     void close() noexcept;
 
     bool listening() const noexcept { return listener_.is_open(); }
@@ -93,11 +116,23 @@ private:
         std::string server_name;
         ServerID expected_server{};
         bool authenticated{false};
+        bool retiring{false};
+        std::chrono::steady_clock::time_point shutdown_deadline{};
         ServerID server{};
     };
 
     dwe::core::SessionId allocate_session() noexcept;
-    void disconnect_peer(dwe::core::SessionId session,
+    struct PendingRemoval {
+        dwe::core::SessionId session{0};
+        bool retryable{false};
+        ControlPlaneFailureReason reason{ControlPlaneFailureReason::Unknown};
+        int ssl_error{0};
+        int native_error{0};
+        unsigned long openssl_error{0};
+        long certificate_verify_result{X509_V_OK};
+        std::string diagnostic;
+    };
+    void disconnect_peer(const PendingRemoval& removal,
                          std::vector<ControlPlaneEvent>& events,
                          ControlPlanePollResult& result);
 

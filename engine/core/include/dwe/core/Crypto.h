@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <span>
 #include <vector>
 
@@ -24,9 +25,11 @@ class Sha256 {
 public:
     Sha256() { reset(); }
     void reset();
+    // A zero-length update is a no-op and permits data == nullptr.
+    // For non-zero lengths, data must point to at least length readable bytes.
     void update(const std::uint8_t* data, std::size_t length);
     void update(std::span<const std::uint8_t> data) { update(data.data(), data.size()); }
-    // Returns the digest. The object must be reset() before it is used again.
+    // Returns the digest and wipes the internal state/buffer. Call reset() before reuse.
     Digest256 finish();
     // Overwrites the internal state (it may hold key-derived material).
     void wipe();
@@ -45,12 +48,13 @@ private:
 // absorbed at set_key() time, so each MAC costs only the message blocks plus two finalizations.
 class HmacSha256 {
 public:
-    HmacSha256() = default;
+    // A default-constructed instance is a valid HMAC with an empty key.
+    HmacSha256() { set_key({}); }
     explicit HmacSha256(std::span<const std::uint8_t> key) { set_key(key); }
     HmacSha256(const HmacSha256&) = default;
-    HmacSha256(HmacSha256&&) = default;
-    HmacSha256& operator=(const HmacSha256&) = default;
-    HmacSha256& operator=(HmacSha256&&) = default;
+    HmacSha256(HmacSha256&& other) noexcept;
+    HmacSha256& operator=(const HmacSha256& other);
+    HmacSha256& operator=(HmacSha256&& other) noexcept;
     ~HmacSha256();  // wipes the key schedule
     void set_key(std::span<const std::uint8_t> key);
 
@@ -65,6 +69,8 @@ private:
 };
 
 // Equality without early exit: the running time does not depend on where the inputs differ.
+// A zero-length comparison succeeds (and permits null pointers); non-zero comparisons require
+// both pointers to reference at least length readable bytes. Null pointers are rejected.
 bool constant_time_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t length);
 inline bool constant_time_equal(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) {
     return a.size() == b.size() && constant_time_equal(a.data(), b.data(), a.size());
@@ -73,7 +79,8 @@ inline bool constant_time_equal(std::span<const std::uint8_t> a, std::span<const
 // Overwrites memory in a way the optimizer may not remove (for key material).
 void secure_zero(void* data, std::size_t length);
 
-// Source of random bytes for secrets and keys. It returns false when no secure randomness could be
+// Source of random bytes for secrets and keys. A zero-length request succeeds (even with out == nullptr);
+// a non-zero request with out == nullptr fails. It returns false when no secure randomness could be
 // obtained; callers must then refuse to create keys (never fall back to something weaker).
 //
 // The default draws straight from the operating system's CSPRNG: getrandom() (Linux), BCryptGenRandom
@@ -86,6 +93,7 @@ RandomFn default_random();
 // Deterministic, NOT secure: for reproducible simulations and tests only.
 RandomFn deterministic_random(std::uint64_t seed);
 
+// Converts a NUL-terminated string; a null pointer is treated as an empty string.
 std::vector<std::uint8_t> to_bytes(const char* text);
 
 } // namespace dwe::core

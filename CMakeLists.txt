@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DWE_WITH_GNS "Build the EXPERIMENTAL GameNetworkingSockets transport adapter (needs the library)" OFF)
 option(DWE_WITH_MTLS "Build the optional OpenSSL mutual-TLS server identity adapter" OFF)
+option(DWE_WITH_POSTGRESQL "Build the optional PostgreSQL region authority store (needs libpq)" OFF)
+option(DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS "Build the experimental process-to-process mTLS integration test" OFF)
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /EHsc)
@@ -70,6 +72,20 @@ add_library(dwe_world INTERFACE)
 target_include_directories(dwe_world INTERFACE engine/world/include)
 target_link_libraries(dwe_world INTERFACE dwe_network)
 
+# --------------------------------------------------- durable region authority
+if(DWE_WITH_POSTGRESQL)
+    find_package(PostgreSQL REQUIRED)
+    add_library(dwe_postgresql engine/world/src/PostgreSqlRegionAuthorityStore.cpp)
+    target_include_directories(dwe_postgresql PUBLIC engine/world/include)
+    target_link_libraries(dwe_postgresql PUBLIC dwe_world PostgreSQL::PostgreSQL)
+    add_executable(dwe_postgresql_region_authority_integration_tests
+        tests/integration/PostgreSqlRegionAuthorityIntegrationTests.cpp)
+    target_link_libraries(dwe_postgresql_region_authority_integration_tests PRIVATE dwe_postgresql Threads::Threads)
+    add_test(NAME dwe_postgresql_region_authority_integration_tests
+        COMMAND dwe_postgresql_region_authority_integration_tests)
+    set_tests_properties(dwe_postgresql_region_authority_integration_tests PROPERTIES TIMEOUT 60)
+endif()
+
 # --------------------------------------------------------- server control plane
 if(DWE_WITH_MTLS)
     find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS SSL Crypto)
@@ -78,9 +94,11 @@ if(DWE_WITH_MTLS)
         engine/world/src/OpenSslMtlsConnection.cpp
         engine/world/src/OpenSslMtlsControlChannel.cpp
         engine/world/src/OpenSslMtlsControlPlane.cpp
+        engine/world/src/ControlPlaneService.cpp
+        engine/world/src/OpenSslPlayerReconnectCredentialCrypto.cpp
     )
     target_include_directories(dwe_mtls PUBLIC engine/world/include)
-    target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto)
+    target_link_libraries(dwe_mtls PUBLIC dwe_world OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
 
 endif()
 
@@ -108,9 +126,59 @@ if(DWE_WITH_MTLS)
     target_link_libraries(dwe_mtls_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_tests COMMAND dwe_mtls_tests)
 
+    add_executable(dwe_openssl_reconnect_credential_crypto_tests tests/unit/OpenSslPlayerReconnectCredentialCryptoTests.cpp)
+    target_link_libraries(dwe_openssl_reconnect_credential_crypto_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_openssl_reconnect_credential_crypto_tests COMMAND dwe_openssl_reconnect_credential_crypto_tests)
+
+    add_executable(dwe_openssl_reconnect_v2_wire_tests tests/integration/OpenSslPlayerReconnectV2WireTests.cpp)
+    target_link_libraries(dwe_openssl_reconnect_v2_wire_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_openssl_reconnect_v2_wire_tests COMMAND dwe_openssl_reconnect_v2_wire_tests)
+
+    add_executable(dwe_openssl_reconnect_two_server_tests tests/integration/OpenSslPlayerReconnectTwoServerTests.cpp)
+    target_link_libraries(dwe_openssl_reconnect_two_server_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_openssl_reconnect_two_server_tests COMMAND dwe_openssl_reconnect_two_server_tests)
+    set_tests_properties(dwe_openssl_reconnect_two_server_tests PROPERTIES TIMEOUT 30)
+
     add_executable(dwe_mtls_control_plane_tests tests/unit/OpenSslMtlsControlPlaneTests.cpp)
     target_link_libraries(dwe_mtls_control_plane_tests PRIVATE dwe_mtls)
     add_test(NAME dwe_mtls_control_plane_tests COMMAND dwe_mtls_control_plane_tests)
+
+    # Keep process-based mTLS integration opt-in; it launches multiple OS processes.
+    if(DWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS)
+        add_executable(dwe_mtls_separate_process_tests tests/integration/OpenSslMtlsSeparateProcessTests.cpp)
+        target_link_libraries(dwe_mtls_separate_process_tests PRIVATE dwe_mtls)
+        add_test(NAME dwe_mtls_separate_process_tests COMMAND dwe_mtls_separate_process_tests)
+        # The test runs inbound and outbound multi-peer rotation scenarios sequentially.
+        set_tests_properties(dwe_mtls_separate_process_tests PROPERTIES TIMEOUT 180)
+    endif()
+
+    add_executable(dwe_mtls_reconnect_policy_tests tests/unit/OutboundPeerReconnectPolicyTests.cpp)
+    target_link_libraries(dwe_mtls_reconnect_policy_tests PRIVATE dwe_world)
+    add_test(NAME dwe_mtls_reconnect_policy_tests COMMAND dwe_mtls_reconnect_policy_tests)
+
+    add_executable(dwe_mtls_control_plane_service_tests tests/unit/ControlPlaneServiceTests.cpp)
+    target_link_libraries(dwe_mtls_control_plane_service_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_control_plane_service_tests COMMAND dwe_mtls_control_plane_service_tests)
+
+    add_executable(dwe_mtls_heartbeat_tests tests/unit/ControlPlaneHeartbeatTests.cpp)
+    target_link_libraries(dwe_mtls_heartbeat_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_mtls_heartbeat_tests COMMAND dwe_mtls_heartbeat_tests)
+
+    add_executable(dwe_region_handoff_control_plane_dispatcher_tests tests/unit/RegionHandoffControlPlaneDispatcherTests.cpp)
+    target_link_libraries(dwe_region_handoff_control_plane_dispatcher_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_region_handoff_control_plane_dispatcher_tests COMMAND dwe_region_handoff_control_plane_dispatcher_tests)
+
+    add_executable(dwe_region_handoff_world_thread_bridge_tests tests/unit/RegionHandoffWorldThreadBridgeTests.cpp)
+    target_link_libraries(dwe_region_handoff_world_thread_bridge_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_region_handoff_world_thread_bridge_tests COMMAND dwe_region_handoff_world_thread_bridge_tests)
+
+    add_executable(dwe_region_handoff_world_thread_registry_tests tests/unit/RegionHandoffWorldThreadRegistryTests.cpp)
+    target_link_libraries(dwe_region_handoff_world_thread_registry_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_region_handoff_world_thread_registry_tests COMMAND dwe_region_handoff_world_thread_registry_tests)
+
+    add_executable(dwe_player_reconnect_control_plane_dispatcher_tests tests/unit/PlayerReconnectControlPlaneDispatcherTests.cpp)
+    target_link_libraries(dwe_player_reconnect_control_plane_dispatcher_tests PRIVATE dwe_mtls)
+    add_test(NAME dwe_player_reconnect_control_plane_dispatcher_tests COMMAND dwe_player_reconnect_control_plane_dispatcher_tests)
 endif()
 
 add_executable(dwe_tests tests/unit/PacketTests.cpp)
@@ -211,6 +279,10 @@ add_executable(dwe_world_replication_tests tests/unit/WorldReplicationTests.cpp)
 target_link_libraries(dwe_world_replication_tests PRIVATE dwe_world)
 add_test(NAME dwe_world_replication_tests COMMAND dwe_world_replication_tests)
 
+add_executable(dwe_region_replication_publication_tests tests/unit/RegionReplicationPublicationTests.cpp)
+target_link_libraries(dwe_region_replication_publication_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_replication_publication_tests COMMAND dwe_region_replication_publication_tests)
+
 add_executable(dwe_replication_wire_tests tests/unit/ReplicationWireTests.cpp)
 target_link_libraries(dwe_replication_wire_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_wire_tests COMMAND dwe_replication_wire_tests)
@@ -231,6 +303,16 @@ add_executable(dwe_replication_transport_tests tests/integration/ReplicationTran
 target_link_libraries(dwe_replication_transport_tests PRIVATE dwe_world)
 add_test(NAME dwe_replication_transport_tests COMMAND dwe_replication_transport_tests)
 set_tests_properties(dwe_replication_transport_tests PROPERTIES TIMEOUT 30)
+
+add_executable(dwe_region_replication_transport_tests tests/integration/RegionReplicationTransportTests.cpp)
+target_link_libraries(dwe_region_replication_transport_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_replication_transport_tests COMMAND dwe_region_replication_transport_tests)
+set_tests_properties(dwe_region_replication_transport_tests PROPERTIES TIMEOUT 30)
+
+add_executable(dwe_region_replication_client_dispatcher_tests tests/integration/RegionReplicationClientDispatcherTests.cpp)
+target_link_libraries(dwe_region_replication_client_dispatcher_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_replication_client_dispatcher_tests COMMAND dwe_region_replication_client_dispatcher_tests)
+set_tests_properties(dwe_region_replication_client_dispatcher_tests PROPERTIES TIMEOUT 30)
 set_tests_properties(dwe_replication_loadgen_smoke PROPERTIES TIMEOUT 60)
 
 
@@ -243,6 +325,10 @@ add_executable(dwe_region_migration_coordinator_tests tests/unit/RegionMigration
 target_link_libraries(dwe_region_migration_coordinator_tests PRIVATE dwe_world)
 add_test(NAME dwe_region_migration_coordinator_tests COMMAND dwe_region_migration_coordinator_tests)
 
+add_executable(dwe_region_entity_mutation_service_tests tests/unit/RegionEntityMutationServiceTests.cpp)
+target_link_libraries(dwe_region_entity_mutation_service_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_entity_mutation_service_tests COMMAND dwe_region_entity_mutation_service_tests)
+
 add_executable(dwe_region_state_transfer_tests tests/unit/RegionStateTransferTests.cpp)
 target_link_libraries(dwe_region_state_transfer_tests PRIVATE dwe_world)
 add_test(NAME dwe_region_state_transfer_tests COMMAND dwe_region_state_transfer_tests)
@@ -250,6 +336,41 @@ add_test(NAME dwe_region_state_transfer_tests COMMAND dwe_region_state_transfer_
 add_executable(dwe_region_handoff_coordinator_tests tests/unit/RegionHandoffCoordinatorTests.cpp)
 target_link_libraries(dwe_region_handoff_coordinator_tests PRIVATE dwe_world)
 add_test(NAME dwe_region_handoff_coordinator_tests COMMAND dwe_region_handoff_coordinator_tests)
+
+add_executable(dwe_region_handoff_journal_tests tests/unit/RegionHandoffJournalTests.cpp)
+target_link_libraries(dwe_region_handoff_journal_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_handoff_journal_tests COMMAND dwe_region_handoff_journal_tests)
+
+add_executable(dwe_region_replication_interest_registry_tests tests/unit/RegionReplicationInterestRegistryTests.cpp)
+target_link_libraries(dwe_region_replication_interest_registry_tests PRIVATE dwe_world)
+add_test(NAME dwe_region_replication_interest_registry_tests COMMAND dwe_region_replication_interest_registry_tests)
+
+add_executable(dwe_player_region_assignment_store_tests tests/unit/PlayerRegionAssignmentStoreTests.cpp)
+target_link_libraries(dwe_player_region_assignment_store_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_region_assignment_store_tests COMMAND dwe_player_region_assignment_store_tests)
+
+add_executable(dwe_player_reconnect_resolver_tests tests/unit/PlayerReconnectResolverTests.cpp)
+target_link_libraries(dwe_player_reconnect_resolver_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_resolver_tests COMMAND dwe_player_reconnect_resolver_tests)
+
+add_executable(dwe_player_reconnect_control_plane_tests tests/unit/PlayerReconnectControlPlaneTests.cpp)
+target_link_libraries(dwe_player_reconnect_control_plane_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_control_plane_tests COMMAND dwe_player_reconnect_control_plane_tests)
+add_executable(dwe_player_reconnect_control_plane_v2_tests tests/unit/PlayerReconnectControlPlaneV2Tests.cpp)
+target_link_libraries(dwe_player_reconnect_control_plane_v2_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_control_plane_v2_tests COMMAND dwe_player_reconnect_control_plane_v2_tests)
+
+add_executable(dwe_player_reconnect_control_plane_v2_adapter_tests tests/unit/PlayerReconnectControlPlaneV2AdapterTests.cpp)
+target_link_libraries(dwe_player_reconnect_control_plane_v2_adapter_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_control_plane_v2_adapter_tests COMMAND dwe_player_reconnect_control_plane_v2_adapter_tests)
+
+add_executable(dwe_player_reconnect_two_server_tests tests/integration/PlayerReconnectTwoServerTests.cpp)
+target_link_libraries(dwe_player_reconnect_two_server_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_two_server_tests COMMAND dwe_player_reconnect_two_server_tests)
+
+add_executable(dwe_player_reconnect_credential_tests tests/unit/PlayerReconnectCredentialTests.cpp)
+target_link_libraries(dwe_player_reconnect_credential_tests PRIVATE dwe_world)
+add_test(NAME dwe_player_reconnect_credential_tests COMMAND dwe_player_reconnect_credential_tests)
 
 add_executable(dwe_region_handoff_wire_tests tests/unit/RegionHandoffWireTests.cpp)
 target_link_libraries(dwe_region_handoff_wire_tests PRIVATE dwe_world)

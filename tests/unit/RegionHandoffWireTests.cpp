@@ -1,4 +1,5 @@
 #include "dwe/world/RegionHandoffWire.h"
+#include "dwe/world/RegionHandoffControlPlaneAdapter.h"
 
 #include <iostream>
 #include <limits>
@@ -90,6 +91,26 @@ int main() {
     abort.payload = {1};
     check(RegionHandoffWireCodec::encode(abort).has_value(), "accept fixed-width abort reason");
 
+    const auto ack_payload = RegionHandoffControlPayloadCodec::encode_sequence_reason(42, 3);
+    const auto decoded_ack = RegionHandoffControlPayloadCodec::decode_sequence_reason(ack_payload);
+    check(decoded_ack && decoded_ack->sequence == 42 && decoded_ack->reason == 3,
+          "typed ACK/NACK payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_sequence_reason(std::vector<std::uint8_t>{0,0}),
+          "typed ACK/NACK decoder rejects truncated payload");
+    check(RegionHandoffControlPayloadCodec::encode_sequence_reason(0, 0).empty(),
+          "typed ACK/NACK encoder rejects zero sequence");
+    const auto status_payload = RegionHandoffControlPayloadCodec::encode_status(6, 77);
+    const auto decoded_status = RegionHandoffControlPayloadCodec::decode_status(status_payload);
+    check(decoded_status && decoded_status->phase == 6 && decoded_status->last_sequence == 77,
+          "typed STATUS payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_status(std::vector<std::uint8_t>{11,0,0,0,0,0,0,0,1}),
+          "typed STATUS decoder rejects unknown phase");
+    const auto abort_payload = RegionHandoffControlPayloadCodec::encode_abort(2);
+    const auto decoded_abort = RegionHandoffControlPayloadCodec::decode_abort(abort_payload);
+    check(decoded_abort && decoded_abort->reason == 2, "typed ABORT payload round-trip");
+    check(!RegionHandoffControlPayloadCodec::decode_abort(std::vector<std::uint8_t>{8}),
+          "typed ABORT decoder rejects unknown reason");
+
     auto invalid_identity = manifest;
     invalid_identity.target = invalid_identity.sender;
     check(!RegionHandoffWireCodec::encode(invalid_identity), "reject self-directed peer frame");
@@ -134,6 +155,51 @@ int main() {
     check(!peers.bind_from_transport(103, transport), "enforce peer table capacity");
     check(peers.unbind(100) && !peers.peer_for(100), "unbind peer session");
     check(peers.bind_from_transport(103, transport), "reuse capacity after unbind");
+
+    // The control-plane adapter wraps DWHT in the reliable TLS Handoff frame and
+    // verifies the live mTLS identity again when receiving it.
+    std::vector<std::pair<dwe::core::SessionId, ServerControlFrame>> queued;
+    RegionHandoffControlPlaneAdapter adapter(
+        {20}, transport,
+        [&](dwe::core::SessionId session, ServerControlFrame frame) {
+            queued.emplace_back(session, std::move(frame));
+            return true;
+        });
+    check(adapter.bind_session(100), "bind adapter from authenticated control-plane identity");
+    auto outbound = manifest;
+    outbound.sender = {20};
+    outbound.target = {10};
+    check(adapter.send(100, outbound), "queue encoded handoff over control-plane frame");
+    check(queued.size() == 1 && queued[0].first == 100 &&
+          queued[0].second.kind == ServerControlFrameKind::Handoff,
+          "adapter uses Handoff frame kind and preserves target session");
+    RegionHandoffWireMessage received;
+    auto inbound_message = manifest;
+    inbound_message.sender = {10};
+    inbound_message.target = {20};
+    const auto inbound_encoded = RegionHandoffWireCodec::encode(inbound_message);
+    ServerControlFrame inbound_frame{ServerControlFrameKind::Handoff,
+                                     inbound_encoded.value_or(std::vector<std::uint8_t>{})};
+    check(inbound_encoded && adapter.receive(100, inbound_frame, received) &&
+          received.sender == ServerID{10} && received.target == ServerID{20},
+          "adapter validates inbound DWHT identity against mTLS peer");
+    auto forged_wire = inbound_frame;
+    auto forged_message = inbound_message;
+    forged_message.sender = {11};
+    const auto forged_encoded = RegionHandoffWireCodec::encode(forged_message);
+    if (forged_encoded) forged_wire.payload = *forged_encoded;
+    check(!adapter.receive(100, forged_wire, received),
+          "adapter rejects forged sender despite valid authenticated session");
+    auto wrong_frame = inbound_frame;
+    wrong_frame.kind = ServerControlFrameKind::Status;
+    check(!adapter.receive(100, wrong_frame, received),
+          "adapter rejects non-handoff control frame");
+    check(adapter.unbind_session(100) && adapter.peer_count() == 0,
+          "adapter removes disconnected session binding");
+    check(adapter.bind_session(100), "rebind active authenticated session");
+    transport.identities.erase(100);
+    check(!adapter.bind_session(100) && adapter.peer_count() == 0,
+          "adapter drops stale binding when mTLS identity is no longer published");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region handoff wire tests: PASS\n";

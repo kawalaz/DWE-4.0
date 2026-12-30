@@ -70,7 +70,7 @@ class ReplicationChunkAssembler {
 public:
  explicit ReplicationChunkAssembler(std::size_t max_pending=8,std::size_t max_bytes=2u<<20,
    std::chrono::milliseconds timeout=std::chrono::milliseconds(1000))
-  :max_pending_(std::max<std::size_t>(1,max_pending)),max_bytes_(std::max<std::size_t>(dwe::core::kMaxChannelDataSize,max_bytes)),timeout_(timeout){}
+  :max_pending_(std::max<std::size_t>(1,max_pending)),max_bytes_(std::max<std::size_t>(dwe::core::kMaxChannelDataSize,max_bytes)),timeout_(timeout){if(timeout_<=std::chrono::milliseconds::zero())throw std::invalid_argument("assembler timeout must be positive");}
  void expire(std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now()){
   for(auto i=pending_.begin();i!=pending_.end();){if(now-i->second.created>=timeout_){pending_bytes_-=i->second.bytes;i=pending_.erase(i);}else ++i;}
  }
@@ -131,7 +131,7 @@ public:
  // All chunks are admitted or none are. This prevents a bounded queue from retaining only
  // the first part of a logical replication batch.
  bool enqueue_batch(ClientID id,ReplicationPriority p,std::vector<std::vector<std::uint8_t>>batch){
-  auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4)return false;auto&c=i->second;
+  auto i=clients_.find(id.value);if(i==clients_.end()||std::size_t(p)>=4||batch.empty())return false;auto&c=i->second;
   if(c.reject_low_priority_when_slow&&c.metrics&&c.metrics->is_slow(c.metrics_client_id)&&p>=ReplicationPriority::Normal)return false;
   std::size_t bytes=0;std::vector<std::size_t> packet_sizes;packet_sizes.reserve(batch.size());for(const auto&d:batch){if(!valid_packet(d)||bytes>c.max_queued_bytes-d.size())return false;bytes+=d.size();packet_sizes.push_back(d.size());}
   if(c.queued_bytes>c.max_queued_bytes||bytes>c.max_queued_bytes-c.queued_bytes)return false;
@@ -175,18 +175,5 @@ public:
  bool remove_client(ClientID id){auto i=clients_.find(id.value);if(i==clients_.end())return false;if(i->second.metrics)i->second.metrics->remove_client(id.value);clients_.erase(i);return true;}
  std::size_t queued(ClientID id)const{auto i=clients_.find(id.value);if(i==clients_.end())return 0;std::size_t n=0;for(auto&q:i->second.q)n+=q.size();return n;}
  std::size_t queued_bytes(ClientID id)const{auto i=clients_.find(id.value);return i==clients_.end()?0:i->second.queued_bytes;}
-};
-enum class MigrationPhase:std::uint8_t{Idle,Prepared,Frozen,Committed,Activated,Aborted};
-struct RegionMigration{RegionID region{};ServerID source{},target{};std::uint64_t old_epoch{0},new_epoch{0};MigrationPhase phase{MigrationPhase::Idle};};
-class RegionMigrationCoordinator {
- RegionAuthority&authority_;std::unordered_map<std::uint64_t,RegionMigration>m_;
-public:
- explicit RegionMigrationCoordinator(RegionAuthority&a):authority_(a){}
- bool prepare(RegionID r,ServerID from,ServerID to){auto l=authority_.lease(r);if(!l||l->owner!=from||!to||to==from)return false;auto i=m_.find(r.value);if(i!=m_.end()&&i->second.phase!=MigrationPhase::Activated&&i->second.phase!=MigrationPhase::Aborted)return false;m_[r.value]={r,from,to,l->epoch,0,MigrationPhase::Prepared};return true;}
- bool freeze(RegionID r,ServerID from,std::uint64_t epoch){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Prepared||i->second.source!=from||i->second.old_epoch!=epoch||!authority_.is_authority(r,from))return false;i->second.phase=MigrationPhase::Frozen;return true;}
- bool commit(RegionID r){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Frozen||!authority_.transfer(r,i->second.source,i->second.target))return false;i->second.new_epoch=authority_.lease(r)->epoch;i->second.phase=MigrationPhase::Committed;return true;}
- bool activate(RegionID r,ServerID to,std::uint64_t epoch){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase!=MigrationPhase::Committed||i->second.target!=to||i->second.new_epoch!=epoch||!authority_.is_authority(r,to))return false;i->second.phase=MigrationPhase::Activated;return true;}
- bool abort(RegionID r){auto i=m_.find(r.value);if(i==m_.end()||i->second.phase==MigrationPhase::Committed||i->second.phase==MigrationPhase::Activated)return false;i->second.phase=MigrationPhase::Aborted;return true;}
- std::optional<RegionMigration>state(RegionID r)const{auto i=m_.find(r.value);return i==m_.end()?std::nullopt:std::optional<RegionMigration>(i->second);}
 };
 } // namespace dwe::world

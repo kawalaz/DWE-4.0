@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <utility>
 
 using namespace dwe::core;
 
@@ -64,6 +65,8 @@ const HmacCase kHmac[] = {
 } // namespace
 
 int main() {
+    check(to_bytes(nullptr).empty(), "to_bytes treats a null pointer as an empty string");
+    check(to_bytes("").empty(), "to_bytes converts an empty string");
     for (const auto& c : kSha) {
         const auto message = unhex(c.message_hex);
         check(hex(Sha256::hash(message)) == c.digest_hex, std::string("SHA-256: ") + c.label);
@@ -77,6 +80,34 @@ int main() {
             step = step * 5 % 61 + 1;
         }
         check(hex(chunked.finish()) == c.digest_hex, std::string("SHA-256 chunked: ") + c.label);
+        chunked.reset();
+        chunked.update(message);
+        check(hex(chunked.finish()) == c.digest_hex, std::string("SHA-256 reset after finish: ") + c.label);
+    }
+    {
+        // Resetting a partially updated hash must discard and clear the pending block.
+        Sha256 reset_partial;
+        const auto abandoned = to_bytes("discarded partial input");
+        reset_partial.update(abandoned);
+        reset_partial.reset();
+        check(hex(reset_partial.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "SHA-256 reset discards a pending partial block");
+    }
+    {
+        // A zero-length update is a no-op and may safely use a null data pointer.
+        Sha256 empty_update;
+        empty_update.update(nullptr, 0);
+        check(hex(empty_update.finish()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "SHA-256 zero-length null update is a no-op");
+    }
+    {
+        // A null zero-length update must also preserve an already buffered partial block.
+        Sha256 partial_update;
+        const auto prefix = to_bytes("abc");
+        partial_update.update(prefix);
+        partial_update.update(nullptr, 0);
+        check(hex(partial_update.finish()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "SHA-256 zero-length null update preserves a pending partial block");
     }
     {   // FIPS 180-4: one million repetitions of 'a'
         Sha256 s;
@@ -84,9 +115,29 @@ int main() {
         for (int i = 0; i < 1000; ++i) s.update(block);
         check(hex(s.finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256: one million 'a'");
     }
+    {
+        // Default construction must initialize the RFC 2104 empty-key schedule, not an unkeyed SHA state.
+        HmacSha256 empty_key;
+        check(hex(empty_key.compute(std::span<const std::uint8_t>{})) ==
+                  "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad",
+              "HMAC-SHA-256 default constructor uses the empty key");
+    }
     for (const auto& c : kHmac) {
         check(hex(HmacSha256::mac(unhex(c.key_hex), unhex(c.message_hex))) == c.mac_hex, std::string("HMAC-SHA-256: ") + c.label);
     }
+    {
+        // Re-keying replaces both short and long HMAC key schedules.
+        const auto short_key = unhex(kHmac[1].key_hex);
+        const auto long_key = unhex(kHmac[4].key_hex);
+        const auto short_message = unhex(kHmac[1].message_hex);
+        const auto long_message = unhex(kHmac[4].message_hex);
+        HmacSha256 rekeyed(short_key);
+        rekeyed.set_key(long_key);
+        check(hex(rekeyed.compute(long_message)) == kHmac[4].mac_hex, "HMAC re-key from short to long key");
+        rekeyed.set_key(short_key);
+        check(hex(rekeyed.compute(short_message)) == kHmac[1].mac_hex, "HMAC re-key from long to short key");
+    }
+
     {   // The precomputed key schedule must be reusable and give the same result every time.
         const auto key = unhex(kHmac[1].key_hex);
         const HmacSha256 h(key);
@@ -97,7 +148,27 @@ int main() {
         check(hex(h.compute({std::span<const std::uint8_t>(a), std::span<const std::uint8_t>(b)})) == kHmac[1].mac_hex, "HMAC over several parts equals HMAC over the concatenation");
     }
 
-    // Constant-time comparison semantics.
+    {
+        // Assignment must wipe the destination's previous schedule and preserve the source schedule.
+        const auto key = unhex(kHmac[1].key_hex);
+        const auto message = unhex(kHmac[1].message_hex);
+        const auto long_key = unhex(kHmac[4].key_hex);
+        const auto long_message = unhex(kHmac[4].message_hex);
+        HmacSha256 source(key);
+        HmacSha256 destination(unhex(kHmac[0].key_hex));
+        destination = source;
+        check(hex(destination.compute(message)) == kHmac[1].mac_hex, "HMAC copy assignment replaces the key schedule");
+        check(hex(source.compute(message)) == kHmac[1].mac_hex, "HMAC copy assignment preserves the source");
+        HmacSha256 moved;
+        moved = std::move(source);
+        check(hex(moved.compute(message)) == kHmac[1].mac_hex, "HMAC move assignment transfers the key schedule");
+        source.set_key(long_key);
+        check(hex(source.compute(long_message)) == kHmac[4].mac_hex, "HMAC moved-from object can be re-keyed and reused");
+    }
+
+    // Constant-time comparison semantics, including invalid raw-pointer inputs.
+    check(constant_time_equal(nullptr, nullptr, 0), "constant_time_equal accepts null pointers for zero length");
+    check(!constant_time_equal(nullptr, nullptr, 1), "constant_time_equal rejects two null pointers for non-zero length");
     const std::uint8_t x[4] = {1, 2, 3, 4}, y[4] = {1, 2, 3, 4}, z[4] = {1, 2, 3, 5}, w[4] = {0, 2, 3, 4};
     check(constant_time_equal(x, y, 4) && !constant_time_equal(x, z, 4) && !constant_time_equal(x, w, 4), "constant_time_equal");
     check(constant_time_equal(x, z, 3) && constant_time_equal(x, z, 0), "constant_time_equal honours the length");
@@ -110,6 +181,8 @@ int main() {
     check(secret[0] == 0 && secret[7] == 0, "secure_zero clears memory");
 
     // Random sources.
+    check(os_random(nullptr, 0), "the OS random source accepts a null zero-length request");
+    check(!os_random(nullptr, 1), "the OS random source rejects a null non-zero request");
     std::uint8_t r1[32], r2[32];
     check(os_random(r1, sizeof r1) && os_random(r2, sizeof r2), "the OS random source delivers");
     check(!constant_time_equal(r1, r2, 32), "two OS random draws differ");
@@ -118,6 +191,9 @@ int main() {
     check(os_random(big, sizeof big), "the OS random source fills a 4 KiB buffer");
     for (auto byte : big) for (int b = 0; b < 8; ++b) ones += (byte >> b) & 1;
     check(ones > 4096 * 8 * 45 / 100 && ones < 4096 * 8 * 55 / 100, "OS random output is roughly bit-balanced");
+    auto empty_random = deterministic_random(7);
+    check(empty_random(nullptr, 0), "the deterministic source accepts a null zero-length request");
+    check(!empty_random(nullptr, 1), "the deterministic source rejects a null non-zero request");
     auto d1 = deterministic_random(7), d2 = deterministic_random(7), d3 = deterministic_random(8);
     std::uint8_t a1[40], a2[40], a3[40];
     check(d1(a1, sizeof a1) && d2(a2, sizeof a2) && d3(a3, sizeof a3), "the deterministic source always succeeds");

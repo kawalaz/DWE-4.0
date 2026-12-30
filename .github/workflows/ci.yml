@@ -51,17 +51,76 @@ jobs:
         if: runner.os == 'Linux'
         run: ctest --test-dir build --output-on-failure --timeout 300
 
+  postgresql:
+    name: postgresql-libpq (linux)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: dwe
+          POSTGRES_PASSWORD: dwe
+          POSTGRES_DB: dwe_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dwe -d dwe_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DWE_POSTGRESQL_TEST_CONNECTION: "host=127.0.0.1 port=5432 dbname=dwe_test user=dwe password=dwe"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client development files
+        run: sudo apt-get update && sudo apt-get install -y libpq-dev postgresql-client
+      - name: Configure PostgreSQL adapter and integration tests
+        run: cmake -S . -B build-postgresql -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_POSTGRESQL=ON
+      - name: Build PostgreSQL adapter and integration tests
+        run: cmake --build build-postgresql --target dwe_postgresql_region_authority_integration_tests --parallel
+      - name: Apply region authority schema
+        run: psql "$DWE_POSTGRESQL_TEST_CONNECTION" -v ON_ERROR_STOP=1 -f database/postgresql/001_region_authority.sql
+      - name: Reset isolated integration-test database
+        run: psql "$DWE_POSTGRESQL_TEST_CONNECTION" -v ON_ERROR_STOP=1 -c "TRUNCATE dwe_region_authority_lease; UPDATE dwe_region_authority_revision SET revision = 0 WHERE singleton_id = 1"
+      - name: Test PostgreSQL region authority transactions
+        run: ctest --test-dir build-postgresql -R dwe_postgresql_region_authority_integration_tests --output-on-failure --timeout 60
+
   mtls:
     name: mtls-openssl (linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Configure with OpenSSL mTLS
-        run: cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON
+        run: cmake -S . -B build-mtls -DCMAKE_BUILD_TYPE=Release -DDWE_WITH_MTLS=ON -DDWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON
       - name: Build mTLS adapter
         run: cmake --build build-mtls --parallel
       - name: Test mTLS adapter
         run: ctest --test-dir build-mtls -R 'dwe_mtls.*_tests' --output-on-failure --timeout 60
+
+  mtls-windows:
+    name: mtls-openssl (windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenSSL with vcpkg
+        shell: bash
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install openssl:x64-windows
+      - name: Configure with OpenSSL mTLS
+        shell: bash
+        run: |
+          cmake -S . -B build-mtls \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-windows \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDWE_WITH_MTLS=ON \
+            -DDWE_ENABLE_EXPERIMENTAL_MTLS_SEPARATE_PROCESS_TESTS=ON
+      - name: Build mTLS adapter
+        shell: bash
+        run: cmake --build build-mtls --config Release --parallel
+      - name: Test mTLS adapter
+        shell: bash
+        run: ctest --test-dir build-mtls -C Release -R 'dwe_mtls.*_tests' --output-on-failure --timeout 60
 
   # Optional and manual: compiles the experimental GameNetworkingSockets adapter and runs the transport contract test.
   # The adapter has never been built against the real library; a failure here is expected to need code changes.

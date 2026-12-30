@@ -67,6 +67,7 @@ inline void store_be32(std::uint8_t* p, std::uint32_t v) {
 
 void Sha256::reset() {
     std::memcpy(state_, kInitialState, sizeof(state_));
+    secure_zero(buffer_, sizeof(buffer_));
     buffered_ = 0;
     total_bytes_ = 0;
 }
@@ -92,9 +93,22 @@ void Sha256::compress(const std::uint8_t* block) {
     }
     state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
     state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+
+    // The message schedule and working variables can contain key-derived data during HMAC.
+    // Clear them explicitly rather than leaving them in the stack frame.
+    secure_zero(w, sizeof(w));
+    secure_zero(&a, sizeof(a));
+    secure_zero(&b, sizeof(b));
+    secure_zero(&c, sizeof(c));
+    secure_zero(&d, sizeof(d));
+    secure_zero(&e, sizeof(e));
+    secure_zero(&f, sizeof(f));
+    secure_zero(&g, sizeof(g));
+    secure_zero(&h, sizeof(h));
 }
 
 void Sha256::update(const std::uint8_t* data, std::size_t length) {
+    if (length == 0) return;
     total_bytes_ += length;
     if (buffered_ > 0) {
         const std::size_t take = std::min<std::size_t>(64 - buffered_, length);
@@ -126,8 +140,10 @@ Digest256 Sha256::finish() {
     std::uint8_t length_be[8];
     for (int i = 0; i < 8; ++i) length_be[i] = static_cast<std::uint8_t>(bit_length >> (56 - 8 * i));
     update(length_be, 8);  // completes the final block
+    secure_zero(length_be, sizeof(length_be));
     Digest256 out;
     for (int i = 0; i < 8; ++i) store_be32(out.data() + 4 * i, state_[i]);
+    wipe();
     return out;
 }
 
@@ -148,8 +164,13 @@ Digest256 Sha256::hash(std::span<const std::uint8_t> data) {
 void HmacSha256::set_key(std::span<const std::uint8_t> key) {
     std::uint8_t block[64] = {};
     if (key.size() > 64) {
-        const Digest256 digest = Sha256::hash(key);
+        Digest256 digest{};
+        Sha256 hash;
+        hash.update(key);
+        digest = hash.finish();
+        hash.wipe();
         std::memcpy(block, digest.data(), digest.size());
+        secure_zero(digest.data(), digest.size());
     } else if (!key.empty()) {
         std::memcpy(block, key.data(), key.size());
     }
@@ -158,6 +179,9 @@ void HmacSha256::set_key(std::span<const std::uint8_t> key) {
         ipad[i] = static_cast<std::uint8_t>(block[i] ^ 0x36);
         opad[i] = static_cast<std::uint8_t>(block[i] ^ 0x5c);
     }
+    // Re-keying an existing object must erase the previous key-derived schedule first.
+    inner_.wipe();
+    outer_.wipe();
     inner_.reset();
     inner_.update(ipad, 64);
     outer_.reset();
@@ -165,6 +189,32 @@ void HmacSha256::set_key(std::span<const std::uint8_t> key) {
     secure_zero(block, sizeof(block));
     secure_zero(ipad, sizeof(ipad));
     secure_zero(opad, sizeof(opad));
+}
+
+HmacSha256::HmacSha256(HmacSha256&& other) noexcept
+    : inner_(other.inner_), outer_(other.outer_) {
+    other.inner_.wipe();
+    other.outer_.wipe();
+}
+
+HmacSha256& HmacSha256::operator=(const HmacSha256& other) {
+    if (this == &other) return *this;
+    inner_.wipe();
+    outer_.wipe();
+    inner_ = other.inner_;
+    outer_ = other.outer_;
+    return *this;
+}
+
+HmacSha256& HmacSha256::operator=(HmacSha256&& other) noexcept {
+    if (this == &other) return *this;
+    inner_.wipe();
+    outer_.wipe();
+    inner_ = other.inner_;
+    outer_ = other.outer_;
+    other.inner_.wipe();
+    other.outer_.wipe();
+    return *this;
 }
 
 HmacSha256::~HmacSha256() {
@@ -175,9 +225,10 @@ HmacSha256::~HmacSha256() {
 Digest256 HmacSha256::compute(std::initializer_list<std::span<const std::uint8_t>> parts) const {
     Sha256 inner = inner_;
     for (const auto& part : parts) inner.update(part);
-    const Digest256 inner_digest = inner.finish();
+    Digest256 inner_digest = inner.finish();
     Sha256 outer = outer_;
     outer.update(inner_digest.data(), inner_digest.size());
+    secure_zero(inner_digest.data(), inner_digest.size());
     const Digest256 result = outer.finish();
     inner.wipe();  // the working copies started from the key schedule
     outer.wipe();
@@ -189,6 +240,8 @@ Digest256 HmacSha256::mac(std::span<const std::uint8_t> key, std::span<const std
 }
 
 bool constant_time_equal(const std::uint8_t* a, const std::uint8_t* b, std::size_t length) {
+    if (length == 0) return true;
+    if (a == nullptr || b == nullptr) return false;
     std::uint8_t difference = 0;
     for (std::size_t i = 0; i < length; ++i) difference = static_cast<std::uint8_t>(difference | (a[i] ^ b[i]));
     return difference == 0;
@@ -201,6 +254,7 @@ void secure_zero(void* data, std::size_t length) {
 
 bool os_random(std::uint8_t* out, std::size_t length) {
     if (length == 0) return true;
+    if (out == nullptr) return false;
 #if defined(_WIN32)
     while (length > 0) {
         const ULONG chunk = static_cast<ULONG>(std::min<std::size_t>(length, 1u << 20));
@@ -216,6 +270,7 @@ bool os_random(std::uint8_t* out, std::size_t length) {
             if (errno == EINTR) continue;
             break;  // e.g. ENOSYS on a very old kernel: try /dev/urandom below
         }
+        if (got == 0) break;  // Avoid a zero-progress loop; try /dev/urandom below.
         out += got;
         length -= static_cast<std::size_t>(got);
     }
@@ -249,6 +304,8 @@ RandomFn deterministic_random(std::uint64_t seed) {
     // splitmix64 stream; shared state so copies of the function continue the same sequence.
     auto state = std::make_shared<std::uint64_t>(seed + 0x9E3779B97F4A7C15ULL);
     return [state](std::uint8_t* out, std::size_t length) {
+        if (length == 0) return true;
+        if (out == nullptr) return false;
         for (std::size_t i = 0; i < length; i += 8) {
             std::uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
@@ -261,6 +318,7 @@ RandomFn deterministic_random(std::uint64_t seed) {
 }
 
 std::vector<std::uint8_t> to_bytes(const char* text) {
+    if (text == nullptr) return {};
     const std::size_t n = std::strlen(text);
     return std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text), reinterpret_cast<const std::uint8_t*>(text) + n);
 }

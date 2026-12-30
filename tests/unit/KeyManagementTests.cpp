@@ -14,10 +14,15 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <limits>
 #include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using namespace std::chrono;
 using namespace dwe::core;
@@ -255,21 +260,131 @@ int main() {
         };
         const std::string good_hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         std::string err;
+        const auto impossible_minimum = std::numeric_limits<std::size_t>::max();
         auto ok = load_secret_file(write("good", good_hex + "\n"), 16, &err);
+        const std::string maximum_secret_hex(4096 * 2, 'a');
+        const std::string oversized_secret_hex(4097 * 2, 'a');
+        check(load_secret_file(write("maximum_secret", maximum_secret_hex), 4096, &err).has_value(),
+              "a file secret at the 4096-byte maximum is accepted");
+        check(!load_secret_file(write("oversized_secret", oversized_secret_hex), 16, &err),
+              "a file secret above the 4096-byte maximum is refused");
+        check(!load_secret_file(write("too_large_minimum", good_hex), impossible_minimum, &err) &&
+                  err.find("4096-byte maximum") != std::string::npos,
+              "an impossible file-secret minimum is rejected without diagnostic overflow");
+        const std::string good_path = write("nul_path", good_hex);
+        const std::string nul_path = good_path + static_cast<char>(0) + "ignored";
+        check(!load_secret_file(nul_path, 16, &err) && err.find("null byte") != std::string::npos,
+              "a secret-file path with an embedded null byte is refused");
+        const std::string nul_content = good_hex + std::string(1, '\0') + "ignored";
+        check(!load_secret_file(write("nul_content", nul_content), 16, &err) &&
+                  err.find("null byte") != std::string::npos,
+              "a secret file with an embedded null byte is refused rather than truncated");
         check(ok && ok->size() == 32 && (*ok)[0] == 0x00 && (*ok)[31] == 0xff, "a hex secret with a trailing newline loads");
         check(load_secret_file(write("crlf", "  " + good_hex + "\r\n"), 16, &err).has_value(), "surrounding whitespace and CRLF are ignored");
         check(!load_secret_file(write("short", "0011223344"), 16, &err) && !err.empty(), "a secret shorter than the minimum is refused");
+        check(load_secret_file(write("good_after_error", good_hex), 16, &err).has_value() && err.empty(),
+              "a successful secret-file load clears a previous error");
         check(!load_secret_file(write("nothex", "zz11223344556677889900112233445566"), 16, &err), "a non-hex secret is refused");
         check(!load_secret_file(write("empty", ""), 16, &err), "an empty file is refused");
         check(!load_secret_file((dir / "missing").string(), 16, &err) && err.find("cannot read") != std::string::npos, "a missing file is reported");
         check(!load_secret_file(dir.string(), 16, &err), "a directory is refused");
+        const std::string regular_file_parent = write("secret_parent_file", good_hex);
+        check(!load_secret_file((fs::path(regular_file_parent) / "child").string(), 16, &err),
+              "a secret file path beneath a regular-file parent component is refused");
+        const std::string oversized_line(16 * 1024 + 1, 'a');
+        check(!load_secret_file(write("oversized", oversized_line + "\n" + good_hex), 16, &err) &&
+                  err.find("cannot read") != std::string::npos,
+              "a secret file with an oversized first line is refused");
 #ifndef _WIN32
         const std::string open_file = write("open", good_hex, /*restrict_access=*/false);
         fs::permissions(open_file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
-        check(!load_secret_file(open_file, 16, &err) && err.find("chmod 600") != std::string::npos, "a secret file readable by group/others is refused");
+        check(!load_secret_file(open_file, 16, &err) && err.find("0600 or 0400") != std::string::npos, "a secret file readable by group/others is refused");
+        const std::string owner_read_write = write("owner_read_write", good_hex);
+        fs::permissions(owner_read_write, fs::perms::owner_read | fs::perms::owner_write,
+                        fs::perm_options::replace);
+        check(load_secret_file(owner_read_write, 16, &err).has_value(),
+              "mode 0600 is accepted");
+        const std::string group_writable = write("group_writable", good_hex);
+        fs::permissions(group_writable, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_write,
+                        fs::perm_options::replace);
+        check(!load_secret_file(group_writable, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a group-writable secret file is refused");
         const std::string owner_only = write("owner_only", good_hex);
         fs::permissions(owner_only, fs::perms::owner_read, fs::perm_options::replace);
         check(load_secret_file(owner_only, 16, &err).has_value(), "mode 0400 is fine");
+        const std::string owner_executable = write("owner_executable", good_hex);
+        fs::permissions(owner_executable, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_executable, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "an owner-executable secret file with mode 0700 is refused");
+        const std::string owner_write_only = write("owner_write_only", good_hex);
+        fs::permissions(owner_write_only, fs::perms::owner_write, fs::perm_options::replace);
+        check(!load_secret_file(owner_write_only, 16, &err),
+              "an owner-write-only secret file with mode 0200 is refused");
+        const std::string owner_setuid = write("owner_setuid", good_hex);
+        fs::permissions(owner_setuid, fs::perms::owner_read | fs::perms::owner_write | fs::perms::set_uid,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_setuid, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a secret file with the set-user-ID bit is refused");
+        const std::string owner_setgid = write("owner_setgid", good_hex);
+        fs::permissions(owner_setgid, fs::perms::owner_read | fs::perms::owner_write | fs::perms::set_gid,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_setgid, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a secret file with the set-group-ID bit is refused");
+        const std::string owner_sticky = write("owner_sticky", good_hex);
+        fs::permissions(owner_sticky, fs::perms::owner_read | fs::perms::owner_write | fs::perms::sticky_bit,
+                        fs::perm_options::replace);
+        check(!load_secret_file(owner_sticky, 16, &err) && err.find("0600 or 0400") != std::string::npos,
+              "a secret file with the sticky bit is refused");
+        const std::string symlink_file = (dir / "secret_symlink").string();
+        std::error_code symlink_error;
+        fs::create_symlink(owner_only, symlink_file, symlink_error);
+        check(!symlink_error, "create secret-file symlink fixture");
+        if (!symlink_error)
+            check(!load_secret_file(symlink_file, 16, &err),
+                  "a symlink secret file is refused even when its target is owner-only");
+        const std::string symlink_directory = (dir / "secret_directory_symlink").string();
+        std::error_code directory_symlink_error;
+        fs::create_directory_symlink(dir, symlink_directory, directory_symlink_error);
+        check(!directory_symlink_error, "create secret-file parent-directory symlink fixture");
+        if (!directory_symlink_error)
+            check(!load_secret_file((fs::path(symlink_directory) / "owner_only").string(), 16, &err),
+                  "a secret file beneath a symlinked parent directory is refused");
+        const std::string fifo_file = (dir / "secret_fifo").string();
+        const int fifo_result = ::mkfifo(fifo_file.c_str(), 0600);
+        check(fifo_result == 0, "create secret-file FIFO fixture");
+        if (fifo_result == 0)
+            check(!load_secret_file(fifo_file, 16, &err) && err.find("not a regular file") != std::string::npos,
+                  "a FIFO secret file is rejected without waiting for a writer");
+#else
+        const std::string symlink_target = write("symlink_target", good_hex);
+        const std::string symlink_file = (dir / "secret_symlink").string();
+        std::error_code symlink_error;
+        fs::create_symlink(symlink_target, symlink_file, symlink_error);
+        check(!symlink_error, "create Windows secret-file symlink fixture");
+        if (!symlink_error)
+            check(!load_secret_file(symlink_file, 16, &err),
+                  "a Windows reparse-point secret file is refused");
+        const std::string symlink_directory = (dir / "secret_directory_symlink").string();
+        std::error_code directory_symlink_error;
+        fs::create_directory_symlink(dir, symlink_directory, directory_symlink_error);
+        check(!directory_symlink_error, "create Windows secret-file parent-directory symlink fixture");
+        if (!directory_symlink_error)
+            check(!load_secret_file((fs::path(symlink_directory) / "symlink_target").string(), 16, &err),
+                  "a Windows secret file beneath a reparse-point parent directory is refused");
+        const fs::path nested_parent = dir / "secret_real_parent";
+        std::error_code nested_directory_error;
+        fs::create_directory(nested_parent, nested_directory_error);
+        check(!nested_directory_error, "create real nested parent for Windows ancestor-reparse fixture");
+        if (!nested_directory_error) {
+            const fs::path nested_target = nested_parent / "nested_target";
+            std::ofstream(nested_target, std::ios::binary) << good_hex;
+            check(load_secret_file(nested_target.string(), 16, &err).has_value(),
+                  "a Windows secret file beneath a real nested parent directory is accepted");
+            check(!directory_symlink_error &&
+                      !load_secret_file((fs::path(symlink_directory) / nested_parent.filename() / nested_target.filename()).string(), 16, &err),
+                  "a Windows secret file is refused when a reparse point is above its real immediate parent");
+        }
 #endif
         // environment
         auto set_env = [](const char* name, const char* value) {
@@ -279,9 +394,21 @@ int main() {
             if (value) setenv(name, value, 1); else unsetenv(name);
 #endif
         };
+        check(!secret_from_environment(nullptr, 16, &err).has_value() &&
+                  err.find("name is empty") != std::string::npos,
+              "a null environment-variable name is rejected");
+        check(!secret_from_environment("", 16, &err).has_value() &&
+                  err.find("name is empty") != std::string::npos,
+              "an empty environment-variable name is rejected");
+        check(!secret_from_environment("DWE=TEST_SECRET", 16, &err).has_value() &&
+                  err.find("name contains") != std::string::npos,
+              "an environment-variable name containing equals is rejected");
         set_env("DWE_TEST_SECRET", nullptr);
         check(!secret_from_environment("DWE_TEST_SECRET", 16, &err).has_value() && err.empty(), "an unset variable is not an error");
         set_env("DWE_TEST_SECRET", good_hex.c_str());
+        check(!secret_from_environment("DWE_TEST_SECRET", impossible_minimum, &err) &&
+                  err.find("4096-byte maximum") != std::string::npos,
+              "a set environment secret with an impossible minimum is rejected without diagnostic overflow");
         const auto env_ok = secret_from_environment("DWE_TEST_SECRET", 16, &err);
         check(env_ok && env_ok->size() == 32, "a secret in the environment loads");
         set_env("DWE_TEST_SECRET", "abcd");

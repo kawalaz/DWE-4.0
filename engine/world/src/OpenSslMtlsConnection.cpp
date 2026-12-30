@@ -156,13 +156,15 @@ MtlsIoResult OpenSslMtlsConnection::classify_ssl_result(int result, int success_
         return {static_cast<MtlsIoStatus>(success_status), 0, 0, 0};
     const int error = SSL_get_error(ssl_, result);
     const int native_error = bio_state_ ? bio_state_->native_error : 0;
+    const auto openssl_error = ERR_peek_last_error();
+    const auto verify_result = ssl_ ? SSL_get_verify_result(ssl_) : X509_V_OK;
     if (error == SSL_ERROR_WANT_READ)
-        return {MtlsIoStatus::WantRead, 0, error, native_error};
+        return {MtlsIoStatus::WantRead, 0, error, native_error, openssl_error, verify_result};
     if (error == SSL_ERROR_WANT_WRITE)
-        return {MtlsIoStatus::WantWrite, 0, error, native_error};
+        return {MtlsIoStatus::WantWrite, 0, error, native_error, openssl_error, verify_result};
     if (error == SSL_ERROR_ZERO_RETURN)
-        return {MtlsIoStatus::Closed, 0, error, native_error};
-    return {MtlsIoStatus::Error, 0, error, native_error};
+        return {MtlsIoStatus::Closed, 0, error, native_error, openssl_error, verify_result};
+    return {MtlsIoStatus::Error, 0, error, native_error, openssl_error, verify_result};
 }
 
 MtlsIoResult OpenSslMtlsConnection::advance_handshake() {
@@ -184,8 +186,9 @@ MtlsIoResult OpenSslMtlsConnection::read(std::span<std::uint8_t> destination) {
     const int result = SSL_read_ex(ssl_, destination.data(), destination.size(), &bytes);
     if (result == 1) return {MtlsIoStatus::Complete, bytes, 0, 0};
     auto status = classify_ssl_result(result, static_cast<int>(MtlsIoStatus::Complete));
-    if (status.status == MtlsIoStatus::Closed || status.status == MtlsIoStatus::Error)
-        close();
+    // Preserve SSL state after peer close_notify so the control channel can answer it
+    // with our own close_notify via advance_shutdown().
+    if (status.status == MtlsIoStatus::Error) close();
     return status;
 }
 
@@ -197,8 +200,9 @@ MtlsIoResult OpenSslMtlsConnection::write(std::span<const std::uint8_t> source) 
     const int result = SSL_write_ex(ssl_, source.data(), source.size(), &bytes);
     if (result == 1) return {MtlsIoStatus::Complete, bytes, 0, 0};
     auto status = classify_ssl_result(result, static_cast<int>(MtlsIoStatus::Complete));
-    if (status.status == MtlsIoStatus::Closed || status.status == MtlsIoStatus::Error)
-        close();
+    // As with read(), preserve SSL state on a peer close_notify so shutdown can be
+    // completed even if a pending application write observes it first.
+    if (status.status == MtlsIoStatus::Error) close();
     return status;
 }
 

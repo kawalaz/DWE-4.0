@@ -38,6 +38,14 @@ public:
     }
 
     bool set_server_availability(ServerID server, ServerAvailability availability) {
+        switch (availability) {
+        case ServerAvailability::Online:
+        case ServerAvailability::Draining:
+        case ServerAvailability::Offline:
+            break;
+        default:
+            return false;
+        }
         auto it = servers_.find(server.value);
         if (!server || it == servers_.end()) return false;
         it->second = availability;
@@ -110,6 +118,28 @@ public:
         if (it == regions_.end() || it->second.owner != expected_owner ||
             it->second.epoch != expected_epoch ||
             it->second.status != RegionRouteStatus::Migrating) return false;
+        it->second.status = RegionRouteStatus::Active;
+        it->second.migration_target = {};
+        return true;
+    }
+
+    // Rebuild this process-local route from an authoritative lease read.
+    // Older epochs and same-epoch owner conflicts are rejected; equal matching epochs
+    // clear stale migration state, while newer epochs replace the local route.
+    bool reconcile_authority(RegionID region, ServerID owner, std::uint64_t epoch) {
+        // A lease remains authoritative even when its owner is currently offline.
+        // Preserve the owner/epoch and let lookup() expose Unavailable until it recovers.
+        if (!region || !owner || epoch == 0 || !servers_.contains(owner.value)) return false;
+        auto it = regions_.find(region.value);
+        if (it == regions_.end()) {
+            regions_.emplace(region.value,
+                             RegionRoute{region, owner, epoch, RegionRouteStatus::Active, {}});
+            return true;
+        }
+        if (epoch < it->second.epoch ||
+            (epoch == it->second.epoch && owner != it->second.owner)) return false;
+        it->second.owner = owner;
+        it->second.epoch = epoch;
         it->second.status = RegionRouteStatus::Active;
         it->second.migration_target = {};
         return true;
