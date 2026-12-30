@@ -12,9 +12,15 @@ public:
     explicit CommitThenLoseTransferAcknowledgementStore(IRegionAuthorityStore& backing)
         : backing_(backing) {}
 
+    bool lose_next_assign_acknowledgement{false};
     bool lose_next_transfer_acknowledgement{false};
     bool assign(RegionID region, ServerID owner) override {
-        return backing_.assign(region, owner);
+        const bool committed = backing_.assign(region, owner);
+        if (committed && lose_next_assign_acknowledgement) {
+            lose_next_assign_acknowledgement = false;
+            return false;
+        }
+        return committed;
     }
     bool can_transfer(RegionID region, ServerID expected_owner,
                       std::uint64_t expected_epoch, ServerID next_owner) const override {
@@ -653,6 +659,27 @@ int main() {
     malformed_page_store.page.next_after = RegionID{10};
     check(!malformed_page_migration.reconcile_page({}, 2), "zero-owner lease rejected as malformed page");
     check(malformed_page_directory.region_count() == 0, "invalid lease page applies no routes");
+
+    // Initial lease assignment can also commit while its acknowledgement is lost.
+    RegionAuthority assigned_authority;
+    CommitThenLoseTransferAcknowledgementStore uncertain_assignment_store(assigned_authority);
+    WorldRegionDirectory uncertain_assignment_directory;
+    RegionMigrationCoordinator uncertain_assignment_migration(
+        uncertain_assignment_store, uncertain_assignment_directory);
+    check(uncertain_assignment_directory.register_server({49}),
+          "register owner for lost assignment acknowledgement");
+    uncertain_assignment_store.lose_next_assign_acknowledgement = true;
+    check(uncertain_assignment_migration.assign_region({490}, {49}),
+          "committed initial lease is recognized after assignment acknowledgement loss");
+    const auto uncertain_assignment_lease = assigned_authority.lease({490});
+    const auto uncertain_assignment_route = uncertain_assignment_migration.lookup({490});
+    check(uncertain_assignment_lease && uncertain_assignment_lease->owner == ServerID{49} &&
+          uncertain_assignment_lease->epoch == 1,
+          "authoritative store retains the committed initial lease");
+    check(uncertain_assignment_route && uncertain_assignment_route->owner == ServerID{49} &&
+          uncertain_assignment_route->epoch == 1 &&
+          uncertain_assignment_route->status == RegionRouteStatus::Active,
+          "lost assignment acknowledgement recovery publishes the durable route");
 
     // A durable transfer may commit while its acknowledgement is lost. The
     // coordinator must resolve the outcome from the shared authority store.
