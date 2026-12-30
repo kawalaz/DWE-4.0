@@ -4028,15 +4028,15 @@ int main(){
          "encode next valid generation for active/previous retention test");
    if(next_checkpoint_bytes&&next_segment_bytes){
     check(generation_checkpoints.publish(next_checkpoint,generation_lock)==
-           FileRegionHandoffJournalCheckpointStoreResult::Durable&&
+           RegionHandoffJournalCheckpointStoreResult::Durable&&
           generation_segments.publish(next_segment,generation_lock)==
-           FileRegionHandoffJournalLogSegmentStoreResult::Durable,
+           RegionHandoffJournalLogSegmentStoreResult::Durable,
           "publish immutable files for next retained generation");
     RegionHandoffJournalManifest next_manifest{2,32,42,next_checkpoint.last_global_sequence,
      region_handoff_journal_detail::checksum(*next_checkpoint_bytes),
      RegionHandoffJournalLogSegmentCodec::digest(*next_segment_bytes)};
     check(generation_manifests.publish(next_manifest,generation_lock)==
-           FileRegionHandoffJournalManifestStoreResult::Durable,
+           RegionHandoffJournalManifestStoreResult::Durable,
           "rotate manifests and retain prior generation");
     touch(generation_root/"checkpoints"/"checkpoint-103.dwhc");
     touch(generation_root/"segments"/"log-segment-103.dwhl");

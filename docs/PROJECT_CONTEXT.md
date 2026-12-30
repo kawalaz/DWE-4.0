@@ -4257,3 +4257,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a rotation-backed regression test that publishes a second valid generation, making the first generation the retained previous manifest.
 - The collection pass must preserve both active and previous checkpoint/segment files while deleting only an unrelated immutable generation.
 - No local build/test claimed; exact-SHA CI is required.
+
+
+### Fix active/previous journal GC retention test compilation (2026-12-31)
+- Corrected the test fixture to use the public `RegionHandoffJournal*StoreResult` enum names exported by the checkpoint, segment, and manifest stores. The previous `FileRegionHandoffJournal*StoreResult` names did not exist and caused all build variants compiling `RegionHandoffJournalTests.cpp` to fail.
+- Re-run the full CI matrix against the exact correction commit; no local build/test was run. No PR/merge; `master` remains untouched.
