@@ -4015,7 +4015,46 @@ int main(){
          collected_plan.obsolete_checkpoint_generations==std::vector<std::uint64_t>({100})&&
          collected_plan.obsolete_log_segment_generations==std::vector<std::uint64_t>({100}),
          "journal generation GC deletes only unreferenced immutable candidates and confirms durability");
-   auto broken=good;broken.generation=2;broken.log_generation=42;
+
+   // After rotation, both active and previous manifests retain their immutable
+   // files. Only a third, unreferenced generation may be collected.
+   auto next_checkpoint=generation_checkpoint;
+   next_checkpoint.generation=32;
+   auto next_segment=generation_segment;
+   next_segment.generation=42;
+   const auto next_checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(next_checkpoint);
+   const auto next_segment_bytes=RegionHandoffJournalLogSegmentCodec::encode(next_segment);
+   check(next_checkpoint_bytes&&next_segment_bytes,
+         "encode next valid generation for active/previous retention test");
+   if(next_checkpoint_bytes&&next_segment_bytes){
+    check(generation_checkpoints.publish(next_checkpoint,generation_lock)==
+           FileRegionHandoffJournalCheckpointStoreResult::Durable&&
+          generation_segments.publish(next_segment,generation_lock)==
+           FileRegionHandoffJournalLogSegmentStoreResult::Durable,
+          "publish immutable files for next retained generation");
+    RegionHandoffJournalManifest next_manifest{2,32,42,next_checkpoint.last_global_sequence,
+     region_handoff_journal_detail::checksum(*next_checkpoint_bytes),
+     RegionHandoffJournalLogSegmentCodec::digest(*next_segment_bytes)};
+    check(generation_manifests.publish(next_manifest,generation_lock)==
+           FileRegionHandoffJournalManifestStoreResult::Durable,
+          "rotate manifests and retain prior generation");
+    touch(generation_root/"checkpoints"/"checkpoint-103.dwhc");
+    touch(generation_root/"segments"/"log-segment-103.dwhl");
+    RegionHandoffJournalGenerationGcPlan retained_plan;
+    const auto retained_result=FileRegionHandoffJournalGenerationGarbageCollection::collect_from_directories(
+     generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+     generation_checkpoints,generation_segments,generation_lock,&retained_plan);
+    check(retained_result==RegionHandoffJournalGenerationGcPlanResult::Collected&&
+          std::filesystem::exists(generation_root/"checkpoints"/"checkpoint-31.dwhc")&&
+          std::filesystem::exists(generation_root/"segments"/"log-segment-41.dwhl")&&
+          std::filesystem::exists(generation_root/"checkpoints"/"checkpoint-32.dwhc")&&
+          std::filesystem::exists(generation_root/"segments"/"log-segment-42.dwhl")&&
+          !std::filesystem::exists(generation_root/"checkpoints"/"checkpoint-103.dwhc")&&
+          !std::filesystem::exists(generation_root/"segments"/"log-segment-103.dwhl"),
+          "GC preserves both active and previous generations while collecting only an unreferenced generation");
+   }
+
+   auto broken=good;broken.generation=3;broken.log_generation=43;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
 

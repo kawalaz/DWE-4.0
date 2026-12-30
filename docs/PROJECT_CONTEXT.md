@@ -4252,3 +4252,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Any failed or ambiguous deletion/durability confirmation stops the run with `Indeterminate`; already removed unreferenced files are not restored and the next run replans from disk. No manifest, mutable active segment, temp file, legacy journal, or unknown file is targeted.
 - Added success and fail-closed tests: if either retained manifest points to a missing/corrupt immutable generation, GC must leave all orphan candidates untouched. Cross-platform CI is required; no local build/test is claimed.
 - Trust boundary: the coordination lock serializes cooperating journal processes. The GC API is not intended to defend against an untrusted process that can mutate these directories concurrently outside that lock.
+
+### Verify active and previous generation retention during GC (2026-12-31)
+- Added a rotation-backed regression test that publishes a second valid generation, making the first generation the retained previous manifest.
+- The collection pass must preserve both active and previous checkpoint/segment files while deleting only an unrelated immutable generation.
+- No local build/test claimed; exact-SHA CI is required.
