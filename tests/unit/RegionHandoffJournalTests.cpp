@@ -14,6 +14,7 @@
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
 #include "dwe/world/FileRegionHandoffJournalRotation.h"
 #include "dwe/world/FileRegionHandoffJournalV1Migration.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationGarbageCollection.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -140,6 +141,20 @@ struct CommitThenIndeterminateLogSegmentPublisher {
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
+ // Dry-run GC candidate filtering is bounded, deterministic and protects retained IDs.
+ {
+  std::vector<std::uint64_t> obsolete;
+  const bool duplicate=region_handoff_journal_generation_gc_detail::filter_candidates(
+   {9,3,7,3},{3,7},8,obsolete);
+  check(!duplicate&&obsolete.empty(),"reject duplicate IDs in GC inventory");
+  const bool oversized=region_handoff_journal_generation_gc_detail::filter_candidates(
+   {9,3,7},{3,7},2,obsolete);
+  check(!oversized&&obsolete.empty(),"reject GC inventory above configured bound");
+  const bool valid=region_handoff_journal_generation_gc_detail::filter_candidates(
+   {9,3,7},{3,7},3,obsolete);
+  check(valid&&obsolete.size()==1&&obsolete.front()==9,
+        "dry-run GC excludes active and previous retained generations");
+ }
  // Active DWHL files persist the header once and append one contiguous record at a time.
  const auto active_segment_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-active-segment-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

@@ -4231,3 +4231,12 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - GC must require a valid active manifest and a valid previous manifest when present, then fully verify every referenced checkpoint and immutable sealed segment before considering deletion. Any malformed manifest, missing/corrupt referenced file, or ambiguous I/O aborts before deletion.
 - Only explicitly inventoried immutable checkpoint and sealed-segment files not referenced by either retained manifest may be candidates. Mutable active files, v1 journal, manifests, temporary files, and unknown files are excluded. Deletion must use pinned no-follow directory handles and stop on ambiguous durability outcomes; a later pass may retry remaining files.
 - Initial API should expose a dry-run plan and bounded explicit candidate inventory. Mutable active-segment retention remains out of scope because its paths are resolver-owned. This is the safety contract; implementation and exact-SHA CI remain pending. No local build/test; no PR/merge; master untouched.
+
+
+### Add dry-run journal generation GC planner (2026-12-30)
+
+- Added an explicit, bounded candidate-inventory planner; it does not enumerate directories or delete files.
+- Strictly loads active and optional previous manifests, then validates every retained checkpoint and immutable segment against generation, base sequence, codec and manifest digest before producing a plan.
+- Filters retained checkpoint/log generation IDs, rejects zero/duplicate IDs and over-limit inventories, and returns deterministic sorted obsolete ID lists.
+- Mutable active segments, manifests, temporary files, legacy v1 journals and unknown files are outside the candidate model.
+- This is planning-only. Secure file inventory verification and deletion APIs remain pending; no deletion is performed.
