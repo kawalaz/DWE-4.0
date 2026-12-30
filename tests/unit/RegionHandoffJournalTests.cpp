@@ -4672,6 +4672,48 @@ int main(){
  check(!rotation_append_cleanup_error,"remove append-versus-rotation test directory");
 
 
+ // Destructive maintenance requires a strict active/previous manifest snapshot.
+ const auto strict_manifest_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-strict-manifest-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock strict_lock(strict_manifest_root/"journal.lock");
+  check(strict_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for strict maintenance manifest snapshot");
+  FileRegionHandoffJournalManifestStore strict_store(strict_manifest_root/"manifests");
+  RegionHandoffJournalManifest active{2,52,62,7,101,202};
+  check(strict_store.publish(active,strict_lock)==RegionHandoffJournalManifestStoreResult::Durable,
+        "publish active manifest for strict maintenance snapshot");
+  std::optional<RegionHandoffJournalManifest> loaded_active,loaded_previous;
+  check(strict_store.load_for_maintenance(loaded_active,loaded_previous,strict_lock)==
+          RegionHandoffJournalManifestMaintenanceLoadResult::Loaded&&
+        loaded_active&&loaded_active->generation==2&&!loaded_previous,
+        "strict maintenance snapshot accepts valid active manifest without previous");
+  const auto previous_path=strict_manifest_root/"manifests"/"manifest.previous.dwhm";
+  {
+   std::ofstream corrupt_previous(previous_path,std::ios::binary|std::ios::trunc);
+   const char damage[]={'D','W','H','M'};
+   corrupt_previous.write(damage,sizeof(damage));
+  }
+  check(strict_store.load_for_maintenance(loaded_active,loaded_previous,strict_lock)==
+          RegionHandoffJournalManifestMaintenanceLoadResult::InvalidData&&
+        !loaded_active&&!loaded_previous,
+        "strict maintenance snapshot rejects corrupt previous instead of silently skipping it");
+  std::error_code remove_previous_error;
+  std::filesystem::remove(previous_path,remove_previous_error);
+  check(!remove_previous_error,"remove corrupt previous manifest fixture");
+  std::error_code remove_active_error;
+  std::filesystem::remove(strict_manifest_root/"manifests"/"manifest.active.dwhm",remove_active_error);
+  check(!remove_active_error,"remove active manifest fixture");
+  check(strict_store.load_for_maintenance(loaded_active,loaded_previous,strict_lock)==
+          RegionHandoffJournalManifestMaintenanceLoadResult::MissingActive,
+        "strict maintenance snapshot refuses previous-only state");
+ }
+ std::error_code strict_manifest_cleanup_error;
+ std::filesystem::remove_all(strict_manifest_root,strict_manifest_cleanup_error);
+ check(!strict_manifest_cleanup_error,"remove strict manifest snapshot test directory");
+
+
  // Migrate a validated legacy v1 file without rewriting or deleting its source.
  const auto v1_migration_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-v1-migration-"+std::to_string(

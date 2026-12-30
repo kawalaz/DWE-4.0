@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -35,6 +36,10 @@ namespace dwe::world {
 
 enum class RegionHandoffJournalManifestStoreResult : std::uint8_t {
     Durable, AlreadyCurrent, InvalidManifest, StaleGeneration, LockNotHeld, IoError, Indeterminate
+};
+
+enum class RegionHandoffJournalManifestMaintenanceLoadResult : std::uint8_t {
+    Loaded, MissingActive, InvalidData, LockNotHeld, IoError
 };
 
 // Publishes the active manifest only after preserving the previous active bytes.
@@ -189,6 +194,54 @@ public:
 
     bool load_candidates(std::vector<RegionHandoffJournalManifest>& out) const {
         return load_candidates_result(out) == FileRegionHandoffJournalLoadResult::Loaded;
+    }
+
+    // Strict snapshot for destructive maintenance. Unlike recovery candidate
+    // loading, this never skips a malformed manifest or falls back to previous:
+    // GC must prove both retained roots are understood before deleting anything.
+    RegionHandoffJournalManifestMaintenanceLoadResult load_for_maintenance(
+        std::optional<RegionHandoffJournalManifest>& active,
+        std::optional<RegionHandoffJournalManifest>& previous,
+        const FileRegionHandoffJournalCoordinationLock& coordination_lock) const {
+        active.reset();
+        previous.reset();
+        auto local_transaction = coordination_lock.acquire_local_transaction();
+        if (!coordination_lock.owns_lock())
+            return RegionHandoffJournalManifestMaintenanceLoadResult::LockNotHeld;
+#ifndef _WIN32
+        if (!directory_is_linked())
+            return RegionHandoffJournalManifestMaintenanceLoadResult::IoError;
+#endif
+        std::lock_guard lock(mutex_);
+        std::vector<std::uint8_t> bytes;
+        auto result = read_bytes(active_path(), bytes);
+        if (result == FileRegionHandoffJournalLoadResult::Missing)
+            return RegionHandoffJournalManifestMaintenanceLoadResult::MissingActive;
+        if (result == FileRegionHandoffJournalLoadResult::IoError)
+            return RegionHandoffJournalManifestMaintenanceLoadResult::IoError;
+        if (result != FileRegionHandoffJournalLoadResult::Loaded)
+            return RegionHandoffJournalManifestMaintenanceLoadResult::InvalidData;
+        RegionHandoffJournalManifest decoded_active;
+        if (!RegionHandoffJournalManifestCodec::decode(bytes, decoded_active))
+            return RegionHandoffJournalManifestMaintenanceLoadResult::InvalidData;
+
+        bytes.clear();
+        result = read_bytes(previous_path(), bytes);
+        if (result == FileRegionHandoffJournalLoadResult::IoError)
+            return RegionHandoffJournalManifestMaintenanceLoadResult::IoError;
+        if (result == FileRegionHandoffJournalLoadResult::InvalidData)
+            return RegionHandoffJournalManifestMaintenanceLoadResult::InvalidData;
+        std::optional<RegionHandoffJournalManifest> decoded_previous;
+        if (result == FileRegionHandoffJournalLoadResult::Loaded) {
+            RegionHandoffJournalManifest value;
+            if (!RegionHandoffJournalManifestCodec::decode(bytes, value) ||
+                value.generation >= decoded_active.generation)
+                return RegionHandoffJournalManifestMaintenanceLoadResult::InvalidData;
+            decoded_previous = value;
+        }
+        active = decoded_active;
+        previous = std::move(decoded_previous);
+        return RegionHandoffJournalManifestMaintenanceLoadResult::Loaded;
     }
 
 private:
