@@ -163,6 +163,14 @@ public:
             result.authority_changed = true;
             return result;
         }
+        // Reject a snapshot that became stale after it was read but before
+        // applying any routes. The post-apply check below closes the remaining race
+        // window while the local directory is being updated.
+        if (!authority_.is_revision_current(page->revision)) {
+            result.authority_changed = true;
+            return result;
+        }
+
         result.processed = page->leases.size();
         result.rejected_regions.reserve(page->leases.size());
         for (const auto& record : page->leases) {
