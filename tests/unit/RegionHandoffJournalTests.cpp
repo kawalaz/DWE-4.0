@@ -15,6 +15,7 @@
 #include "dwe/world/FileRegionHandoffJournalRotation.h"
 #include "dwe/world/FileRegionHandoffJournalV1Migration.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationGarbageCollection.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationInventory.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -155,6 +156,102 @@ int main(){
   check(valid&&obsolete.size()==1&&obsolete.front()==9,
         "dry-run GC excludes active and previous retained generations");
  }
+ // Immutable generation inventory accepts only canonical regular-file candidates.
+ const auto inventory_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-generation-inventory-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ const auto checkpoint_inventory=inventory_root/"checkpoints";
+ const auto segment_inventory=inventory_root/"segments";
+ std::filesystem::create_directories(checkpoint_inventory);
+ std::filesystem::create_directories(segment_inventory);
+ auto touch=[](const std::filesystem::path& path) {
+  std::ofstream file(path,std::ios::binary|std::ios::trunc);
+  file<<"fixture";
+ };
+ touch(checkpoint_inventory/"checkpoint-9.dwhc");
+ touch(checkpoint_inventory/"checkpoint-2.dwhc");
+ touch(checkpoint_inventory/"checkpoint-01.dwhc.tmp");
+ touch(checkpoint_inventory/"manifest.active.dwhm");
+ touch(checkpoint_inventory/"legacy.dwhj");
+ touch(checkpoint_inventory/"active.dwhl");
+ touch(segment_inventory/"log-segment-17.dwhl");
+ touch(segment_inventory/"log-segment-4.dwhl");
+ touch(segment_inventory/"log-segment-4.dwhl.tmp");
+ std::vector<std::uint64_t> discovered{999};
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::Loaded&&
+       discovered==std::vector<std::uint64_t>({2,9}),
+       "inventory returns sorted canonical checkpoint generations and ignores unrelated files");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_log_segments(
+        segment_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::Loaded&&
+       discovered==std::vector<std::uint64_t>({4,17}),
+       "inventory returns sorted canonical immutable log generations");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,1,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::TooManyCandidates&&
+       discovered.empty(),
+       "inventory enforces candidate bound and clears partial output");
+ touch(checkpoint_inventory/"checkpoint-0.dwhc");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::InvalidCandidate&&
+       discovered.empty(),
+       "inventory rejects zero checkpoint generation and clears output");
+ std::filesystem::remove(checkpoint_inventory/"checkpoint-0.dwhc");
+ touch(checkpoint_inventory/"checkpoint-01.dwhc");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::InvalidCandidate,
+       "inventory rejects non-canonical leading-zero generation names");
+ std::filesystem::remove(checkpoint_inventory/"checkpoint-01.dwhc");
+ touch(checkpoint_inventory/"checkpoint-18446744073709551616.dwhc");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::InvalidCandidate,
+       "inventory rejects generation values outside uint64 range");
+ std::filesystem::remove(checkpoint_inventory/"checkpoint-18446744073709551616.dwhc");
+ touch(checkpoint_inventory/"checkpoint-invalid.dwhc");
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        checkpoint_inventory,8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::InvalidCandidate,
+       "inventory rejects malformed names with candidate prefix and suffix");
+ std::filesystem::remove(checkpoint_inventory/"checkpoint-invalid.dwhc");
+#ifdef _WIN32
+ std::error_code inventory_link_error;
+ std::filesystem::create_directory_symlink(segment_inventory,checkpoint_inventory/"checkpoint-12.dwhc",
+                                           inventory_link_error);
+ if(!inventory_link_error) {
+  check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+         checkpoint_inventory,8,discovered)==
+         RegionHandoffJournalGenerationInventoryResult::InvalidCandidate&&
+        discovered.empty(),
+        "inventory rejects directory symlink candidates on Windows");
+  std::filesystem::remove(checkpoint_inventory/"checkpoint-12.dwhc",inventory_link_error);
+ }
+#else
+ std::error_code inventory_link_error;
+ std::filesystem::create_symlink(segment_inventory/"log-segment-4.dwhl",
+                                 checkpoint_inventory/"checkpoint-12.dwhc",inventory_link_error);
+ if(!inventory_link_error) {
+  check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+         checkpoint_inventory,8,discovered)==
+         RegionHandoffJournalGenerationInventoryResult::InvalidCandidate&&
+        discovered.empty(),
+        "inventory rejects symlink candidates without following them");
+  std::filesystem::remove(checkpoint_inventory/"checkpoint-12.dwhc",inventory_link_error);
+ }
+#endif
+ check(FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+        inventory_root/"missing",8,discovered)==
+        RegionHandoffJournalGenerationInventoryResult::InvalidDirectory&&
+       discovered.empty(),
+       "inventory rejects missing directory and clears output");
+ std::error_code inventory_cleanup_error;
+ std::filesystem::remove_all(inventory_root,inventory_cleanup_error);
+ check(!inventory_cleanup_error,"remove generation inventory test directory");
+
  // Active DWHL files persist the header once and append one contiguous record at a time.
  const auto active_segment_root=std::filesystem::temp_directory_path()/
   ("dwe-handoff-active-segment-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
