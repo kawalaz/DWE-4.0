@@ -4224,3 +4224,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a one-way migration coordinator that validates the entire legacy sequence-1 journal under the shared journal lock, captures a checkpoint, initializes a clean generation-bound active suffix, publishes the immutable boundary and manifest, then switches the live writer and re-anchors the journal.
 - The legacy v1 file is never rewritten, truncated, renamed, or deleted. If manifest publication is indeterminate, the migration inspects the active manifest and fences legacy appends whenever the generation commit may have occurred. Added coverage for migration, unchanged legacy bytes, post-migration append, and restart recovery.
 - Exact-SHA CI is required; no local build/test was run. No PR/merge; work stays on the migration feature branch.
+
+
+### Define fail-closed generation garbage collection contract (2026-12-30)
+- Specified GC as a separate exclusive maintenance transaction under the same cross-process lock and process-local transaction gate used by append, rotation, and recovery.
+- GC must require a valid active manifest and a valid previous manifest when present, then fully verify every referenced checkpoint and immutable sealed segment before considering deletion. Any malformed manifest, missing/corrupt referenced file, or ambiguous I/O aborts before deletion.
+- Only explicitly inventoried immutable checkpoint and sealed-segment files not referenced by either retained manifest may be candidates. Mutable active files, v1 journal, manifests, temporary files, and unknown files are excluded. Deletion must use pinned no-follow directory handles and stop on ambiguous durability outcomes; a later pass may retry remaining files.
+- Initial API should expose a dry-run plan and bounded explicit candidate inventory. Mutable active-segment retention remains out of scope because its paths are resolver-owned. This is the safety contract; implementation and exact-SHA CI remain pending. No local build/test; no PR/merge; master untouched.
