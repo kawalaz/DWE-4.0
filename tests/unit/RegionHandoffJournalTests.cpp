@@ -13,6 +13,7 @@
 #include "dwe/world/FileRegionHandoffJournalGenerationRecovery.h"
 #include "dwe/world/FileRegionHandoffJournalGenerationPublisher.h"
 #include "dwe/world/FileRegionHandoffJournalRotation.h"
+#include "dwe/world/FileRegionHandoffJournalV1Migration.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -4669,6 +4670,64 @@ int main(){
  std::error_code rotation_append_cleanup_error;
  std::filesystem::remove_all(rotation_append_root,rotation_append_cleanup_error);
  check(!rotation_append_cleanup_error,"remove append-versus-rotation test directory");
+
+
+ // Migrate a validated legacy v1 file without rewriting or deleting its source.
+ const auto v1_migration_root=std::filesystem::temp_directory_path()/
+  ("dwe-handoff-v1-migration-"+std::to_string(
+   std::chrono::steady_clock::now().time_since_epoch().count()));
+ {
+  FileRegionHandoffJournalCoordinationLock migration_lock(v1_migration_root/"journal.lock");
+  check(migration_lock.lock()==FileRegionHandoffJournalLockResult::Acquired,
+        "acquire lock for non-destructive v1 migration");
+  FileRegionHandoffJournalStore legacy_store(v1_migration_root/"legacy.dwhj");
+  FileRegionHandoffJournalActiveSegmentStore placeholder_active(
+   v1_migration_root/"placeholder-active.dwhl");
+  FileRegionHandoffJournalActiveSegmentStore migrated_active(
+   v1_migration_root/"active-501.dwhl");
+  FileRegionHandoffJournalCheckpointStore migration_checkpoints(v1_migration_root/"checkpoints");
+  FileRegionHandoffJournalLogSegmentStore migration_sealed(v1_migration_root/"sealed");
+  FileRegionHandoffJournalManifestStore migration_manifests(v1_migration_root/"manifests");
+  FileRegionHandoffJournalActiveSegmentAdapter migration_writer(
+   placeholder_active,500,0,migration_lock);
+  RegionHandoffJournal migration_journal;
+  RegionHandoffJournalRecord legacy_record;
+  legacy_record.transfer_id=50101;legacy_record.region={7};legacy_record.source={10};
+  legacy_record.target={20};legacy_record.source_epoch=12;
+  check(migration_journal.append(legacy_store,legacy_record,&migration_lock),
+        "write initial record to legacy v1 journal");
+  std::vector<std::vector<std::uint8_t>> legacy_before;
+  check(legacy_store.read_all(legacy_before)&&legacy_before.size()==1,
+        "capture original v1 journal before migration");
+  const auto migration_result=FileRegionHandoffJournalV1Migration::migrate(
+   migration_journal,legacy_store,migration_writer,migrated_active,501,
+   migration_checkpoints,migration_sealed,migration_manifests,migration_lock);
+  check(migration_result==FileRegionHandoffJournalV1MigrationResult::Durable&&
+        migration_journal.next_sequence()==2&&
+        migration_journal.checkpoint_base_sequence()==1&&
+        migration_journal.latest(50101,{7},{10},{20},12).has_value(),
+        "publish generation and re-anchor journal at validated v1 checkpoint");
+  std::vector<std::vector<std::uint8_t>> legacy_after;
+  check(legacy_store.read_all(legacy_after)&&legacy_after==legacy_before,
+        "leave original v1 journal byte-for-byte unchanged after migration");
+  RegionHandoffJournalRecord post_migration_record;
+  post_migration_record.transfer_id=50102;post_migration_record.region={7};
+  post_migration_record.source={10};post_migration_record.target={20};
+  post_migration_record.source_epoch=12;
+  check(migration_journal.append(migration_writer,post_migration_record,&migration_lock),
+        "append new record to migrated mutable generation");
+  RegionHandoffJournal restarted_after_migration;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+   restarted_after_migration,migration_manifests,migration_checkpoints,migration_sealed,
+   migrated_active,migration_lock)==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+   restarted_after_migration.next_sequence()==3&&
+   restarted_after_migration.latest(50101,{7},{10},{20},12).has_value()&&
+   restarted_after_migration.latest(50102,{7},{10},{20},12).has_value(),
+   "recover migrated checkpoint plus post-migration active suffix");
+ }
+ std::error_code v1_migration_cleanup_error;
+ std::filesystem::remove_all(v1_migration_root,v1_migration_cleanup_error);
+ check(!v1_migration_cleanup_error,"remove v1 migration test directory");
 
  if(failures)std::cerr<<failures<<" failure(s)\n";else std::cout<<"Region handoff journal tests: PASS\n";
  return failures?1:0;

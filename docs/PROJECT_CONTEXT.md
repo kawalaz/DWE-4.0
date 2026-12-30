@@ -4219,3 +4219,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added active-generation recovery regression coverage where the active manifest resolves to an existing mutable segment file whose DWHL header is malformed, while the previous manifest's generation-specific active segment remains valid.
 - Recovery must classify the active candidate as verifiably invalid and return `RecoveredPrevious`, replaying the previous generation's validated suffix. This complements the existing missing-file fallback and ambiguous-I/O fail-closed tests; it does not weaken fail-closed handling for unreadable paths.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+### Non-destructive v1 journal migration (2026-12-30)
+- Added a one-way migration coordinator that validates the entire legacy sequence-1 journal under the shared journal lock, captures a checkpoint, initializes a clean generation-bound active suffix, publishes the immutable boundary and manifest, then switches the live writer and re-anchors the journal.
+- The legacy v1 file is never rewritten, truncated, renamed, or deleted. If manifest publication is indeterminate, the migration inspects the active manifest and fences legacy appends whenever the generation commit may have occurred. Added coverage for migration, unchanged legacy bytes, post-migration append, and restart recovery.
+- Exact-SHA CI is required; no local build/test was run. No PR/merge; work stays on the migration feature branch.
