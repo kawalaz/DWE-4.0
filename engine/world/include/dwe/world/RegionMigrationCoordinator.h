@@ -60,14 +60,43 @@ public:
             !directory_.can_commit_migration(region, expected_owner, target,
                                              expected_epoch, next_epoch)) return false;
 
-        if (!authority_.transfer(region, expected_owner, expected_epoch, target)) return false;
+        if (!authority_.transfer(region, expected_owner, expected_epoch, target)) {
+            // A remote store can commit the CAS and lose its acknowledgement. Resolve
+            // that outcome from the authoritative lease before treating it as a failure.
+            const auto observed_lease = authority_.lease(region);
+            if (!observed_lease) return false;
+            if (observed_lease->owner == target && observed_lease->epoch == next_epoch) {
+                // The requested transfer committed: publish the exact durable owner/epoch
+                // locally and report success rather than leaving the route stuck Migrating.
+                return directory_.reconcile_authority(region, observed_lease->owner,
+                                                      observed_lease->epoch);
+            }
+            if (observed_lease->owner == expected_owner &&
+                observed_lease->epoch == expected_epoch) {
+                // The old lease is still current, so the transfer did not commit.
+                return false;
+            }
+            // Another writer may have won. Converge the local route to that lease, but
+            // do not report this caller's transfer as successful.
+            (void)directory_.reconcile_authority(region, observed_lease->owner,
+                                                 observed_lease->epoch);
+            return false;
+        }
+
         const auto committed_lease = authority_.lease(region);
-        if (!committed_lease || committed_lease->owner != target ||
-            committed_lease->epoch != next_epoch) return false;
+        if (!committed_lease) return false;
+        if (committed_lease->owner != target || committed_lease->epoch != next_epoch) {
+            // The authority may have advanced again before the verification read.
+            (void)directory_.reconcile_authority(region, committed_lease->owner,
+                                                 committed_lease->epoch);
+            return false;
+        }
 
         // With serialized access, the preflight above makes this directory commit deterministic.
         return directory_.commit_migration(region, expected_owner, target,
-                                           expected_epoch, next_epoch);
+                                           expected_epoch, next_epoch) ||
+               directory_.reconcile_authority(region, committed_lease->owner,
+                                              committed_lease->epoch);
     }
 
     // Reconcile one local route from the authoritative lease store after startup,

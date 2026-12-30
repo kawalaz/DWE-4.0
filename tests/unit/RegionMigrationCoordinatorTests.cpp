@@ -7,6 +7,42 @@
 using namespace dwe::world;
 
 namespace {
+class CommitThenLoseTransferAcknowledgementStore final : public IRegionAuthorityStore {
+public:
+    explicit CommitThenLoseTransferAcknowledgementStore(IRegionAuthorityStore& backing)
+        : backing_(backing) {}
+
+    bool lose_next_transfer_acknowledgement{false};
+    bool assign(RegionID region, ServerID owner) override {
+        return backing_.assign(region, owner);
+    }
+    bool can_transfer(RegionID region, ServerID expected_owner,
+                      std::uint64_t expected_epoch, ServerID next_owner) const override {
+        return backing_.can_transfer(region, expected_owner, expected_epoch, next_owner);
+    }
+    bool transfer(RegionID region, ServerID expected_owner,
+                  std::uint64_t expected_epoch, ServerID next_owner) override {
+        const bool committed = backing_.transfer(region, expected_owner, expected_epoch, next_owner);
+        if (committed && lose_next_transfer_acknowledgement) {
+            lose_next_transfer_acknowledgement = false;
+            return false;
+        }
+        return committed;
+    }
+    std::optional<RegionLease> lease(RegionID region) const override {
+        return backing_.lease(region);
+    }
+    bool is_revision_current(std::uint64_t revision) const override {
+        return backing_.is_revision_current(revision);
+    }
+    std::optional<RegionAuthorityPage> list_leases_after(
+        RegionID after_region, std::size_t limit) const override {
+        return backing_.list_leases_after(after_region, limit);
+    }
+private:
+    IRegionAuthorityStore& backing_;
+};
+
 class FixedPageAuthorityStore final : public IRegionAuthorityStore {
 public:
     RegionAuthorityPage page;
@@ -617,6 +653,31 @@ int main() {
     malformed_page_store.page.next_after = RegionID{10};
     check(!malformed_page_migration.reconcile_page({}, 2), "zero-owner lease rejected as malformed page");
     check(malformed_page_directory.region_count() == 0, "invalid lease page applies no routes");
+
+    // A durable transfer may commit while its acknowledgement is lost. The
+    // coordinator must resolve the outcome from the shared authority store.
+    RegionAuthority acknowledged_authority;
+    CommitThenLoseTransferAcknowledgementStore uncertain_authority(acknowledged_authority);
+    WorldRegionDirectory uncertain_directory;
+    RegionMigrationCoordinator uncertain_migration(uncertain_authority, uncertain_directory);
+    check(uncertain_directory.register_server({51}), "register uncertain-transfer source");
+    check(uncertain_directory.register_server({52}), "register uncertain-transfer target");
+    check(uncertain_migration.assign_region({510}, {51}),
+          "assign region for lost transfer acknowledgement");
+    check(uncertain_migration.begin_migration({510}, {51}, {52}, 1),
+          "begin migration before lost acknowledgement");
+    uncertain_authority.lose_next_transfer_acknowledgement = true;
+    check(uncertain_migration.commit_migration({510}, {51}, {52}, 1),
+          "committed transfer is recognized after acknowledgement loss");
+    const auto uncertain_lease = acknowledged_authority.lease({510});
+    const auto uncertain_route = uncertain_migration.lookup({510});
+    check(uncertain_lease && uncertain_lease->owner == ServerID{52} &&
+          uncertain_lease->epoch == 2,
+          "authoritative store retains the committed owner and epoch");
+    check(uncertain_route && uncertain_route->owner == ServerID{52} &&
+          uncertain_route->epoch == 2 &&
+          uncertain_route->status == RegionRouteStatus::Active,
+          "lost acknowledgement recovery publishes the durable route");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
