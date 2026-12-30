@@ -58,7 +58,12 @@ public:
     bool assign(RegionID, ServerID) override { return false; }
     bool can_transfer(RegionID, ServerID, std::uint64_t, ServerID) const override { return false; }
     bool transfer(RegionID, ServerID, std::uint64_t, ServerID) override { return false; }
-    std::optional<RegionLease> lease(RegionID) const override { return std::nullopt; }
+    std::optional<RegionLease> lease(RegionID region) const override {
+        for (const auto& record : page.leases) {
+            if (record.region == region) return record.lease;
+        }
+        return std::nullopt;
+    }
     bool is_revision_current(std::uint64_t expected_revision) const override {
         const auto check_index = revision_checks++;
         return revision_current && page.revision == expected_revision &&

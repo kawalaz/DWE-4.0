@@ -1,3 +1,7 @@
+### Fix bootstrap retry test authority readback (2026-12-30)
+- The new mid-page authority-drift retry regression initially failed because its fixed-page test store implemented page reads but returned no lease from the point-lookup API. The bootstrap retry correctly completed, but the admission gate then performed a live authority check and the fixture falsely reported that the lease was absent.
+- Updated the fixture to resolve point lookups from the same fixed page snapshot. This keeps the test's authority view internally consistent and validates that admission opens only after a stable full pass. No production behavior changed; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
 ### Fail closed for publisher-only rotation retry adapters (2026-12-30)
 - Added a regression for a manifest publisher decorator that exposes publish but no readable backing manifest store. When the journal is fenced after an uncertain rotation, retry must return Indeterminate and retain the write fence rather than assuming the requested generation was committed.
 - This complements coverage for readable publisher decorators and mismatched active generations. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
