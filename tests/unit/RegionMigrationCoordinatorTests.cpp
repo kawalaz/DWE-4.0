@@ -53,12 +53,16 @@ class FixedPageAuthorityStore final : public IRegionAuthorityStore {
 public:
     RegionAuthorityPage page;
     bool revision_current{true};
+    bool invalidate_after_first_revision_check{false};
+    mutable std::size_t revision_checks{0};
     bool assign(RegionID, ServerID) override { return false; }
     bool can_transfer(RegionID, ServerID, std::uint64_t, ServerID) const override { return false; }
     bool transfer(RegionID, ServerID, std::uint64_t, ServerID) override { return false; }
     std::optional<RegionLease> lease(RegionID) const override { return std::nullopt; }
     bool is_revision_current(std::uint64_t expected_revision) const override {
-        return revision_current && page.revision == expected_revision;
+        const auto check_index = revision_checks++;
+        return revision_current && page.revision == expected_revision &&
+               (!invalidate_after_first_revision_check || check_index == 0);
     }
     std::optional<RegionAuthorityPage> list_leases_after(RegionID, std::size_t) const override {
         return page;
@@ -259,6 +263,30 @@ int main() {
           "paged reconciliation preserves offline owner as unavailable");
     check(paged_migration.lookup({40}) == std::nullopt,
           "unknown-owner lease is not published to local routing");
+
+    // A revision can change after the page snapshot is read but while local routes
+    // are being applied. The page itself must report that race, even when more pages
+    // remain and the bootstrap has not reached its terminal revision fence.
+    FixedPageAuthorityStore changed_during_page;
+    changed_during_page.page.revision = 8;
+    changed_during_page.page.leases = {
+        {RegionID{8}, RegionLease{ServerID{8}, 1}}
+    };
+    changed_during_page.page.next_after = RegionID{8};
+    changed_during_page.page.has_more = true;
+    changed_during_page.invalidate_after_first_revision_check = true;
+    WorldRegionDirectory changed_during_page_directory;
+    check(changed_during_page_directory.register_server({8}),
+          "register owner for mid-page revision race");
+    RegionMigrationCoordinator changed_during_page_migration(
+        changed_during_page, changed_during_page_directory);
+    const auto changed_during_page_result =
+        changed_during_page_migration.reconcile_page({}, 1);
+    check(changed_during_page_result && changed_during_page_result->authority_changed &&
+          changed_during_page_result->processed == 1,
+          "revision drift during page application is surfaced immediately");
+    check(changed_during_page_directory.region_count() == 1,
+          "page application may be partial but is explicitly invalidated for full retry");
 
     // Startup routing admission remains closed until every bounded page is reconciled.
     RegionAuthority bootstrap_authority;

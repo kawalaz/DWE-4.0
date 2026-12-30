@@ -173,6 +173,11 @@ public:
                 result.rejected_regions.push_back(record.region);
             }
         }
+
+        // The snapshot revision can change while this page is being applied locally.
+        // Fence every page, not only the terminal bootstrap page, so callers stop a
+        // multi-page scan as soon as its snapshot is no longer current.
+        result.authority_changed = !authority_.is_revision_current(page->revision);
         return result;
     }
 
