@@ -4209,3 +4209,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Retrying a rotation after an indeterminate manifest acknowledgement or failed active-writer switch now performs manifest-backed active-generation recovery before attempting any checkpoint capture. The retry verifies the active candidate, obtains its checkpoint base, and rebinds the mutable writer to that committed generation; it does not read the stale pre-rotation adapter.
 - This preserves the stronger recovery fence while allowing idempotent same-generation reconciliation. Existing retry regressions cover lost manifest acknowledgement, post-commit writer-switch failure, append after reconciliation, and fresh-process suffix recovery.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.
+
+
+### Fall back from a corrupt mutable active segment (2026-12-30)
+- Added active-generation recovery regression coverage where the active manifest resolves to an existing mutable segment file whose DWHL header is malformed, while the previous manifest's generation-specific active segment remains valid.
+- Recovery must classify the active candidate as verifiably invalid and return `RecoveredPrevious`, replaying the previous generation's validated suffix. This complements the existing missing-file fallback and ambiguous-I/O fail-closed tests; it does not weaken fail-closed handling for unreadable paths.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; `master` remains untouched.

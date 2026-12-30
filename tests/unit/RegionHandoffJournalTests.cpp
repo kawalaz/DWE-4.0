@@ -782,6 +782,30 @@ int main(){
          active_manifests,active_recovery_lock)==
         RegionHandoffJournalGenerationPublishResult::Durable,
         "publish next generation while retaining previous manifest");
+  // A present but malformed mutable active file is a verifiably corrupt
+  // candidate, so recovery may use the retained previous generation.
+  {
+   std::ofstream corrupt_active(active_recovery_root/"active-53.dwhl",
+                                std::ios::binary|std::ios::trunc);
+   const char damage[]={'D','W','H','L'};
+   corrupt_active.write(damage,sizeof(damage));
+   check(static_cast<bool>(corrupt_active),
+         "write malformed active segment before previous-generation fallback");
+  }
+  RegionHandoffJournal corrupt_active_fallback;
+  check(FileRegionHandoffJournalGenerationRecovery::recover_active(
+         corrupt_active_fallback,active_manifests,active_cps,active_sealed,
+         [&next_live,&active_live](std::uint64_t generation)
+          ->const FileRegionHandoffJournalActiveSegmentStore* {
+          if(generation==53)return &next_live;
+          if(generation==52)return &active_live;
+          return nullptr;
+         },active_recovery_lock)==
+        RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+        corrupt_active_fallback.next_sequence()==2&&
+        corrupt_active_fallback.latest(5201,{7},{10},{20},12).has_value(),
+        "fall back to the valid previous active segment when the current segment is corrupt");
+
   RegionHandoffJournal previous_generation_journal;
   check(FileRegionHandoffJournalGenerationRecovery::recover_active(
          previous_generation_journal,active_manifests,active_cps,active_sealed,
