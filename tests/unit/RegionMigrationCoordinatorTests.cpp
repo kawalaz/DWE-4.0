@@ -288,6 +288,39 @@ int main() {
     check(changed_during_page_directory.region_count() == 1,
           "page application may be partial but is explicitly invalidated for full retry");
 
+    // A revision race during page application must fail the bootstrap closed,
+    // even if the page's local route was already applied. A fresh full pass must
+    // then be able to reconcile that partial local state and reopen admission.
+    FixedPageAuthorityStore mid_page_bootstrap_store;
+    mid_page_bootstrap_store.page.revision = 9;
+    mid_page_bootstrap_store.page.leases = {
+        {RegionID{9}, RegionLease{ServerID{9}, 1}}
+    };
+    mid_page_bootstrap_store.page.next_after = RegionID{9};
+    mid_page_bootstrap_store.invalidate_after_first_revision_check = true;
+    WorldRegionDirectory mid_page_bootstrap_directory;
+    check(mid_page_bootstrap_directory.register_server({9}),
+          "register mid-page bootstrap owner");
+    RegionMigrationCoordinator mid_page_bootstrap_migration(
+        mid_page_bootstrap_store, mid_page_bootstrap_directory);
+    RegionRoutingBootstrap mid_page_bootstrap(mid_page_bootstrap_migration);
+    RegionRoutingAdmissionGate mid_page_bootstrap_gate(
+        mid_page_bootstrap, mid_page_bootstrap_migration);
+    mid_page_bootstrap.start();
+    const auto& mid_page_failed = mid_page_bootstrap.advance();
+    check(mid_page_failed.state == RegionRoutingBootstrapState::Failed &&
+          mid_page_failed.failure == RegionRoutingBootstrapFailure::AuthorityChanged,
+          "mid-page revision drift fails bootstrap closed");
+    check(mid_page_bootstrap_directory.region_count() == 1 &&
+          !mid_page_bootstrap_gate.can_serve_region({9}, {9}, 1),
+          "partially applied mid-page route remains unavailable for serving");
+    mid_page_bootstrap_store.invalidate_after_first_revision_check = false;
+    mid_page_bootstrap.start();
+    check(mid_page_bootstrap.advance().ready(),
+          "fresh full pass recovers from partially applied mid-page route");
+    check(mid_page_bootstrap_gate.can_serve_region({9}, {9}, 1),
+          "admission opens only after the stable retry completes");
+
     // Startup routing admission remains closed until every bounded page is reconciled.
     RegionAuthority bootstrap_authority;
     WorldRegionDirectory bootstrap_directory;
