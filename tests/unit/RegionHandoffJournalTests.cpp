@@ -4018,6 +4018,26 @@ int main(){
    auto broken=good;broken.generation=2;broken.log_generation=42;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
+
+   // Destructive GC must validate every retained generation before deleting
+   // even a single orphan candidate. A broken active reference aborts the pass.
+   const auto protected_failure_checkpoint=generation_root/"checkpoints"/"checkpoint-102.dwhc";
+   const auto protected_failure_segment=generation_root/"segments"/"log-segment-102.dwhl";
+   touch(protected_failure_checkpoint);
+   touch(protected_failure_segment);
+   RegionHandoffJournalGenerationGcPlan rejected_collection_plan;
+   const auto rejected_collection=FileRegionHandoffJournalGenerationGarbageCollection::collect_from_directories(
+    generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+    generation_checkpoints,generation_segments,generation_lock,&rejected_collection_plan);
+   check(rejected_collection==RegionHandoffJournalGenerationGcPlanResult::InvalidRetainedGeneration&&
+         std::filesystem::exists(protected_failure_checkpoint)&&
+         std::filesystem::exists(protected_failure_segment)&&
+         rejected_collection_plan.obsolete_checkpoint_generations.empty()&&
+         rejected_collection_plan.obsolete_log_segment_generations.empty(),
+         "GC aborts before deletion when an active manifest references a missing immutable segment");
+   std::filesystem::remove(protected_failure_checkpoint);
+   std::filesystem::remove(protected_failure_segment);
+
    // A present but unreadable active manifest must stop recovery rather than
    // being silently skipped in favor of the previous committed generation.
    const auto active_manifest_path=generation_root/"manifests"/"manifest.active.dwhm";
