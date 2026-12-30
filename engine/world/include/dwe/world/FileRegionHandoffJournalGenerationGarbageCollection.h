@@ -2,6 +2,7 @@
 #include "dwe/world/FileRegionHandoffJournalCheckpointStore.h"
 #include "dwe/world/FileRegionHandoffJournalLogSegmentStore.h"
 #include "dwe/world/FileRegionHandoffJournalManifestStore.h"
+#include "dwe/world/FileRegionHandoffJournalGenerationInventory.h"
 #include "dwe/world/RegionHandoffJournalManifest.h"
 #include <algorithm>
 #include <cstddef>
@@ -57,6 +58,35 @@ inline FileRegionHandoffJournalLoadResult validate_retained_generation(
 // supplied explicitly by a bounded, trusted inventory source.
 class FileRegionHandoffJournalGenerationGarbageCollection final {
 public:
+ // Enumerate immutable candidates and validate retained manifests under one
+ // local transaction gate while the caller holds the cross-process lock.
+ static RegionHandoffJournalGenerationGcPlanResult plan_from_directories(
+  const std::filesystem::path& checkpoint_directory,
+  const std::filesystem::path& log_segment_directory,
+  std::size_t maximum_candidates,
+  const FileRegionHandoffJournalManifestStore& manifests,
+  const FileRegionHandoffJournalCheckpointStore& checkpoints,
+  const FileRegionHandoffJournalLogSegmentStore& segments,
+  const FileRegionHandoffJournalCoordinationLock& coordination_lock,
+  RegionHandoffJournalGenerationGcPlan& out) {
+  out={};
+  auto local_transaction=coordination_lock.acquire_local_transaction();
+  if(!coordination_lock.owns_lock())return RegionHandoffJournalGenerationGcPlanResult::LockNotHeld;
+  RegionHandoffJournalGenerationGcInventory inventory;
+  const auto checkpoint_result=FileRegionHandoffJournalGenerationInventory::enumerate_checkpoints(
+   checkpoint_directory,maximum_candidates,inventory.checkpoint_generations);
+  if(checkpoint_result==RegionHandoffJournalGenerationInventoryResult::IoError)
+   return RegionHandoffJournalGenerationGcPlanResult::IoError;
+  if(checkpoint_result!=RegionHandoffJournalGenerationInventoryResult::Loaded)
+   return RegionHandoffJournalGenerationGcPlanResult::InvalidInventory;
+  const auto segment_result=FileRegionHandoffJournalGenerationInventory::enumerate_log_segments(
+   log_segment_directory,maximum_candidates,inventory.log_segment_generations);
+  if(segment_result==RegionHandoffJournalGenerationInventoryResult::IoError)
+   return RegionHandoffJournalGenerationGcPlanResult::IoError;
+  if(segment_result!=RegionHandoffJournalGenerationInventoryResult::Loaded)
+   return RegionHandoffJournalGenerationGcPlanResult::InvalidInventory;
+  return plan(inventory,maximum_candidates,manifests,checkpoints,segments,coordination_lock,out);
+ }
  static RegionHandoffJournalGenerationGcPlanResult plan(
   const RegionHandoffJournalGenerationGcInventory& inventory,std::size_t maximum_candidates,
   const FileRegionHandoffJournalManifestStore& manifests,

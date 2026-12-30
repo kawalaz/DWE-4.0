@@ -4233,6 +4233,11 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Initial API should expose a dry-run plan and bounded explicit candidate inventory. Mutable active-segment retention remains out of scope because its paths are resolver-owned. This is the safety contract; implementation and exact-SHA CI remain pending. No local build/test; no PR/merge; master untouched.
 
 
+### Integrate secure inventory with journal generation GC planning (2026-12-30)
+
+- Added `plan_from_directories`, which enumerates only canonical immutable checkpoint and sealed-segment files and feeds the bounded inventory into the existing dry-run planner.
+- The process-local transaction gate is held across both directory inventories, strict manifest loading, and retained-generation validation; callers must hold the same exclusive cross-process coordination lock. Inventory errors fail closed and no files are deleted.
+
 ### Add dry-run journal generation GC planner (2026-12-30)
 
 - Added an explicit, bounded candidate-inventory planner; it does not enumerate directories or delete files.

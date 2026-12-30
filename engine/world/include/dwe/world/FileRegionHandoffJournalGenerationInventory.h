@@ -1,7 +1,6 @@
 #pragma once
 
 #include "dwe/world/FileStorePathSafety.h"
-#include "dwe/world/FileRegionHandoffJournalGenerationGarbageCollection.h"
 
 #include <algorithm>
 #include <charconv>
