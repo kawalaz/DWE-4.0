@@ -85,6 +85,14 @@ struct BlockingManifestPublisher {
  }
 };
 
+struct PublisherOnlyManifestPublisher {
+ RegionHandoffJournalManifestStoreResult publish(
+  const RegionHandoffJournalManifest&,
+  const FileRegionHandoffJournalCoordinationLock&) const {
+  return RegionHandoffJournalManifestStoreResult::Indeterminate;
+ }
+};
+
 struct CommitThenIndeterminateManifestPublisher {
  const FileRegionHandoffJournalManifestStore& store;
  RegionHandoffJournalManifestStoreResult publish(const RegionHandoffJournalManifest& value,
@@ -663,6 +671,15 @@ int main(){
   rejected_wrong_generation_record.source_epoch=12;
   check(!switch_journal.append(switch_writer,rejected_wrong_generation_record,&switch_lock),
         "keep journal fenced after rejecting wrong-generation retry");
+  // A publisher-only decorator cannot authenticate the durable active
+  // // generation. Retry must fail closed instead of trusting its publish API.
+  const PublisherOnlyManifestPublisher publisher_only;
+  check(FileRegionHandoffJournalRotation::rotate(
+         switch_journal,switch_writer,switch_new,111,
+         switch_checkpoints,switch_sealed,publisher_only,switch_lock)==
+        FileRegionHandoffJournalRotationResult::Indeterminate&&
+        switch_journal.recovery_required(),
+        "keep journal fenced when retry publisher cannot expose readable manifests");
   // Drop the original process lock and construct fresh store objects before
   // recovery, so the test does not rely on the pre-crash writer's in-memory state.
   switch_lock.unlock();

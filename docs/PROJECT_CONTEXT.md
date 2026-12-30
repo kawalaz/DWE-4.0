@@ -1,3 +1,7 @@
+### Fail closed for publisher-only rotation retry adapters (2026-12-30)
+- Added a regression for a manifest publisher decorator that exposes publish but no readable backing manifest store. When the journal is fenced after an uncertain rotation, retry must return Indeterminate and retain the write fence rather than assuming the requested generation was committed.
+- This complements coverage for readable publisher decorators and mismatched active generations. Exact-SHA CI is required; no local build/test was run. No PR/merge; master remains untouched.
+
 ### Reject rotation retry against a different active generation (2026-12-30)
 - Added a regression to the committed-switch retry scenario: after generation 111 is active, force the journal recovery fence and retry as generation 112.
 - The retry must return `Indeterminate` before recovery or writer rebinding, preserve the recovery fence, and reject a subsequent append. This verifies that a caller-provided active-segment path cannot override the generation authenticated by the active manifest.
