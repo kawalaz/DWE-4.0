@@ -4003,6 +4003,18 @@ int main(){
    std::filesystem::remove(generation_root/"checkpoints"/"checkpoint-invalid.dwhc");
    std::filesystem::remove(generation_root/"checkpoints"/"checkpoint-99.dwhc");
    std::filesystem::remove(generation_root/"segments"/"log-segment-99.dwhl");
+   touch(generation_root/"checkpoints"/"checkpoint-100.dwhc");
+   touch(generation_root/"segments"/"log-segment-100.dwhl");
+   RegionHandoffJournalGenerationGcPlan collected_plan;
+   const auto collection_result=FileRegionHandoffJournalGenerationGarbageCollection::collect_from_directories(
+    generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+    generation_checkpoints,generation_segments,generation_lock,&collected_plan);
+   check(collection_result==RegionHandoffJournalGenerationGcPlanResult::Collected&&
+         !std::filesystem::exists(generation_root/"checkpoints"/"checkpoint-100.dwhc")&&
+         !std::filesystem::exists(generation_root/"segments"/"log-segment-100.dwhl")&&
+         collected_plan.obsolete_checkpoint_generations==std::vector<std::uint64_t>({100})&&
+         collected_plan.obsolete_log_segment_generations==std::vector<std::uint64_t>({100}),
+         "journal generation GC deletes only unreferenced immutable candidates and confirms durability");
    auto broken=good;broken.generation=2;broken.log_generation=42;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");

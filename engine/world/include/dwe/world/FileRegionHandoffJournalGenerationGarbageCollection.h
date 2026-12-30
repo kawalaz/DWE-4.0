@@ -13,7 +13,7 @@
 #include <vector>
 namespace dwe::world {
 enum class RegionHandoffJournalGenerationGcPlanResult : std::uint8_t {
- Ready, InvalidInventory, LockNotHeld, InvalidManifest, IoError, InvalidRetainedGeneration
+ Ready, Collected, Indeterminate, InvalidInventory, LockNotHeld, InvalidManifest, IoError, InvalidRetainedGeneration
 };
 struct RegionHandoffJournalGenerationGcInventory {
  std::vector<std::uint64_t> checkpoint_generations;
@@ -87,6 +87,74 @@ public:
   if(segment_result!=RegionHandoffJournalGenerationInventoryResult::Loaded)
    return RegionHandoffJournalGenerationGcPlanResult::InvalidInventory;
   return plan(inventory,maximum_candidates,manifests,checkpoints,segments,coordination_lock,out);
+ }
+ static RegionHandoffJournalGenerationGcPlanResult collect_from_directories(
+  const std::filesystem::path& checkpoint_directory,
+  const std::filesystem::path& log_segment_directory,
+  std::size_t maximum_candidates,
+  const FileRegionHandoffJournalManifestStore& manifests,
+  const FileRegionHandoffJournalCheckpointStore& checkpoints,
+  const FileRegionHandoffJournalLogSegmentStore& segments,
+  const FileRegionHandoffJournalCoordinationLock& coordination_lock,
+  RegionHandoffJournalGenerationGcPlan* completed_plan=nullptr) {
+  if(completed_plan)*completed_plan={};
+  auto local_transaction=coordination_lock.acquire_local_transaction();
+  if(!coordination_lock.owns_lock())return RegionHandoffJournalGenerationGcPlanResult::LockNotHeld;
+  RegionHandoffJournalGenerationGcPlan plan;
+  const auto planned=plan_from_directories(checkpoint_directory,log_segment_directory,
+   maximum_candidates,manifests,checkpoints,segments,coordination_lock,plan);
+  if(planned!=RegionHandoffJournalGenerationGcPlanResult::Ready)return planned;
+  if(completed_plan)*completed_plan=plan;
+#ifdef _WIN32
+  const auto remove_one=[](const std::filesystem::path& directory,const std::wstring& filename)->bool {
+   const auto path=directory/filename;
+   HANDLE file=CreateFileW(path.c_str(),DELETE|FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
+    FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+   if(file==INVALID_HANDLE_VALUE)return false;
+   FILE_ATTRIBUTE_TAG_INFO attributes{};
+   FILE_STANDARD_INFO standard{};
+   const bool valid=GetFileType(file)==FILE_TYPE_DISK&&
+    GetFileInformationByHandleEx(file,FileAttributeTagInfo,&attributes,sizeof(attributes))!=0&&
+    (attributes.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)==0&&
+    GetFileInformationByHandleEx(file,FileStandardInfo,&standard,sizeof(standard))!=0&&
+    !standard.Directory;
+   FILE_DISPOSITION_INFO disposition{TRUE};
+   const bool removed=valid&&SetFileInformationByHandle(file,FileDispositionInfo,
+    &disposition,sizeof(disposition))!=0;
+   const bool closed=CloseHandle(file)!=0;
+   return removed&&closed;
+  };
+  for(const auto generation:plan.obsolete_checkpoint_generations)
+   if(!remove_one(checkpoint_directory,L"checkpoint-"+std::to_wstring(generation)+L".dwhc"))
+    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+  for(const auto generation:plan.obsolete_log_segment_generations)
+   if(!remove_one(log_segment_directory,L"log-segment-"+std::to_wstring(generation)+L".dwhl"))
+    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+#else
+  const auto remove_one=[](const std::filesystem::path& directory,const std::string& filename)->bool {
+   const int directory_fd=file_store_path_detail::open_directory_without_symlinks(directory);
+   if(directory_fd<0)return false;
+   const int file_fd=::openat(directory_fd,filename.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+   if(file_fd<0){::close(directory_fd);return false;}
+   struct stat opened{},named{};
+   bool valid=::fstat(file_fd,&opened)==0&&S_ISREG(opened.st_mode)&&
+    ::fstatat(directory_fd,filename.c_str(),&named,AT_SYMLINK_NOFOLLOW)==0&&
+    S_ISREG(named.st_mode)&&opened.st_dev==named.st_dev&&opened.st_ino==named.st_ino;
+   const bool closed=::close(file_fd)==0;
+   const bool removed=valid&&closed&&::unlinkat(directory_fd,filename.c_str(),0)==0;
+   const bool durable=removed&&::fsync(directory_fd)==0;
+   const bool dir_closed=::close(directory_fd)==0;
+   return durable&&dir_closed;
+  };
+  for(const auto generation:plan.obsolete_checkpoint_generations)
+   if(!remove_one(checkpoint_directory,"checkpoint-"+std::to_string(generation)+".dwhc"))
+    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+  for(const auto generation:plan.obsolete_log_segment_generations)
+   if(!remove_one(log_segment_directory,"log-segment-"+std::to_string(generation)+".dwhl"))
+    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+#endif
+  return RegionHandoffJournalGenerationGcPlanResult::Collected;
  }
  static RegionHandoffJournalGenerationGcPlanResult plan(
   const RegionHandoffJournalGenerationGcInventory& inventory,std::size_t maximum_candidates,
