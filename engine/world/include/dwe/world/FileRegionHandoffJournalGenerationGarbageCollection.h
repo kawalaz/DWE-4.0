@@ -36,17 +36,21 @@ inline bool filter_candidates(const std::vector<std::uint64_t>& inventory,
    obsolete.push_back(generation);
  return true;
 }
-inline bool validate_retained_generation(const RegionHandoffJournalManifest& manifest,
+inline FileRegionHandoffJournalLoadResult validate_retained_generation(
+ const RegionHandoffJournalManifest& manifest,
  const FileRegionHandoffJournalCheckpointStore& checkpoints,
  const FileRegionHandoffJournalLogSegmentStore& segments) {
  RegionHandoffJournalCheckpoint checkpoint;
- if(checkpoints.load_result(manifest.checkpoint_generation,checkpoint)!=FileRegionHandoffJournalLoadResult::Loaded||
-    checkpoint.last_global_sequence!=manifest.base_sequence)return false;
+ const auto checkpoint_result=checkpoints.load_result(manifest.checkpoint_generation,checkpoint);
+ if(checkpoint_result!=FileRegionHandoffJournalLoadResult::Loaded)return checkpoint_result;
+ if(checkpoint.last_global_sequence!=manifest.base_sequence)
+  return FileRegionHandoffJournalLoadResult::InvalidData;
  const auto bytes=RegionHandoffJournalCheckpointCodec::encode(checkpoint);
- if(!bytes||region_handoff_journal_detail::checksum(*bytes)!=manifest.checkpoint_digest)return false;
+ if(!bytes||region_handoff_journal_detail::checksum(*bytes)!=manifest.checkpoint_digest)
+  return FileRegionHandoffJournalLoadResult::InvalidData;
  RegionHandoffJournalLogSegment segment;
  return segments.load_result(manifest.log_generation,manifest.base_sequence,
-  manifest.log_segment_digest,segment)==FileRegionHandoffJournalLoadResult::Loaded;
+  manifest.log_segment_digest,segment);
 }
 }
 // Planning only: no directory enumeration and no deletion. Candidate IDs must be
@@ -74,8 +78,16 @@ public:
    return RegionHandoffJournalGenerationGcPlanResult::IoError;
   if(loaded!=RegionHandoffJournalManifestMaintenanceLoadResult::Loaded||!active)
    return RegionHandoffJournalGenerationGcPlanResult::InvalidManifest;
-  if(!region_handoff_journal_generation_gc_detail::validate_retained_generation(*active,checkpoints,segments)||
-     (previous&&!region_handoff_journal_generation_gc_detail::validate_retained_generation(*previous,checkpoints,segments)))
+  const auto active_validation=
+   region_handoff_journal_generation_gc_detail::validate_retained_generation(*active,checkpoints,segments);
+  const auto previous_validation=previous
+   ? region_handoff_journal_generation_gc_detail::validate_retained_generation(*previous,checkpoints,segments)
+   : FileRegionHandoffJournalLoadResult::Loaded;
+  if(active_validation==FileRegionHandoffJournalLoadResult::IoError||
+     previous_validation==FileRegionHandoffJournalLoadResult::IoError)
+   return RegionHandoffJournalGenerationGcPlanResult::IoError;
+  if(active_validation!=FileRegionHandoffJournalLoadResult::Loaded||
+     previous_validation!=FileRegionHandoffJournalLoadResult::Loaded)
    return RegionHandoffJournalGenerationGcPlanResult::InvalidRetainedGeneration;
   std::vector<std::uint64_t> protected_checkpoints{active->checkpoint_generation};
   std::vector<std::uint64_t> protected_segments{active->log_generation};
