@@ -689,17 +689,18 @@ int main() {
     RegionMigrationCoordinator stale_route_migration(
         stale_route_authority, stale_route_directory);
     check(stale_route_directory.register_server({61}), "register stale-route owner");
-    check(stale_route_directory.register_server({62}), "register durable lease owner");
+    check(stale_route_directory.register_server({62}), "register original durable lease owner");
+    check(stale_route_directory.register_server({65}), "register advanced durable lease owner");
     check(stale_route_directory.assign_region({610}, {61}, 1),
           "seed stale process-local route");
     check(stale_route_authority.assign({610}, {62}),
           "create durable lease for another owner");
-    check(stale_route_authority.transfer({610}, {62}, 1, {62}),
+    check(stale_route_authority.transfer({610}, {62}, 1, {65}),
           "advance durable lease epoch");
     check(!stale_route_migration.assign_region({610}, {62}),
           "newer durable lease is not reported as initial assignment success");
     const auto repaired_stale_route = stale_route_migration.lookup({610});
-    check(repaired_stale_route && repaired_stale_route->owner == ServerID{62} &&
+    check(repaired_stale_route && repaired_stale_route->owner == ServerID{65} &&
           repaired_stale_route->epoch == 2 &&
           repaired_stale_route->status == RegionRouteStatus::Active,
           "existing stale route is repaired from durable authority before assignment preflight");
