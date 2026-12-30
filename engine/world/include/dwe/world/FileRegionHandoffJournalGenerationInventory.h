@@ -69,8 +69,13 @@ inline RegionHandoffJournalGenerationInventoryResult enumerate_posix(
     DIR* stream = ::fdopendir(duplicate);
     if (!stream) { ::close(duplicate); ::close(pinned); return RegionHandoffJournalGenerationInventoryResult::IoError; }
     RegionHandoffJournalGenerationInventoryResult result = RegionHandoffJournalGenerationInventoryResult::Loaded;
-    errno = 0;
-    while (const auto* entry = ::readdir(stream)) {
+    while (true) {
+        errno = 0;
+        const auto* entry = ::readdir(stream);
+        if (!entry) {
+            if (errno != 0) result = RegionHandoffJournalGenerationInventoryResult::IoError;
+            break;
+        }
         const std::string_view name(entry->d_name);
         if (!has_candidate_shape(name, prefix, suffix)) continue;
         std::uint64_t generation = 0;
@@ -92,10 +97,7 @@ inline RegionHandoffJournalGenerationInventoryResult enumerate_posix(
             break;
         }
         out.push_back(generation);
-        errno = 0;
     }
-    if (result == RegionHandoffJournalGenerationInventoryResult::Loaded && errno != 0)
-        result = RegionHandoffJournalGenerationInventoryResult::IoError;
     ::closedir(stream);
     ::close(pinned);
     if (result != RegionHandoffJournalGenerationInventoryResult::Loaded) out.clear();
