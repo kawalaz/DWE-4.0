@@ -29,13 +29,24 @@ public:
         : authority_(authority), directory_(directory) {}
 
     bool assign_region(RegionID region, ServerID owner) {
-        if (!region || !owner ||
-            !directory_.can_assign_region(region, owner, 1)) return false;
+        if (!region || !owner) return false;
+
+        // A process may already have a stale route from before a crash/reconnect.
+        // Resolve an existing durable lease first: the local "region absent" check
+        // must not prevent startup reconciliation from repairing that route.
+        const auto existing_lease = authority_.lease(region);
+        if (existing_lease) {
+            const bool reconciled = directory_.reconcile_authority(
+                region, existing_lease->owner, existing_lease->epoch);
+            return reconciled && existing_lease->owner == owner &&
+                   existing_lease->epoch == 1;
+        }
+
+        if (!directory_.can_assign_region(region, owner, 1)) return false;
 
         // A shared store can commit the initial lease and lose the acknowledgement.
-        // Always resolve the outcome from the authoritative read before publishing
-        // a local route; an exact durable assignment is safe to reconcile idempotently.
-        const bool assigned = authority_.assign(region, owner);
+        // Resolve the outcome from the authoritative read before publishing locally.
+        (void)authority_.assign(region, owner);
         const auto lease = authority_.lease(region);
         if (!lease) return false;
         if (lease->owner == owner && lease->epoch == 1) {
@@ -46,7 +57,6 @@ public:
         // Another writer may have established a different authoritative lease.
         // Converge the local cache when possible, but never report this assignment
         // request as successful.
-        (void)assigned;
         (void)directory_.reconcile_authority(region, lease->owner, lease->epoch);
         return false;
     }

@@ -681,6 +681,47 @@ int main() {
           uncertain_assignment_route->status == RegionRouteStatus::Active,
           "lost assignment acknowledgement recovery publishes the durable route");
 
+    // Existing local routes must not block assignment-time reconciliation of a
+    // durable lease after restart. A newer durable owner wins, but this is not a
+    // successful request to create the original epoch-1 assignment.
+    RegionAuthority stale_route_authority;
+    WorldRegionDirectory stale_route_directory;
+    RegionMigrationCoordinator stale_route_migration(
+        stale_route_authority, stale_route_directory);
+    check(stale_route_directory.register_server({61}), "register stale-route owner");
+    check(stale_route_directory.register_server({62}), "register durable lease owner");
+    check(stale_route_directory.assign_region({610}, {61}, 1),
+          "seed stale process-local route");
+    check(stale_route_authority.assign({610}, {62}),
+          "create durable lease for another owner");
+    check(stale_route_authority.transfer({610}, {62}, 1, {62}),
+          "advance durable lease epoch");
+    check(!stale_route_migration.assign_region({610}, {62}),
+          "newer durable lease is not reported as initial assignment success");
+    const auto repaired_stale_route = stale_route_migration.lookup({610});
+    check(repaired_stale_route && repaired_stale_route->owner == ServerID{62} &&
+          repaired_stale_route->epoch == 2 &&
+          repaired_stale_route->status == RegionRouteStatus::Active,
+          "existing stale route is repaired from durable authority before assignment preflight");
+
+    // A matching epoch-1 lease also clears stale local migration state on retry.
+    RegionAuthority retry_authority;
+    WorldRegionDirectory retry_directory;
+    RegionMigrationCoordinator retry_migration(retry_authority, retry_directory);
+    check(retry_directory.register_server({63}), "register idempotent retry owner");
+    check(retry_directory.register_server({64}), "register idempotent retry target");
+    check(retry_authority.assign({630}, {63}), "create durable lease for retry");
+    check(retry_directory.assign_region({630}, {63}, 1), "seed retry route");
+    check(retry_directory.begin_migration({630}, {63}, {64}, 1),
+          "leave retry route in migrating state");
+    check(retry_migration.assign_region({630}, {63}),
+          "matching durable assignment reconciles stale migration state");
+    const auto repaired_retry_route = retry_migration.lookup({630});
+    check(repaired_retry_route && repaired_retry_route->owner == ServerID{63} &&
+          repaired_retry_route->epoch == 1 &&
+          repaired_retry_route->status == RegionRouteStatus::Active,
+          "matching durable assignment restores active local route");
+
     // A durable transfer may commit while its acknowledgement is lost. The
     // coordinator must resolve the outcome from the shared authority store.
     RegionAuthority acknowledged_authority;
