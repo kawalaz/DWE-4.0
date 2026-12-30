@@ -66,7 +66,7 @@ public:
             const auto loaded = manifests.load_candidates_result(candidates, &active_count);
             if (loaded == FileRegionHandoffJournalLoadResult::IoError ||
                 loaded == FileRegionHandoffJournalLoadResult::InvalidData ||
-                active_count == 0 ||
+                (loaded == FileRegionHandoffJournalLoadResult::Loaded && active_count == 0) ||
                 (!candidates.empty() && candidates.front().generation == next_generation))
                 journal.require_recovery();
             return FileRegionHandoffJournalV1MigrationResult::Indeterminate;
