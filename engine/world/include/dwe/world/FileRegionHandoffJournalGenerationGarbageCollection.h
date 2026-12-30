@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -54,8 +55,8 @@ inline FileRegionHandoffJournalLoadResult validate_retained_generation(
   manifest.log_segment_digest,segment);
 }
 }
-// Planning only: no directory enumeration and no deletion. Candidate IDs must be
-// supplied explicitly by a bounded, trusted inventory source.
+// Planning only: no deletion. Candidates may be supplied as a bounded inventory
+// or enumerated from pinned directories by plan_from_directories().
 class FileRegionHandoffJournalGenerationGarbageCollection final {
 public:
  // Enumerate immutable candidates and validate retained manifests under one

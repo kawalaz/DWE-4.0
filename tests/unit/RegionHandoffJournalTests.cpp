@@ -3978,6 +3978,31 @@ int main(){
     RegionHandoffJournalLogSegmentCodec::digest(*log_bytes)};
    check(generation_manifests.publish(good,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish recoverable generation manifest");
+
+   // Directory-backed GC planning enumerates canonical immutable files, protects
+   // manifest references, and rejects suspicious candidate names before returning a plan.
+   touch(generation_root/"checkpoints"/"checkpoint-99.dwhc");
+   touch(generation_root/"segments"/"log-segment-99.dwhl");
+   RegionHandoffJournalGenerationGcPlan directory_gc_plan;
+   const auto directory_gc_result=FileRegionHandoffJournalGenerationGarbageCollection::plan_from_directories(
+    generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+    generation_checkpoints,generation_segments,generation_lock,directory_gc_plan);
+   check(directory_gc_result==RegionHandoffJournalGenerationGcPlanResult::Ready&&
+         directory_gc_plan.obsolete_checkpoint_generations==std::vector<std::uint64_t>({99})&&
+         directory_gc_plan.obsolete_log_segment_generations==std::vector<std::uint64_t>({99}),
+         "directory-backed GC planner protects active generation and returns sorted orphan candidates");
+   touch(generation_root/"checkpoints"/"checkpoint-invalid.dwhc");
+   directory_gc_plan.obsolete_checkpoint_generations={777};
+   const auto invalid_directory_gc=FileRegionHandoffJournalGenerationGarbageCollection::plan_from_directories(
+    generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+    generation_checkpoints,generation_segments,generation_lock,directory_gc_plan);
+   check(invalid_directory_gc==RegionHandoffJournalGenerationGcPlanResult::InvalidInventory&&
+         directory_gc_plan.obsolete_checkpoint_generations.empty()&&
+         directory_gc_plan.obsolete_log_segment_generations.empty(),
+         "directory-backed GC planner fails closed and clears plan on malformed candidate");
+   std::filesystem::remove(generation_root/"checkpoints"/"checkpoint-invalid.dwhc");
+   std::filesystem::remove(generation_root/"checkpoints"/"checkpoint-99.dwhc");
+   std::filesystem::remove(generation_root/"segments"/"log-segment-99.dwhl");
    auto broken=good;broken.generation=2;broken.log_generation=42;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
