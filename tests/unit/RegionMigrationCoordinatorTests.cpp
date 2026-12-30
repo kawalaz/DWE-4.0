@@ -14,6 +14,8 @@ public:
 
     bool lose_next_assign_acknowledgement{false};
     bool lose_next_transfer_acknowledgement{false};
+    bool fail_read_after_lost_transfer{false};
+    mutable bool fail_next_lease_read{false};
     bool assign(RegionID region, ServerID owner) override {
         const bool committed = backing_.assign(region, owner);
         if (committed && lose_next_assign_acknowledgement) {
@@ -31,11 +33,19 @@ public:
         const bool committed = backing_.transfer(region, expected_owner, expected_epoch, next_owner);
         if (committed && lose_next_transfer_acknowledgement) {
             lose_next_transfer_acknowledgement = false;
+            if (fail_read_after_lost_transfer) {
+                fail_read_after_lost_transfer = false;
+                fail_next_lease_read = true;
+            }
             return false;
         }
         return committed;
     }
     std::optional<RegionLease> lease(RegionID region) const override {
+        if (fail_next_lease_read) {
+            fail_next_lease_read = false;
+            return std::nullopt;
+        }
         return backing_.lease(region);
     }
     bool is_revision_current(std::uint64_t revision) const override {
@@ -813,6 +823,38 @@ int main() {
           uncertain_route->epoch == 2 &&
           uncertain_route->status == RegionRouteStatus::Active,
           "lost acknowledgement recovery publishes the durable route");
+
+    // If the mutation acknowledgement and the immediate authoritative read both
+    // fail, keep the route fenced in Migrating. A later explicit reconciliation must
+    // discover the committed lease and activate only the new owner.
+    RegionAuthority delayed_read_authority;
+    CommitThenLoseTransferAcknowledgementStore delayed_read_store(delayed_read_authority);
+    WorldRegionDirectory delayed_read_directory;
+    RegionMigrationCoordinator delayed_read_migration(delayed_read_store, delayed_read_directory);
+    check(delayed_read_directory.register_server({71}), "register delayed-read transfer source");
+    check(delayed_read_directory.register_server({72}), "register delayed-read transfer target");
+    check(delayed_read_migration.assign_region({710}, {71}), "assign delayed-read test region");
+    check(delayed_read_migration.begin_migration({710}, {71}, {72}, 1),
+          "begin delayed-read migration");
+    delayed_read_store.lose_next_transfer_acknowledgement = true;
+    delayed_read_store.fail_read_after_lost_transfer = true;
+    check(!delayed_read_migration.commit_migration({710}, {71}, {72}, 1),
+          "uncertain transfer with unavailable readback is not reported as success");
+    const auto fenced_route = delayed_read_migration.lookup({710});
+    check(fenced_route && fenced_route->owner == ServerID{71} &&
+          fenced_route->epoch == 1 && fenced_route->status == RegionRouteStatus::Migrating,
+          "unresolved transfer remains fenced in migrating state");
+    check(!delayed_read_migration.is_authority({710}, {71}, 1),
+          "old owner cannot serve while transfer outcome is unresolved");
+    check(delayed_read_migration.reconcile_region({710}),
+          "later authoritative read reconciles the committed transfer");
+    const auto recovered_delayed_route = delayed_read_migration.lookup({710});
+    check(recovered_delayed_route && recovered_delayed_route->owner == ServerID{72} &&
+          recovered_delayed_route->epoch == 2 &&
+          recovered_delayed_route->status == RegionRouteStatus::Active,
+          "later reconciliation activates the committed target epoch");
+    check(delayed_read_migration.is_authority({710}, {72}, 2),
+          "only the recovered target is authoritative after reconciliation");
 
     if (failures) std::cerr << failures << " failure(s)\n";
     else std::cout << "Region migration coordinator tests: PASS\n";
