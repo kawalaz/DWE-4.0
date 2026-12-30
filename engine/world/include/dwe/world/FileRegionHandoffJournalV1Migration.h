@@ -71,8 +71,8 @@ public:
                 journal.require_recovery();
             return FileRegionHandoffJournalV1MigrationResult::Indeterminate;
         }
-        if (published != FileRegionHandoffJournalGenerationPublishResult::Durable &&
-            published != FileRegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
+        if (published != RegionHandoffJournalGenerationPublishResult::Durable &&
+            published != RegionHandoffJournalGenerationPublishResult::AlreadyCurrent)
             return FileRegionHandoffJournalV1MigrationResult::PublishFailed;
 
         if (!active_writer.switch_to(next_active_segment, next_generation,
