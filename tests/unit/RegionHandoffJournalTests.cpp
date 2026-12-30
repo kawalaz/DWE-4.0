@@ -644,6 +644,25 @@ int main(){
   second_switch_record.source_epoch=12;
   check(switch_journal.append(switch_writer,second_switch_record,&switch_lock),
         "append to active segment after committed switch retry");
+  // A retry must not bind to a generation that the active manifest does
+  // not name, even if the caller supplies a corresponding active-file path.
+  FileRegionHandoffJournalActiveSegmentStore wrong_generation_active(
+   rotation_switch_root/"active-112.dwhl");
+  switch_journal.require_recovery();
+  check(FileRegionHandoffJournalRotation::rotate(
+         switch_journal,switch_writer,wrong_generation_active,112,
+         switch_checkpoints,switch_sealed,switch_manifests,switch_lock)==
+        FileRegionHandoffJournalRotationResult::Indeterminate&&
+        switch_journal.recovery_required(),
+        "reject retry when active manifest names a different generation");
+  RegionHandoffJournalRecord rejected_wrong_generation_record;
+  rejected_wrong_generation_record.transfer_id=11003;
+  rejected_wrong_generation_record.region={7};
+  rejected_wrong_generation_record.source={10};
+  rejected_wrong_generation_record.target={20};
+  rejected_wrong_generation_record.source_epoch=12;
+  check(!switch_journal.append(switch_writer,rejected_wrong_generation_record,&switch_lock),
+        "keep journal fenced after rejecting wrong-generation retry");
   // Drop the original process lock and construct fresh store objects before
   // recovery, so the test does not rely on the pre-crash writer's in-memory state.
   switch_lock.unlock();

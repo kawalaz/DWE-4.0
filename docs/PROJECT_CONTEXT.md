@@ -1,3 +1,8 @@
+### Reject rotation retry against a different active generation (2026-12-30)
+- Added a regression to the committed-switch retry scenario: after generation 111 is active, force the journal recovery fence and retry as generation 112.
+- The retry must return `Indeterminate` before recovery or writer rebinding, preserve the recovery fence, and reject a subsequent append. This verifies that a caller-provided active-segment path cannot override the generation authenticated by the active manifest.
+- Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
 ### Preserve manifest-publisher decorators during uncertain rotation recovery (2026-12-29)
 - Rotation retry now resolves the underlying durable manifest store from either the concrete store or a publisher decorator exposing its backing `store`. Publisher-only implementations without a readable manifest store fail closed and keep the journal fenced.
 - Before active-segment recovery or writer rebinding, retry verifies that the active manifest candidate names exactly the requested generation. This prevents a retry for a different generation from binding the writer to a stale or unrelated active file.
