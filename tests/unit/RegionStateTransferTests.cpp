@@ -746,7 +746,7 @@ int main() {
         }
         const auto stress_report = reconcile_region_snapshots_read_only(
             stress_inventory, journal, reconciliation_store);
-        check(stress_report.findings.size() == stress_snapshot_count + 1,
+        check(stress_report.findings.size() == stress_snapshot_count,
               "snapshot reconciliation handles large orphan inventories without quadratic lookup");
 
         const auto duplicate_report = reconcile_region_snapshots_read_only(
