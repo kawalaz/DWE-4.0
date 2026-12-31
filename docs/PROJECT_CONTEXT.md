@@ -4323,3 +4323,8 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Replaced repeated linear searches for existing region conflicts with a region-ID index while preserving first-seen conflict ordering and transfer ordering.
 - Added a 2,048-transfer startup assessment regression that verifies transfer-scoped findings are attributed exactly and unrelated regions are not reported as conflicts.
 - Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the feature branch.
+
+### Verify stale snapshot temporary files do not block publication (2026-12-31)
+- Extended the file-backed snapshot-store regression: after creating an interrupted-write-style temporary file for transfer 9200, a fresh immutable snapshot with transfer ID 9200 must still publish and read through the normal create-only path.
+- The stale temporary file must remain untouched and visible to read-only inventory; startup inspection does not silently adopt or delete it. This keeps cleanup under explicit host/operator reconciliation rather than guessing that a temporary file is abandoned.
+- Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.

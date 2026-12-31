@@ -529,6 +529,12 @@ int main() {
             std::ofstream stale(store_dir / "9200.123.1.tmp", std::ios::binary);
             stale << "interrupted write";
         }
+        check(reopened_store.write(9200, next_package->manifest,
+                                   snapshot_store.records.at(9001).payload) ==
+                  RegionStateSnapshotStoreWriteResult::Durable,
+              "stale temporary file does not block a fresh immutable snapshot publication");
+        check(std::filesystem::exists(store_dir / "9200.123.1.tmp"),
+              "snapshot publication leaves unrelated stale temporary files for reconciliation");
         {
             std::ofstream unrelated(store_dir / "operator-notes.txt", std::ios::binary);
             unrelated << "leave untouched";
