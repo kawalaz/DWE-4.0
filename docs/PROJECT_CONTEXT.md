@@ -4298,3 +4298,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX regression where the active manifest's mutable DWHL file is replaced with a symlink to the retained previous generation's file.
 - `recover_active` must return `Indeterminate` for the ambiguous no-follow I/O failure instead of silently falling back to the previous manifest. The test restores the staged active file after exercising recovery.
 - Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the migration feature branch.
+
+
+### Exercise mutable active-segment reparse rejection on Windows (2026-12-31)
+- Extended the mutable active-segment ambiguous-I/O regression to Windows using a symbolic-link reparse point, where the platform permits unprivileged symlink creation.
+- The same assertion applies: `recover_active` must return `Indeterminate` rather than falling back to the previous manifest. The test restores the staged active file; Windows environments that disallow symlink creation skip this platform-specific fixture.
+- Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the migration feature branch.

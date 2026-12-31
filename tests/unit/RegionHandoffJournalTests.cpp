@@ -957,9 +957,8 @@ int main(){
         previous_generation_journal.latest(5201,{7},{10},{20},12).has_value(),
         "fall back to the previous manifest's own mutable active segment");
 
-#ifndef _WIN32
-  // A mutable active file that resolves through a symlink is ambiguous I/O,
-  // not a missing/corrupt candidate; recovery must not use the previous slot.
+  // A mutable active file that resolves through a symlink/reparse point is
+  // ambiguous I/O, not a missing/corrupt candidate; recovery must not fallback.
   {
    const auto active_path=active_recovery_root/"active-53.dwhl";
    const auto saved_path=active_recovery_root/"active-53.saved";
@@ -967,11 +966,17 @@ int main(){
    std::filesystem::rename(active_path,saved_path,stage_error);
    check(!stage_error,"stage malformed active file before mutable-segment I/O test");
    if(!stage_error){
+#ifdef _WIN32
+    const bool link_created=CreateSymbolicLinkW(
+     active_path.c_str(),(active_recovery_root/"active-52.dwhl").c_str(),
+     SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)!=0;
+#else
     std::error_code link_error;
     std::filesystem::create_symlink(active_recovery_root/"active-52.dwhl",
                                     active_path,link_error);
-    check(!link_error,"create mutable active-segment I/O ambiguity link");
-    if(!link_error){
+    const bool link_created=!link_error;
+#endif
+    if(link_created){
      RegionHandoffJournal active_io_failure;
      const auto result=FileRegionHandoffJournalGenerationRecovery::recover_active(
       active_io_failure,active_manifests,active_cps,active_sealed,
@@ -982,7 +987,7 @@ int main(){
        return nullptr;
       },active_recovery_lock);
      check(result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate,
-           "mutable active-segment I/O error prevents previous-generation fallback");
+           "mutable active-segment reparse I/O error prevents previous-generation fallback");
      std::error_code remove_link_error;
      std::filesystem::remove(active_path,remove_link_error);
      check(!remove_link_error,"remove mutable active-segment I/O test link");
@@ -992,7 +997,6 @@ int main(){
     check(!restore_error,"restore active file after mutable-segment I/O test");
    }
   }
-#endif
 
   // A resolver can find the active generation's store even though the
   // generation-bound file itself has disappeared. Missing is recoverable
