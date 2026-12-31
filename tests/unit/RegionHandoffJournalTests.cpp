@@ -4079,6 +4079,43 @@ int main(){
           !std::filesystem::exists(generation_root/"segments"/"log-segment-103.dwhl"),
           "GC preserves both active and previous generations while collecting only an unreferenced generation");
    }
+   // A partial GC pass may remove an orphan before a later deletion becomes
+   // indeterminate. A restart must still recover from the retained manifests.
+   {
+    const auto partial_checkpoint=generation_root/"checkpoints"/"checkpoint-107.dwhc";
+    const auto partial_segment=generation_root/"segments"/"log-segment-108.dwhl";
+    touch(partial_checkpoint);
+    touch(partial_segment);
+    RegionHandoffJournalGenerationGcPlan partial_plan;
+    partial_plan.obsolete_checkpoint_generations={107};
+    partial_plan.obsolete_log_segment_generations={108};
+    int delete_attempts=0;
+    const auto partial_result=region_handoff_journal_generation_gc_detail::collect_candidates(
+     partial_plan,generation_root/"checkpoints",generation_root/"segments",
+     [&](const std::filesystem::path& directory,std::uint64_t generation,bool is_checkpoint) {
+      ++delete_attempts;
+      if(delete_attempts==2)return false;
+      const auto filename=is_checkpoint
+       ? "checkpoint-"+std::to_string(generation)+".dwhc"
+       : "log-segment-"+std::to_string(generation)+".dwhl";
+      std::error_code remove_error;
+      return std::filesystem::remove(directory/filename,remove_error)&&!remove_error;
+     },nullptr);
+    RegionHandoffJournal after_partial_gc;
+    const auto recovery_after_partial_gc=FileRegionHandoffJournalGenerationRecovery::recover(
+     after_partial_gc,generation_manifests,generation_checkpoints,generation_segments,generation_lock);
+    const auto& retained_record=generation_segment.records.front();
+    check(partial_result==RegionHandoffJournalGenerationGcPlanResult::Indeterminate&&
+          delete_attempts==2&&!std::filesystem::exists(partial_checkpoint)&&
+          std::filesystem::exists(partial_segment)&&
+          recovery_after_partial_gc==RegionHandoffJournalGenerationRecoveryResult::RecoveredActive&&
+          after_partial_gc.latest(retained_record.transfer_id,retained_record.region,
+           retained_record.source,retained_record.target,retained_record.source_epoch).has_value(),
+          "restart recovers retained journal after partial GC deletion becomes indeterminate");
+    std::error_code partial_cleanup_error;
+    std::filesystem::remove(partial_segment,partial_cleanup_error);
+    check(!partial_cleanup_error,"remove remaining partial GC fixture");
+   }
 
    // Unsafe filesystem entries must abort the complete inventory before any orphan is deleted.
    {
