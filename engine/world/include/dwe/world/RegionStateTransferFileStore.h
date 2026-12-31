@@ -74,9 +74,11 @@ struct RegionSnapshotStoreInspection {
 class FileRegionStateSnapshotStore final : public IRegionStateSnapshotStore {
 public:
     explicit FileRegionStateSnapshotStore(std::filesystem::path directory,
-                                          std::size_t max_record_bytes = 64u * 1024u * 1024u)
-        : directory_(std::move(directory)), max_record_bytes_(max_record_bytes) {
-        if (directory_.empty() || max_record_bytes_ < 97 ||
+                                          std::size_t max_record_bytes = 64u * 1024u * 1024u,
+                                          std::size_t max_inventory_entries = 100000)
+        : directory_(std::move(directory)), max_record_bytes_(max_record_bytes),
+          max_inventory_entries_(max_inventory_entries) {
+        if (directory_.empty() || max_record_bytes_ < 97 || max_inventory_entries_ == 0 ||
             max_record_bytes_ > static_cast<std::size_t>(
                 std::numeric_limits<std::streamoff>::max()))
             throw std::invalid_argument("invalid snapshot store configuration");
@@ -263,6 +265,13 @@ public:
     std::vector<RegionSnapshotStoreFileInfo> scan_files() const {
         std::lock_guard lock(mutex_);
         std::vector<RegionSnapshotStoreFileInfo> entries;
+        const auto append_entry = [&](RegionSnapshotStoreFileInfo&& info) {
+            if (entries.size() >= max_inventory_entries_)
+                throw std::system_error(
+                    std::make_error_code(std::errc::file_too_large),
+                    "snapshot store inventory exceeds configured entry limit");
+            entries.push_back(std::move(info));
+        };
 #ifdef _WIN32
         std::error_code ec;
         std::filesystem::directory_iterator it(directory_, ec), end;
@@ -299,7 +308,7 @@ public:
             inspect_entry_metadata(info.filename, info.regular_file, info.size_bytes);
 #endif
             if (!info.regular_file) {
-                entries.push_back(std::move(info));
+                append_entry(std::move(info));
                 // Even non-regular entries must advance the iterator. Continuing
                 // without incrementing would repeatedly report the same directory
                 // or symlink and prevent startup inspection from completing.
@@ -345,7 +354,7 @@ public:
                     info.transfer_id = transfer;
                 }
             }
-            entries.push_back(std::move(info));
+            append_entry(std::move(info));
 
             // increment(ec) may set the iterator to end on failure. Check the
             // error immediately, before the loop condition can hide a partial scan.
@@ -606,6 +615,7 @@ private:
 
     std::filesystem::path directory_;
     std::size_t max_record_bytes_;
+    std::size_t max_inventory_entries_;
     mutable std::mutex mutex_;
 #ifndef _WIN32
     int directory_fd_{-1};

@@ -521,6 +521,12 @@ int main() {
         }
 #endif
         const auto inventory = reopened_store.scan_files();
+        FileRegionStateSnapshotStore bounded_inventory_store(store_dir,
+            64u * 1024u * 1024u, 2);
+        const auto bounded_inspection = bounded_inventory_store.inspect();
+        check(bounded_inspection.health == RegionSnapshotStoreHealth::Unreadable &&
+                  bounded_inspection.error == std::make_error_code(std::errc::file_too_large),
+              "snapshot inventory fails closed when configured entry limit is exceeded");
         const auto has_entry = [&](const std::string& filename,
                                    RegionSnapshotStoreFileKind kind,
                                    bool verified) {

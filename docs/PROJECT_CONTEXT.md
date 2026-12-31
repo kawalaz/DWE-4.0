@@ -4304,3 +4304,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the mutable active-segment ambiguous-I/O regression to Windows using a symbolic-link reparse point, where the platform permits unprivileged symlink creation.
 - The same assertion applies: `recover_active` must return `Indeterminate` rather than falling back to the previous manifest. The test restores the staged active file; Windows environments that disallow symlink creation skip this platform-specific fixture.
 - Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the migration feature branch.
+
+
+### Bound startup snapshot-store inventory (2026-12-31)
+- Added a configurable maximum number of directory entries inspected by FileRegionStateSnapshotStore; the default is 100,000 and zero is rejected as invalid configuration.
+- Exceeding the limit aborts the scan with file_too_large. The read-only inspect() surface reports the store as Unreadable, preventing a partial inventory from being mistaken for a healthy snapshot store. No entries are deleted or skipped.
+- Added a regression using a deliberately small limit. Exact-SHA CI is required; no local build/test claimed. No PR/merge; master remains untouched.
