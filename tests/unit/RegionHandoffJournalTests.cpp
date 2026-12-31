@@ -4117,6 +4117,41 @@ int main(){
     check(!partial_cleanup_error,"remove remaining partial GC fixture");
    }
 
+   // If the active checkpoint is damaged after GC, the retained previous
+   // generation must remain a usable restart fallback.
+   {
+    RegionHandoffJournalCheckpoint active_checkpoint_after_gc;
+    check(generation_checkpoints.load_result(32,active_checkpoint_after_gc)==
+           FileRegionHandoffJournalLoadResult::Loaded,
+          "load active checkpoint before previous-generation fallback test");
+    const auto active_checkpoint_bytes=RegionHandoffJournalCheckpointCodec::encode(
+     active_checkpoint_after_gc);
+    check(active_checkpoint_bytes.has_value(),
+          "encode active checkpoint before previous-generation fallback test");
+    if(active_checkpoint_bytes){
+     const auto active_checkpoint_path=generation_root/"checkpoints"/"checkpoint-32.dwhc";
+     {
+      std::ofstream corrupt_active(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+      const char damage[]={'D','W','H','C'};
+      corrupt_active.write(damage,sizeof(damage));
+     }
+     RegionHandoffJournal after_active_corruption;
+     const auto fallback_result=FileRegionHandoffJournalGenerationRecovery::recover(
+      after_active_corruption,generation_manifests,generation_checkpoints,
+      generation_segments,generation_lock);
+     const auto& fallback_record=generation_segment.records.front();
+     check(fallback_result==RegionHandoffJournalGenerationRecoveryResult::RecoveredPrevious&&
+           after_active_corruption.latest(fallback_record.transfer_id,fallback_record.region,
+            fallback_record.source,fallback_record.target,fallback_record.source_epoch).has_value(),
+           "restart falls back to the GC-retained previous generation when active checkpoint is corrupt");
+     {
+      std::ofstream restore_active(active_checkpoint_path,std::ios::binary|std::ios::trunc);
+      restore_active.write(reinterpret_cast<const char*>(active_checkpoint_bytes->data()),
+                           static_cast<std::streamsize>(active_checkpoint_bytes->size()));
+     }
+    }
+   }
+
    // Unsafe filesystem entries must abort the complete inventory before any orphan is deleted.
    {
     const auto unsafe_target=generation_root/"outside-checkpoint-target";
