@@ -169,7 +169,6 @@ public:
    plan,checkpoint_directory,log_segment_directory,remove_one,completed_plan);
   return collected;
 #endif
-  return RegionHandoffJournalGenerationGcPlanResult::Collected;
  }
  static RegionHandoffJournalGenerationGcPlanResult plan(
   const RegionHandoffJournalGenerationGcInventory& inventory,std::size_t maximum_candidates,
