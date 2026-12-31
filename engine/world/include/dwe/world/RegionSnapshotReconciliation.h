@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace dwe::world {
@@ -84,27 +85,22 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
 
     std::vector<std::uint64_t> observed_snapshot_ids;
     observed_snapshot_ids.reserve(snapshot_ids.size());
+    std::unordered_set<std::uint64_t> reported_duplicate_ids;
+    reported_duplicate_ids.reserve(duplicate_snapshot_ids.size());
 
     for (const auto& file : inspection.files) {
         if (file.kind == RegionSnapshotStoreFileKind::Snapshot && file.regular_file) {
             if (std::binary_search(duplicate_snapshot_ids.begin(),
                                    duplicate_snapshot_ids.end(), file.transfer_id)) {
-                if (!std::binary_search(observed_snapshot_ids.begin(),
-                                        observed_snapshot_ids.end(), file.transfer_id)) {
-                    observed_snapshot_ids.insert(
-                        std::lower_bound(observed_snapshot_ids.begin(),
-                                         observed_snapshot_ids.end(), file.transfer_id),
-                        file.transfer_id);
+                observed_snapshot_ids.push_back(file.transfer_id);
+                if (reported_duplicate_ids.insert(file.transfer_id).second) {
                     report.findings.push_back({
                         RegionSnapshotReconciliationIssue::StoreEntryNeedsReview,
                         file.transfer_id, file.filename});
                 }
                 continue;
             }
-            observed_snapshot_ids.insert(
-                std::lower_bound(observed_snapshot_ids.begin(),
-                                 observed_snapshot_ids.end(), file.transfer_id),
-                file.transfer_id);
+            observed_snapshot_ids.push_back(file.transfer_id);
             if (!file.verified_snapshot) {
                 report.findings.push_back({
                     RegionSnapshotReconciliationIssue::SnapshotUnreadable,
@@ -157,6 +153,11 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
                 file.transfer_id, file.filename});
         }
     }
+
+    std::sort(observed_snapshot_ids.begin(), observed_snapshot_ids.end());
+    observed_snapshot_ids.erase(
+        std::unique(observed_snapshot_ids.begin(), observed_snapshot_ids.end()),
+        observed_snapshot_ids.end());
 
     for (const auto* record : ordered_records) {
         if (record->snapshot_sequence == 0) continue;
