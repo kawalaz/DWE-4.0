@@ -4310,3 +4310,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a configurable maximum number of directory entries inspected by FileRegionStateSnapshotStore; the default is 100,000 and zero is rejected as invalid configuration.
 - Exceeding the limit aborts the scan with file_too_large. The read-only inspect() surface reports the store as Unreadable, preventing a partial inventory from being mistaken for a healthy snapshot store. No entries are deleted or skipped.
 - Added a regression using a deliberately small limit. Exact-SHA CI is required; no local build/test claimed. No PR/merge; master remains untouched.
+
+
+### Scale snapshot reconciliation lookups (2026-12-31)
+- Snapshot-to-journal reconciliation now sorts journal record references and uses binary search for transfer IDs and duplicate identities, avoiding repeated linear scans for each inventory entry.
+- Observed snapshot IDs remain ordered as findings are collected; missing journal milestones are checked with logarithmic lookup. The operation remains read-only and preserves duplicate-ID fail-closed behavior.
+- Added a 2,048-entry orphan-inventory regression to exercise large reconciliation sets. Exact-SHA CI is required; no local build/test claimed.

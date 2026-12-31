@@ -58,6 +58,14 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
     }
 
     const auto records = journal.latest_records();
+    std::vector<const RegionHandoffJournalRecord*> ordered_records;
+    ordered_records.reserve(records.size());
+    for (const auto& record : records) ordered_records.push_back(&record);
+    std::sort(ordered_records.begin(), ordered_records.end(),
+        [](const auto* left, const auto* right) {
+            return left->transfer_id < right->transfer_id;
+        });
+
     std::vector<std::uint64_t> snapshot_ids;
     snapshot_ids.reserve(inspection.files.size());
     for (const auto& file : inspection.files) {
@@ -79,18 +87,24 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
 
     for (const auto& file : inspection.files) {
         if (file.kind == RegionSnapshotStoreFileKind::Snapshot && file.regular_file) {
-            if (std::find(duplicate_snapshot_ids.begin(), duplicate_snapshot_ids.end(),
-                          file.transfer_id) != duplicate_snapshot_ids.end()) {
-                if (std::find(observed_snapshot_ids.begin(), observed_snapshot_ids.end(),
-                              file.transfer_id) == observed_snapshot_ids.end()) {
-                    observed_snapshot_ids.push_back(file.transfer_id);
+            if (std::binary_search(duplicate_snapshot_ids.begin(),
+                                   duplicate_snapshot_ids.end(), file.transfer_id)) {
+                if (!std::binary_search(observed_snapshot_ids.begin(),
+                                        observed_snapshot_ids.end(), file.transfer_id)) {
+                    observed_snapshot_ids.insert(
+                        std::lower_bound(observed_snapshot_ids.begin(),
+                                         observed_snapshot_ids.end(), file.transfer_id),
+                        file.transfer_id);
                     report.findings.push_back({
                         RegionSnapshotReconciliationIssue::StoreEntryNeedsReview,
                         file.transfer_id, file.filename});
                 }
                 continue;
             }
-            observed_snapshot_ids.push_back(file.transfer_id);
+            observed_snapshot_ids.insert(
+                std::lower_bound(observed_snapshot_ids.begin(),
+                                 observed_snapshot_ids.end(), file.transfer_id),
+                file.transfer_id);
             if (!file.verified_snapshot) {
                 report.findings.push_back({
                     RegionSnapshotReconciliationIssue::SnapshotUnreadable,
@@ -103,16 +117,19 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
                 file.transfer_id, file.filename});
             continue;
         }
-        const auto record_it = std::find_if(records.begin(), records.end(),
-            [&](const RegionHandoffJournalRecord& record) {
-                return record.transfer_id == file.transfer_id;
+        const auto record_it = std::lower_bound(
+            ordered_records.begin(), ordered_records.end(), file.transfer_id,
+            [](const auto* record, std::uint64_t id) {
+                return record->transfer_id < id;
             });
-        if (record_it == records.end()) {
+        if (record_it == ordered_records.end() ||
+            (*record_it)->transfer_id != file.transfer_id) {
             report.findings.push_back({
                 RegionSnapshotReconciliationIssue::OrphanSnapshot,
                 file.transfer_id, file.filename});
             continue;
         }
+        const auto& record = **record_it;
 
         StoredRegionStateSnapshot stored;
         if (!snapshots.read(file.transfer_id, stored)) {
@@ -122,7 +139,7 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
             continue;
         }
 
-        if (record_it->snapshot_sequence == 0) {
+        if (record.snapshot_sequence == 0) {
             report.findings.push_back({
                 RegionSnapshotReconciliationIssue::SnapshotWithoutJournalMilestone,
                 file.transfer_id, file.filename});
@@ -130,24 +147,24 @@ inline RegionSnapshotReconciliationReport reconcile_region_snapshots_read_only(
         }
 
         const auto& manifest = stored.manifest;
-        if (manifest.region != record_it->region ||
-            manifest.source != record_it->source ||
-            manifest.target != record_it->target ||
-            manifest.source_epoch != record_it->source_epoch ||
-            manifest.sequence != record_it->snapshot_sequence) {
+        if (manifest.region != record.region ||
+            manifest.source != record.source ||
+            manifest.target != record.target ||
+            manifest.source_epoch != record.source_epoch ||
+            manifest.sequence != record.snapshot_sequence) {
             report.findings.push_back({
                 RegionSnapshotReconciliationIssue::SnapshotManifestMismatch,
                 file.transfer_id, file.filename});
         }
     }
 
-    for (const auto& record : records) {
-        if (record.snapshot_sequence == 0) continue;
-        if (std::find(observed_snapshot_ids.begin(), observed_snapshot_ids.end(),
-                      record.transfer_id) == observed_snapshot_ids.end()) {
+    for (const auto* record : ordered_records) {
+        if (record->snapshot_sequence == 0) continue;
+        if (!std::binary_search(observed_snapshot_ids.begin(),
+                                observed_snapshot_ids.end(), record->transfer_id)) {
             report.findings.push_back({
                 RegionSnapshotReconciliationIssue::JournalSnapshotMissing,
-                record.transfer_id, {}});
+                record->transfer_id, {}});
         }
     }
 

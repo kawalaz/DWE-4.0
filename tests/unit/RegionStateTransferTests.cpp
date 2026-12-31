@@ -735,6 +735,20 @@ int main() {
         duplicate_inventory.files.push_back({
             "00009400.dwss", RegionSnapshotStoreFileKind::Snapshot,
             9400, payload.size() + 96, true, true});
+        auto stress_inventory = inventory;
+        constexpr std::uint64_t stress_snapshot_count = 2048;
+        stress_inventory.files.reserve(stress_snapshot_count);
+        for (std::uint64_t id = 1; id <= stress_snapshot_count; ++id) {
+            stress_inventory.files.push_back({
+                std::to_string(100000 + id) + ".dwss",
+                RegionSnapshotStoreFileKind::Snapshot, 100000 + id,
+                payload.size() + 96, true, true});
+        }
+        const auto stress_report = reconcile_region_snapshots_read_only(
+            stress_inventory, journal, reconciliation_store);
+        check(stress_report.findings.size() == stress_snapshot_count + 1,
+              "snapshot reconciliation handles large orphan inventories without quadratic lookup");
+
         const auto duplicate_report = reconcile_region_snapshots_read_only(
             duplicate_inventory, journal, reconciliation_store);
         check(!duplicate_report.consistent() && duplicate_report.findings.size() == 1 &&
