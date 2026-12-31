@@ -406,6 +406,11 @@ int main() {
     timed.expire(now + std::chrono::milliseconds(101));
     check(!timed.active() && timed.received_bytes() == 0, "expired transfer releases staged memory");
 
+    // Shared filesystem location for the real-store publication tests below.
+    const auto store_dir = std::filesystem::temp_directory_path() /
+        ("dwe-region-snapshot-store-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+
     // Competing publishers with different immutable contents must never both win.
     {
         auto conflicting_payload = snapshot_store.records.at(9001).payload;
@@ -451,9 +456,6 @@ int main() {
     }
 
     // Exercise the real filesystem adapter and a fresh instance after restart.
-    const auto store_dir = std::filesystem::temp_directory_path() /
-        ("dwe-region-snapshot-store-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()));
     // Independent store instances exercise cross-instance publication races.
     // Every contender writes the exact same immutable transfer record.
     {
