@@ -4279,3 +4279,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extracted the ordered candidate-removal result handling into a small internal helper used by the platform deletion implementations.
 - Added deterministic fault-injection coverage: the first candidate removal succeeds, the next fails, and collection returns `Indeterminate` with an empty completion plan. A success-path assertion confirms the plan is published only after all candidates complete.
 - The production deletion primitives remain platform-specific and unchanged in their safety checks. Exact-SHA CI required; no local build/test claimed. No PR/merge; `master` remains untouched.
+
+
+### Complete fail-closed immutable journal generation garbage collection (2026-12-31)
+- Implemented the maintenance pass after the dry-run planner and secure canonical inventory were in place. It strictly validates the active and optional previous manifest slots and every referenced checkpoint/sealed segment before deleting any candidate; both retained generations are protected.
+- Deletes only canonical unreferenced immutable checkpoint and sealed-segment files. POSIX uses no-follow directory-relative handles, inode identity validation, `unlinkat`, and parent-directory `fsync`. Windows uses an opened handle with reparse-point rejection and delete disposition; successful close confirms the OS accepted the deletion request, but this implementation does not claim power-loss durability for Windows directory metadata.
+- Partial/ambiguous deletion returns `Indeterminate`; the completion plan remains empty unless all candidates complete. Recovery evidence (active/previous references), mutable active files, manifests, temporary files, legacy v1 journal, and unknown files are excluded.
+- Exact-SHA CI for `5e6b7ab85c089347dbe3b512ce963c416803cf5c` passed all 7 required jobs (workflow `52873542218`). No local build/test claimed. No PR/merge; work remains on the feature branch.

@@ -1,6 +1,6 @@
 # ADR-0008: Checkpointed region handoff journal
 
-- **Status:** Accepted; checkpoint capture/API, checkpoint and segment codecs, mutable active-segment append adapter, active/previous manifest publication, manifest-driven recovery, crash-reconciled rotation orchestration, journal transaction coordination, and non-destructive v1 migration implemented; generation garbage collection pending
+- **Status:** Accepted; checkpoint capture/API, checkpoint and segment codecs, mutable active-segment append adapter, active/previous manifest publication, manifest-driven recovery, crash-reconciled rotation orchestration, journal transaction coordination, non-destructive v1 migration, and fail-closed immutable generation garbage collection implemented
 - **Date:** 2026-12-22
 - **Scope:** Durable region handoff journal only
 
@@ -124,7 +124,7 @@ Checkpoint capture now takes the journal store and a reference to the journal-wi
 
 The generation protocol now has an end-to-end coordinator. It captures the current journal under the shared lock and process-local transaction gate, creates and validates a new mutable DWHL segment, publishes the checkpoint and immutable empty boundary segment, commits the manifest, then switches the active writer and re-anchors the journal at the checkpoint. Appends through the same lock instance are serialized behind rotation. If publication acknowledgement or the post-commit switch is indeterminate, the journal is fenced and can only be reconciled through manifest-backed active-generation recovery. The active mutable segment is distinct from the immutable sealed boundary segment; it carries the post-checkpoint suffix and is resolved by manifest log-generation identity during recovery.
 
-The legacy v1 single-file journal remains readable, but automated v1-to-generation migration and safe generation garbage collection are still deferred. Operators must retain referenced previous-generation files until a separately specified retention/GC protocol is implemented.
+The legacy v1 single-file journal remains readable and is migrated non-destructively by the one-way migration coordinator. Immutable generation garbage collection is implemented as a separate, explicit maintenance pass; operators must still retain the active and previous manifest generations and their referenced files.
 
 
 ### Generation garbage collection safety contract
@@ -136,3 +136,12 @@ For every retained manifest, GC must load and validate its exact checkpoint and 
 Deletion is idempotent and serialized under the journal lock. Each file removal must be relative to the store's pinned, no-follow directory handle, reject non-regular objects, and flush the containing directory on POSIX. If any removal or durability confirmation is ambiguous, GC stops immediately and reports an indeterminate result. Already removed unreferenced files need not be restored; active and previous recovery generations remain untouched. A later pass may retry the remaining inventory. No automatic age-based deletion of temporary files is implied.
 
 The initial GC API should support a dry-run plan and explicit bounded candidate inventory. It must report protected and eligible generation IDs before deletion; a caller must not be able to request removal of a generation named by either retained manifest. Tests must cover active/previous retention, shared references, corrupt/missing referenced files, malformed manifests, symlink/non-regular candidates, partial deletion followed by retry, and concurrent append/rotation exclusion. Mutable active-segment retention is deliberately out of scope because its paths are resolver-owned and are not represented by the immutable generation stores.
+
+
+### Implemented immutable generation garbage collection and platform guarantees
+
+The maintenance API now enumerates only exact canonical immutable checkpoint and sealed-segment filenames, validates the active manifest and the optional previous manifest without recovery-style fallback, and verifies every referenced checkpoint and sealed segment before deletion. It protects the union of active and previous references and removes only inventoried unreferenced immutable generations. The API holds the shared journal lock and process-local transaction gate across inventory, validation, and deletion. It never targets manifests, temporary files, mutable active segments, legacy v1 files, or unknown filenames. Partial deletion returns `Indeterminate`; the completion plan is published only after every candidate has completed successfully, so callers must re-inventory and re-plan after an indeterminate result.
+
+On POSIX, deletion is directory-relative through no-follow handles, validates the opened regular file against the current directory entry, unlinks it, and calls `fsync` on the containing directory. A successful result therefore includes the directory-flush confirmation. On Windows, deletion opens the target with `FILE_FLAG_OPEN_REPARSE_POINT`, rejects reparse points and directories, sets delete disposition on the opened file handle, and requires `CloseHandle` to succeed. Windows does not expose an equivalent portable parent-directory flush in this implementation. A successful Windows result means the OS accepted the handle-based deletion request and the handle closed; it does **not** claim that the directory metadata is guaranteed to survive sudden power loss. If setting disposition or closing the handle fails, the pass stops with `Indeterminate`.
+
+The lock protects against cooperating journal processes. The API does not claim protection against an untrusted process that can concurrently mutate the generation directories outside the coordination-lock protocol. No age-based cleanup of temporary or unknown files is performed.
