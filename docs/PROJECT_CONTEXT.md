@@ -4328,3 +4328,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extended the file-backed snapshot-store regression: after creating an interrupted-write-style temporary file for transfer 9200, a fresh immutable snapshot with transfer ID 9200 must still publish and read through the normal create-only path.
 - The stale temporary file must remain untouched and visible to read-only inventory; startup inspection does not silently adopt or delete it. This keeps cleanup under explicit host/operator reconciliation rather than guessing that a temporary file is abandoned.
 - Exact-SHA CI is required; no local build/test was run. No PR/merge; `master` remains untouched.
+
+### Existing unreadable snapshot destination protection (2026-12-31)
+- Added a filesystem regression for an existing malformed immutable destination (`9201.dwss`).
+- A retry for that transfer ID returns `Indeterminate` rather than replacing or adopting the unreadable file.
+- The test verifies the destination bytes remain unchanged after the rejected publication.
+- This preserves create-only semantics when an existing destination cannot be validated; operator/startup reconciliation remains responsible for the damaged record.
+- No local build or test run was performed; GitHub Actions validates the commit.

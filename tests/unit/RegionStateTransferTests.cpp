@@ -540,8 +540,21 @@ int main() {
             unrelated << "leave untouched";
         }
         {
-            std::ofstream malformed(store_dir / "9201.dwss", std::ios::binary);
-            malformed << "partial record";
+            const auto malformed_path = store_dir / "9201.dwss";
+            const std::string malformed_bytes = "partial record";
+            {
+                std::ofstream malformed(malformed_path, std::ios::binary);
+                malformed << malformed_bytes;
+            }
+            check(reopened_store.write(9201, next_package->manifest,
+                                       snapshot_store.records.at(9001).payload) ==
+                      RegionStateSnapshotStoreWriteResult::Indeterminate,
+                  "refuse to overwrite an existing unreadable immutable snapshot");
+            std::ifstream preserved(malformed_path, std::ios::binary);
+            const std::string preserved_bytes((std::istreambuf_iterator<char>(preserved)),
+                                              std::istreambuf_iterator<char>());
+            check(preserved_bytes == malformed_bytes,
+                  "failed snapshot publication preserves existing unreadable destination bytes");
         }
         check(std::filesystem::create_directory(store_dir / "nested-directory"),
               "create non-regular snapshot inventory entry");
