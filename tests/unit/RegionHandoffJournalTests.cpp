@@ -4080,6 +4080,41 @@ int main(){
           "GC preserves both active and previous generations while collecting only an unreferenced generation");
    }
 
+   // Unsafe filesystem entries must abort the complete inventory before any orphan is deleted.
+   {
+    const auto unsafe_target=generation_root/"outside-checkpoint-target";
+    const auto unsafe_link=generation_root/"checkpoints"/"checkpoint-104.dwhc";
+    const auto untouched_orphan=generation_root/"checkpoints"/"checkpoint-105.dwhc";
+    touch(unsafe_target);
+    touch(untouched_orphan);
+#ifdef _WIN32
+    const bool unsafe_link_created=CreateSymbolicLinkW(
+     unsafe_link.c_str(),unsafe_target.c_str(),SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)!=0;
+#else
+    std::error_code unsafe_link_error;
+    std::filesystem::create_symlink(unsafe_target,unsafe_link,unsafe_link_error);
+    const bool unsafe_link_created=!unsafe_link_error;
+#endif
+    if(unsafe_link_created) {
+     RegionHandoffJournalGenerationGcPlan unsafe_plan;
+     const auto unsafe_result=FileRegionHandoffJournalGenerationGarbageCollection::collect_from_directories(
+      generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+      generation_checkpoints,generation_segments,generation_lock,&unsafe_plan);
+     check(unsafe_result==RegionHandoffJournalGenerationGcPlanResult::InvalidInventory&&
+           std::filesystem::exists(untouched_orphan)&&
+           unsafe_plan.obsolete_checkpoint_generations.empty()&&
+           unsafe_plan.obsolete_log_segment_generations.empty(),
+           "GC rejects symlink candidate before deleting any regular orphan");
+     std::error_code unsafe_remove_error;
+     std::filesystem::remove(unsafe_link,unsafe_remove_error);
+     check(!unsafe_remove_error,"remove unsafe GC symlink fixture");
+    }
+    std::error_code unsafe_cleanup_error;
+    std::filesystem::remove(unsafe_target,unsafe_cleanup_error);
+    if(!unsafe_cleanup_error)std::filesystem::remove(untouched_orphan,unsafe_cleanup_error);
+    check(!unsafe_cleanup_error,"remove unsafe GC inventory fixtures");
+   }
+
    auto broken=good;broken.generation=3;broken.log_generation=43;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
