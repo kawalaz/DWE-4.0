@@ -582,6 +582,33 @@ int main() {
                                               std::istreambuf_iterator<char>());
             check(preserved_bytes == malformed_bytes,
                   "failed snapshot publication preserves existing unreadable destination bytes");
+            const auto valid_path = store_dir / "9200.dwss";
+            std::ifstream valid_file(valid_path, std::ios::binary);
+            const std::vector<std::uint8_t> valid_bytes(
+                (std::istreambuf_iterator<char>(valid_file)), std::istreambuf_iterator<char>());
+            check(valid_bytes.size() >= 97, "read valid snapshot fixture for empty-payload validation");
+            if (valid_bytes.size() >= 97) {
+                std::vector<std::uint8_t> empty_payload_record(valid_bytes.begin(),
+                                                               valid_bytes.begin() + 88);
+                for (std::size_t i = 72; i < 80; ++i) empty_payload_record[i] = 0;
+                const auto record_checksum = region_transfer_detail::checksum(empty_payload_record);
+                for (int shift = 56; shift >= 0; shift -= 8)
+                    empty_payload_record.push_back(
+                        static_cast<std::uint8_t>(record_checksum >> shift));
+                const auto empty_path = store_dir / "9202.dwss";
+                {
+                    std::ofstream empty_file(empty_path, std::ios::binary);
+                    empty_file.write(reinterpret_cast<const char*>(empty_payload_record.data()),
+                                     static_cast<std::streamsize>(empty_payload_record.size()));
+                }
+                StoredRegionStateSnapshot empty_snapshot;
+                check(!reopened_store.read(9202, empty_snapshot),
+                      "snapshot reader rejects a checksum-valid record with an empty payload");
+                check(reopened_store.write(9202, next_package->manifest,
+                                           snapshot_store.records.at(9001).payload) ==
+                          RegionStateSnapshotStoreWriteResult::Indeterminate,
+                      "snapshot writer does not adopt an empty-payload immutable destination");
+            }
         }
         check(std::filesystem::create_directory(store_dir / "nested-directory"),
               "create non-regular snapshot inventory entry");

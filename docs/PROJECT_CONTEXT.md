@@ -4347,3 +4347,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Extracted the bounded create/retry decision into a small internal helper used by both Windows and POSIX snapshot publication paths.
 - Added deterministic tests for collision-then-success, immediate stop on non-collision errors, and exhaustion after 64 collisions. This directly exercises the retry policy without relying on process-ID/counter guesses in a filesystem fixture.
 - Existing create-exclusive OS operations and stale-file preservation semantics remain unchanged. No local build/test was run; exact-SHA CI is required.
+
+
+
+### Reject empty durable snapshot records (2026-12-31)
+- Tightened the file-backed snapshot decoder to reject zero-length payloads, matching the writer's existing non-empty payload invariant.
+- Added a checksum-valid on-disk fixture with a zero payload length. Reads must reject it and a retry must not adopt or overwrite the immutable destination.
+- This closes a malformed-record acceptance gap without changing the snapshot wire format. No local build/test was run; exact-SHA CI is required.

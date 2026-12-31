@@ -634,7 +634,7 @@ private:
             !get(bytes, pos, epoch) || !get(bytes, pos, sequence) ||
             !get(bytes, pos, payload_checksum) || !get(bytes, pos, entities) ||
             !get(bytes, pos, payload_size) || !get(bytes, pos, chunks) ||
-            stored_id != id || payload_size != checksum_offset - header_bytes_ ||
+            stored_id != id || payload_size == 0 || payload_size != checksum_offset - header_bytes_ ||
             payload_size > max_record_bytes_ - 96 ||
             entities > std::numeric_limits<std::size_t>::max() ||
             chunks > std::numeric_limits<std::size_t>::max()) return false;
