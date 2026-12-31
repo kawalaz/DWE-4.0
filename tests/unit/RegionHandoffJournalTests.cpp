@@ -4115,6 +4115,39 @@ int main(){
     check(!unsafe_cleanup_error,"remove unsafe GC inventory fixtures");
    }
 
+   // A hard-linked orphan may share data with a path outside the generation directory.
+   // GC must remove only the in-directory name and preserve the external name and bytes.
+   {
+    const auto external_target=generation_root/"outside-hardlink-target";
+    const auto generation_link=generation_root/"checkpoints"/"checkpoint-106.dwhc";
+    { std::ofstream output(external_target,std::ios::binary); output<<"external data must survive GC"; }
+#ifdef _WIN32
+    const bool hardlink_created=CreateHardLinkW(generation_link.c_str(),external_target.c_str(),nullptr)!=0;
+#else
+    std::error_code hardlink_error;
+    std::filesystem::create_hard_link(external_target,generation_link,hardlink_error);
+    const bool hardlink_created=!hardlink_error;
+#endif
+    if(hardlink_created) {
+     RegionHandoffJournalGenerationGcPlan hardlink_plan;
+     const auto hardlink_result=FileRegionHandoffJournalGenerationGarbageCollection::collect_from_directories(
+      generation_root/"checkpoints",generation_root/"segments",8,generation_manifests,
+      generation_checkpoints,generation_segments,generation_lock,&hardlink_plan);
+     std::ifstream external_input(external_target,std::ios::binary);
+     const std::string external_contents((std::istreambuf_iterator<char>(external_input)),
+                                         std::istreambuf_iterator<char>());
+     check(hardlink_result==RegionHandoffJournalGenerationGcPlanResult::Collected&&
+           !std::filesystem::exists(generation_link)&&std::filesystem::exists(external_target)&&
+           external_contents=="external data must survive GC",
+           "GC removes only the generation hardlink while preserving external target data");
+    }
+    std::error_code hardlink_cleanup_error;
+    std::filesystem::remove(generation_link,hardlink_cleanup_error);
+    hardlink_cleanup_error.clear();
+    std::filesystem::remove(external_target,hardlink_cleanup_error);
+    check(!hardlink_cleanup_error,"remove hardlink GC regression fixture");
+   }
+
    auto broken=good;broken.generation=3;broken.log_generation=43;
    check(generation_manifests.publish(broken,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with missing segment");
