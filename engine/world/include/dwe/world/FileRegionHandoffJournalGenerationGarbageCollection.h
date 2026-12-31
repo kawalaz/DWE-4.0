@@ -61,6 +61,7 @@ inline RegionHandoffJournalGenerationGcPlanResult collect_candidates(
  const std::filesystem::path& log_segment_directory,
  DeleteOne&& delete_one,
  RegionHandoffJournalGenerationGcPlan* completed_plan) {
+ if(completed_plan)*completed_plan={};
  for(const auto generation:plan.obsolete_checkpoint_generations)
   if(!delete_one(checkpoint_directory,generation,true))
    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
