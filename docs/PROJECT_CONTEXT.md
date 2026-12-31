@@ -4341,3 +4341,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - This handles process-ID reuse after a restart, when the process-local counter restarts and an old temporary name can collide with the first new publication attempt.
 - Non-collision filesystem errors still fail immediately; existing temporary files are never overwritten or removed as part of collision handling.
 - No local build or test run was performed; exact-SHA CI is required.
+
+
+### Test bounded snapshot temporary-name collision retries (2026-12-31)
+- Extracted the bounded create/retry decision into a small internal helper used by both Windows and POSIX snapshot publication paths.
+- Added deterministic tests for collision-then-success, immediate stop on non-collision errors, and exhaustion after 64 collisions. This directly exercises the retry policy without relying on process-ID/counter guesses in a filesystem fixture.
+- Existing create-exclusive OS operations and stale-file preservation semantics remain unchanged. No local build/test was run; exact-SHA CI is required.

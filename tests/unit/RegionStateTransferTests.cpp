@@ -536,6 +536,33 @@ int main() {
         check(std::filesystem::exists(store_dir / "9200.123.1.tmp"),
               "snapshot publication leaves unrelated stale temporary files for reconciliation");
         {
+            using region_snapshot_store_detail::TemporaryCreateAttempt;
+            int attempts = 0;
+            const bool retried = region_snapshot_store_detail::create_temporary_with_collision_retry([&] {
+                ++attempts;
+                return attempts == 1 ? TemporaryCreateAttempt::Collision
+                                    : TemporaryCreateAttempt::Created;
+            });
+            check(retried && attempts == 2,
+                  "snapshot temporary creation retries a collision and accepts the next unique name");
+
+            attempts = 0;
+            const bool stopped_on_error = region_snapshot_store_detail::create_temporary_with_collision_retry([&] {
+                ++attempts;
+                return TemporaryCreateAttempt::Failed;
+            });
+            check(!stopped_on_error && attempts == 1,
+                  "snapshot temporary creation does not retry non-collision errors");
+
+            attempts = 0;
+            const bool bounded = region_snapshot_store_detail::create_temporary_with_collision_retry([&] {
+                ++attempts;
+                return TemporaryCreateAttempt::Collision;
+            });
+            check(!bounded && attempts == 64,
+                  "snapshot temporary creation stops after the bounded collision retry limit");
+        }
+        {
             std::ofstream unrelated(store_dir / "operator-notes.txt", std::ios::binary);
             unrelated << "leave untouched";
         }

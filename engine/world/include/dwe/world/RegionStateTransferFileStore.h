@@ -41,6 +41,22 @@
 
 namespace dwe::world {
 
+namespace region_snapshot_store_detail {
+enum class TemporaryCreateAttempt { Created, Collision, Failed };
+
+template <class TryCreate>
+bool create_temporary_with_collision_retry(TryCreate&& try_create) {
+    for (std::size_t attempt = 0; attempt < 64; ++attempt) {
+        switch (try_create()) {
+        case TemporaryCreateAttempt::Created: return true;
+        case TemporaryCreateAttempt::Collision: continue;
+        case TemporaryCreateAttempt::Failed: return false;
+        }
+    }
+    return false;
+}
+} // namespace region_snapshot_store_detail
+
 enum class RegionSnapshotStoreFileKind {
     Snapshot,
     Temporary,
@@ -154,29 +170,33 @@ public:
 #ifdef _WIN32
         std::filesystem::path temporary;
         HANDLE file = INVALID_HANDLE_VALUE;
-        for (int attempt = 0; attempt < 64; ++attempt) {
+        const bool temporary_created = region_snapshot_store_detail::create_temporary_with_collision_retry([&] {
             temporary = temporary_path(transfer_id);
             file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE) break;
+            if (file != INVALID_HANDLE_VALUE)
+                return region_snapshot_store_detail::TemporaryCreateAttempt::Created;
             const DWORD error = GetLastError();
-            if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
-                return RegionStateSnapshotStoreWriteResult::NotWritten;
-        }
-        if (file == INVALID_HANDLE_VALUE)
+            return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS
+                ? region_snapshot_store_detail::TemporaryCreateAttempt::Collision
+                : region_snapshot_store_detail::TemporaryCreateAttempt::Failed;
+        });
+        if (!temporary_created)
             return RegionStateSnapshotStoreWriteResult::NotWritten;
 #else
         std::string temporary_name;
         int fd = -1;
-        for (int attempt = 0; attempt < 64; ++attempt) {
+        const bool temporary_created = region_snapshot_store_detail::create_temporary_with_collision_retry([&] {
             temporary_name = temporary_filename(transfer_id);
             fd = ::openat(directory_fd_, temporary_name.c_str(),
                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-            if (fd >= 0) break;
-            if (errno != EEXIST)
-                return RegionStateSnapshotStoreWriteResult::NotWritten;
-        }
-        if (fd < 0) return RegionStateSnapshotStoreWriteResult::NotWritten;
+            if (fd >= 0) return region_snapshot_store_detail::TemporaryCreateAttempt::Created;
+            return errno == EEXIST
+                ? region_snapshot_store_detail::TemporaryCreateAttempt::Collision
+                : region_snapshot_store_detail::TemporaryCreateAttempt::Failed;
+        });
+        if (!temporary_created)
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
 #endif
 #ifdef _WIN32
         bool ok = true;
