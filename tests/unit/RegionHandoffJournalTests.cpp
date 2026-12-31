@@ -4190,7 +4190,7 @@ int main(){
    MemoryStore sentinel_store;
    auto sentinel_record=r;sentinel_record.transfer_id=9900;
    check(sentinel.append(sentinel_store,sentinel_record),"seed live journal before failed recovery");
-   auto broken_again=broken;broken_again.generation=3;broken_again.checkpoint_digest^=1;
+   auto broken_again=broken;broken_again.generation=4;broken_again.checkpoint_digest^=1;
    check(generation_manifests.publish(broken_again,generation_lock)==RegionHandoffJournalManifestStoreResult::Durable,
          "publish active manifest with invalid checkpoint digest");
    const auto failed=FileRegionHandoffJournalGenerationRecovery::recover(
