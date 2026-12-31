@@ -4152,6 +4152,38 @@ int main(){
     }
    }
 
+#ifndef _WIN32
+   // An unreadable active checkpoint is an I/O ambiguity, not corruption:
+   // recovery must not silently fall back to the previous generation.
+   {
+    const auto active_checkpoint_path=generation_root/"checkpoints"/"checkpoint-32.dwhc";
+    const auto active_checkpoint_bytes_path=generation_root/"checkpoints"/"checkpoint-32.saved";
+    std::error_code rename_error;
+    std::filesystem::rename(active_checkpoint_path,active_checkpoint_bytes_path,rename_error);
+    check(!rename_error,"stage active checkpoint before I/O ambiguity test");
+    if(!rename_error){
+     std::error_code symlink_error;
+     std::filesystem::create_symlink(
+      generation_root/"checkpoints"/"checkpoint-31.dwhc",active_checkpoint_path,symlink_error);
+     check(!symlink_error,"create unreadable active checkpoint link for I/O ambiguity test");
+     if(!symlink_error){
+      RegionHandoffJournal after_checkpoint_io_error;
+      const auto io_result=FileRegionHandoffJournalGenerationRecovery::recover(
+       after_checkpoint_io_error,generation_manifests,generation_checkpoints,
+       generation_segments,generation_lock);
+      check(io_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate,
+            "restart fails closed on active checkpoint I/O error instead of falling back");
+      std::error_code remove_link_error;
+      std::filesystem::remove(active_checkpoint_path,remove_link_error);
+      check(!remove_link_error,"remove active checkpoint I/O test link");
+     }
+     std::error_code restore_error;
+     std::filesystem::rename(active_checkpoint_bytes_path,active_checkpoint_path,restore_error);
+     check(!restore_error,"restore active checkpoint after I/O ambiguity test");
+    }
+   }
+#endif
+
    // Unsafe filesystem entries must abort the complete inventory before any orphan is deleted.
    {
     const auto unsafe_target=generation_root/"outside-checkpoint-target";
