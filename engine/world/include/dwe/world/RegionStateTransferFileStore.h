@@ -152,14 +152,33 @@ public:
         }
 
 #ifdef _WIN32
-        const auto temporary = temporary_path(transfer_id);
+        std::filesystem::path temporary;
+        HANDLE file = INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            temporary = temporary_path(transfer_id);
+            file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) break;
+            const DWORD error = GetLastError();
+            if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
+                return RegionStateSnapshotStoreWriteResult::NotWritten;
+        }
+        if (file == INVALID_HANDLE_VALUE)
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
 #else
-        const auto temporary_name = temporary_filename(transfer_id);
+        std::string temporary_name;
+        int fd = -1;
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            temporary_name = temporary_filename(transfer_id);
+            fd = ::openat(directory_fd_, temporary_name.c_str(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (fd >= 0) break;
+            if (errno != EEXIST)
+                return RegionStateSnapshotStoreWriteResult::NotWritten;
+        }
+        if (fd < 0) return RegionStateSnapshotStoreWriteResult::NotWritten;
 #endif
 #ifdef _WIN32
-        HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
-                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return RegionStateSnapshotStoreWriteResult::NotWritten;
         bool ok = true;
         std::size_t offset = 0;
         while (offset < bytes.size()) {
@@ -205,9 +224,6 @@ public:
                 : RegionStateSnapshotStoreWriteResult::Indeterminate;
         }
 #else
-        const int fd = ::openat(directory_fd_, temporary_name.c_str(),
-                                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (fd < 0) return RegionStateSnapshotStoreWriteResult::NotWritten;
         bool ok = true;
         std::size_t offset = 0;
         while (offset < bytes.size()) {

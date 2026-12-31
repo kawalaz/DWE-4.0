@@ -4335,3 +4335,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The test verifies the destination bytes remain unchanged after the rejected publication.
 - This preserves create-only semantics when an existing destination cannot be validated; operator/startup reconciliation remains responsible for the damaged record.
 - No local build or test run was performed; GitHub Actions validates the commit.
+
+### Snapshot temporary-name collision retry (2026-12-31)
+- Snapshot publication now retries a bounded number of unique temporary names when exclusive creation finds an existing stale temporary file.
+- This handles process-ID reuse after a restart, when the process-local counter restarts and an old temporary name can collide with the first new publication attempt.
+- Non-collision filesystem errors still fail immediately; existing temporary files are never overwritten or removed as part of collision handling.
+- No local build or test run was performed; exact-SHA CI is required.
