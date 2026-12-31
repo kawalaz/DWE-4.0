@@ -4184,6 +4184,38 @@ int main(){
    }
 #endif
 
+#ifndef _WIN32
+   // An unreadable active manifest is an I/O ambiguity, not corruption:
+   // recovery must not silently use the previous manifest.
+   {
+    const auto active_manifest_path=generation_root/"manifests"/"manifest.active.dwhm";
+    const auto saved_manifest_path=generation_root/"manifests"/"manifest.active.saved";
+    const auto previous_manifest_path=generation_root/"manifests"/"manifest.previous.dwhm";
+    std::error_code rename_error;
+    std::filesystem::rename(active_manifest_path,saved_manifest_path,rename_error);
+    check(!rename_error,"stage active manifest before I/O ambiguity test");
+    if(!rename_error){
+     std::error_code symlink_error;
+     std::filesystem::create_symlink(previous_manifest_path,active_manifest_path,symlink_error);
+     check(!symlink_error,"create unreadable active manifest link for I/O ambiguity test");
+     if(!symlink_error){
+      RegionHandoffJournal after_manifest_io_error;
+      const auto io_result=FileRegionHandoffJournalGenerationRecovery::recover(
+       after_manifest_io_error,generation_manifests,generation_checkpoints,
+       generation_segments,generation_lock);
+      check(io_result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate,
+            "restart fails closed on active manifest I/O error instead of using previous");
+      std::error_code remove_link_error;
+      std::filesystem::remove(active_manifest_path,remove_link_error);
+      check(!remove_link_error,"remove active manifest I/O test link");
+     }
+     std::error_code restore_error;
+     std::filesystem::rename(saved_manifest_path,active_manifest_path,restore_error);
+     check(!restore_error,"restore active manifest after I/O ambiguity test");
+    }
+   }
+#endif
+
    // Unsafe filesystem entries must abort the complete inventory before any orphan is deleted.
    {
     const auto unsafe_target=generation_root/"outside-checkpoint-target";
