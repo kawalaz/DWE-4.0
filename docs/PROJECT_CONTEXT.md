@@ -4267,3 +4267,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 ### Fix failed-recovery manifest generation fixture (2026-12-31)
 - The full CI matrix exposed a stale-generation fixture: after restoring the active manifest to generation 3, the test attempted to publish a different manifest also at generation 3. The manifest store correctly rejected that as `StaleGeneration`, so the intended all-candidates-invalid recovery assertion was never reached.
 - Advance the deliberately corrupted manifest to generation 4. Publication now performs a real newer-generation rotation, leaving both active and previous candidates invalid for the recovery test. Assertions remain strict; no production behavior was changed. Exact-SHA CI required; no PR/merge.
+
+
+### Publish GC completion details only after a fully successful pass (2026-12-31)
+- `collect_from_directories` no longer writes its optional output plan before deleting files. The output is populated only when every candidate deletion and platform durability check succeeds and the result is `Collected`.
+- If collection stops with `Indeterminate`, the output remains empty. Some earlier unreferenced files may already have been removed, so callers must re-inventory and re-plan rather than treating the original candidate list as a completed result.
+- This does not change the fail-closed retention validation or deletion set. Exact-SHA CI is required; no local build/test claimed. No PR/merge; `master` remains untouched.

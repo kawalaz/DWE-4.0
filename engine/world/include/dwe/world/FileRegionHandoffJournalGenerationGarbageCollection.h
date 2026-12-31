@@ -104,7 +104,6 @@ public:
   const auto planned=plan_from_directories(checkpoint_directory,log_segment_directory,
    maximum_candidates,manifests,checkpoints,segments,coordination_lock,plan);
   if(planned!=RegionHandoffJournalGenerationGcPlanResult::Ready)return planned;
-  if(completed_plan)*completed_plan=plan;
 #ifdef _WIN32
   const auto remove_one=[](const std::filesystem::path& directory,const std::wstring& filename)->bool {
    const auto path=directory/filename;
@@ -154,6 +153,10 @@ public:
    if(!remove_one(log_segment_directory,"log-segment-"+std::to_string(generation)+".dwhl"))
     return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
 #endif
+  // Publish the plan only after every deletion and durability check succeeds.
+  // On Indeterminate, the caller must re-inventory; a partial deletion means
+  // the original candidate list is no longer an accurate completion report.
+  if(completed_plan)*completed_plan=std::move(plan);
   return RegionHandoffJournalGenerationGcPlanResult::Collected;
  }
  static RegionHandoffJournalGenerationGcPlanResult plan(
