@@ -4273,3 +4273,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - `collect_from_directories` no longer writes its optional output plan before deleting files. The output is populated only when every candidate deletion and platform durability check succeeds and the result is `Collected`.
 - If collection stops with `Indeterminate`, the output remains empty. Some earlier unreferenced files may already have been removed, so callers must re-inventory and re-plan rather than treating the original candidate list as a completed result.
 - This does not change the fail-closed retention validation or deletion set. Exact-SHA CI is required; no local build/test claimed. No PR/merge; `master` remains untouched.
+
+
+### Test partial journal generation GC failure (2026-12-31)
+- Extracted the ordered candidate-removal result handling into a small internal helper used by the platform deletion implementations.
+- Added deterministic fault-injection coverage: the first candidate removal succeeds, the next fails, and collection returns `Indeterminate` with an empty completion plan. A success-path assertion confirms the plan is published only after all candidates complete.
+- The production deletion primitives remain platform-specific and unchanged in their safety checks. Exact-SHA CI required; no local build/test claimed. No PR/merge; `master` remains untouched.

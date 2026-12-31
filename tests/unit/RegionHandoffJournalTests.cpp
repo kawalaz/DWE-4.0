@@ -142,6 +142,32 @@ struct CommitThenIndeterminateLogSegmentPublisher {
 
 int main(){
  int failures=0;auto check=[&](bool v,const char* m){if(!v){std::cerr<<"FAIL: "<<m<<'\n';++failures;}};
+ // Partial GC failure must not publish the planned candidates as completed.
+ {
+  RegionHandoffJournalGenerationGcPlan intended;
+  intended.obsolete_checkpoint_generations={11,12};
+  intended.obsolete_log_segment_generations={21};
+  RegionHandoffJournalGenerationGcPlan completed;
+  completed.obsolete_checkpoint_generations={999};
+  int attempts=0;
+  const auto result=region_handoff_journal_generation_gc_detail::collect_candidates(
+   intended,"checkpoints","segments",
+   [&](const std::filesystem::path&,std::uint64_t,bool) {
+    ++attempts;
+    return attempts==1;
+   },&completed);
+  check(result==RegionHandoffJournalGenerationGcPlanResult::Indeterminate&&attempts==2&&
+        completed.obsolete_checkpoint_generations.empty()&&
+        completed.obsolete_log_segment_generations.empty(),
+        "partial GC deletion failure leaves completed plan empty for re-inventory");
+  const auto success=region_handoff_journal_generation_gc_detail::collect_candidates(
+   intended,"checkpoints","segments",
+   [](const std::filesystem::path&,std::uint64_t,bool){return true;},&completed);
+  check(success==RegionHandoffJournalGenerationGcPlanResult::Collected&&
+        completed.obsolete_checkpoint_generations==intended.obsolete_checkpoint_generations&&
+        completed.obsolete_log_segment_generations==intended.obsolete_log_segment_generations,
+        "publish GC completion plan only after every candidate succeeds");
+ }
  // Dry-run GC candidate filtering is bounded, deterministic and protects retained IDs.
  {
   std::vector<std::uint64_t> obsolete;

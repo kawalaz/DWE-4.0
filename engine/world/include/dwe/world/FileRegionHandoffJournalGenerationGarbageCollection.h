@@ -54,6 +54,22 @@ inline FileRegionHandoffJournalLoadResult validate_retained_generation(
  return segments.load_result(manifest.log_generation,manifest.base_sequence,
   manifest.log_segment_digest,segment);
 }
+template<class DeleteOne>
+inline RegionHandoffJournalGenerationGcPlanResult collect_candidates(
+ const RegionHandoffJournalGenerationGcPlan& plan,
+ const std::filesystem::path& checkpoint_directory,
+ const std::filesystem::path& log_segment_directory,
+ DeleteOne&& delete_one,
+ RegionHandoffJournalGenerationGcPlan* completed_plan) {
+ for(const auto generation:plan.obsolete_checkpoint_generations)
+  if(!delete_one(checkpoint_directory,generation,true))
+   return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+ for(const auto generation:plan.obsolete_log_segment_generations)
+  if(!delete_one(log_segment_directory,generation,false))
+   return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+ if(completed_plan)*completed_plan=plan;
+ return RegionHandoffJournalGenerationGcPlanResult::Collected;
+}
 }
 // Planning only: no deletion. Candidates may be supplied as a bounded inventory
 // or enumerated from pinned directories by plan_from_directories().
@@ -105,7 +121,10 @@ public:
    maximum_candidates,manifests,checkpoints,segments,coordination_lock,plan);
   if(planned!=RegionHandoffJournalGenerationGcPlanResult::Ready)return planned;
 #ifdef _WIN32
-  const auto remove_one=[](const std::filesystem::path& directory,const std::wstring& filename)->bool {
+  const auto remove_one=[](const std::filesystem::path& directory,std::uint64_t generation,bool checkpoint)->bool {
+   const auto filename=checkpoint
+    ? L"checkpoint-"+std::to_wstring(generation)+L".dwhc"
+    : L"log-segment-"+std::to_wstring(generation)+L".dwhl";
    const auto path=directory/filename;
    HANDLE file=CreateFileW(path.c_str(),DELETE|FILE_READ_ATTRIBUTES,
     FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
@@ -124,14 +143,14 @@ public:
    const bool closed=CloseHandle(file)!=0;
    return removed&&closed;
   };
-  for(const auto generation:plan.obsolete_checkpoint_generations)
-   if(!remove_one(checkpoint_directory,L"checkpoint-"+std::to_wstring(generation)+L".dwhc"))
-    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
-  for(const auto generation:plan.obsolete_log_segment_generations)
-   if(!remove_one(log_segment_directory,L"log-segment-"+std::to_wstring(generation)+L".dwhl"))
-    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+  const auto collected=region_handoff_journal_generation_gc_detail::collect_candidates(
+   plan,checkpoint_directory,log_segment_directory,remove_one,completed_plan);
+  return collected;
 #else
-  const auto remove_one=[](const std::filesystem::path& directory,const std::string& filename)->bool {
+  const auto remove_one=[](const std::filesystem::path& directory,std::uint64_t generation,bool checkpoint)->bool {
+   const auto filename=checkpoint
+    ? "checkpoint-"+std::to_string(generation)+".dwhc"
+    : "log-segment-"+std::to_string(generation)+".dwhl";
    const int directory_fd=file_store_path_detail::open_directory_without_symlinks(directory);
    if(directory_fd<0)return false;
    const int file_fd=::openat(directory_fd,filename.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -146,17 +165,10 @@ public:
    const bool dir_closed=::close(directory_fd)==0;
    return durable&&dir_closed;
   };
-  for(const auto generation:plan.obsolete_checkpoint_generations)
-   if(!remove_one(checkpoint_directory,"checkpoint-"+std::to_string(generation)+".dwhc"))
-    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
-  for(const auto generation:plan.obsolete_log_segment_generations)
-   if(!remove_one(log_segment_directory,"log-segment-"+std::to_string(generation)+".dwhl"))
-    return RegionHandoffJournalGenerationGcPlanResult::Indeterminate;
+  const auto collected=region_handoff_journal_generation_gc_detail::collect_candidates(
+   plan,checkpoint_directory,log_segment_directory,remove_one,completed_plan);
+  return collected;
 #endif
-  // Publish the plan only after every deletion and durability check succeeds.
-  // On Indeterminate, the caller must re-inventory; a partial deletion means
-  // the original candidate list is no longer an accurate completion report.
-  if(completed_plan)*completed_plan=std::move(plan);
   return RegionHandoffJournalGenerationGcPlanResult::Collected;
  }
  static RegionHandoffJournalGenerationGcPlanResult plan(
