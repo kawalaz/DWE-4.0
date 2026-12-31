@@ -4286,3 +4286,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Deletes only canonical unreferenced immutable checkpoint and sealed-segment files. POSIX uses no-follow directory-relative handles, inode identity validation, `unlinkat`, and parent-directory `fsync`. Windows uses an opened handle with reparse-point rejection and delete disposition; successful close confirms the OS accepted the deletion request, but this implementation does not claim power-loss durability for Windows directory metadata.
 - Partial/ambiguous deletion returns `Indeterminate`; the completion plan remains empty unless all candidates complete. Recovery evidence (active/previous references), mutable active files, manifests, temporary files, legacy v1 journal, and unknown files are excluded.
 - Exact-SHA CI for `5e6b7ab85c089347dbe3b512ce963c416803cf5c` passed all 7 required jobs (workflow `52873542218`). No local build/test claimed. No PR/merge; work remains on the feature branch.
+
+
+### Clarify generation-GC directory trust boundary (2026-12-31)
+- Reviewed the final deletion path against hostile concurrent filesystem mutation. POSIX pins the directory handle and checks the candidate's device/inode before `unlinkat`, but check-and-unlink is not atomic against a process that ignores the journal lock and races directory-entry replacement.
+- Windows rejects reparse-point targets on the opened file handle, but currently resolves the candidate through a pathname rather than a pinned parent-directory handle. It does not defend against an untrusted process that can replace or redirect the generation-directory path outside the coordination protocol.
+- Clarified the operational requirement: generation directories and parent paths must be writable only by trusted service principals that honor the coordination lock. This does not change behavior; it makes the existing threat boundary explicit. Exact-SHA CI required; no local build/test claimed.
