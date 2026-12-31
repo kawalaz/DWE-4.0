@@ -957,6 +957,43 @@ int main(){
         previous_generation_journal.latest(5201,{7},{10},{20},12).has_value(),
         "fall back to the previous manifest's own mutable active segment");
 
+#ifndef _WIN32
+  // A mutable active file that resolves through a symlink is ambiguous I/O,
+  // not a missing/corrupt candidate; recovery must not use the previous slot.
+  {
+   const auto active_path=active_recovery_root/"active-53.dwhl";
+   const auto saved_path=active_recovery_root/"active-53.saved";
+   std::error_code stage_error;
+   std::filesystem::rename(active_path,saved_path,stage_error);
+   check(!stage_error,"stage malformed active file before mutable-segment I/O test");
+   if(!stage_error){
+    std::error_code link_error;
+    std::filesystem::create_symlink(active_recovery_root/"active-52.dwhl",
+                                    active_path,link_error);
+    check(!link_error,"create mutable active-segment I/O ambiguity link");
+    if(!link_error){
+     RegionHandoffJournal active_io_failure;
+     const auto result=FileRegionHandoffJournalGenerationRecovery::recover_active(
+      active_io_failure,active_manifests,active_cps,active_sealed,
+      [&next_live,&active_live](std::uint64_t generation)
+       ->const FileRegionHandoffJournalActiveSegmentStore* {
+       if(generation==53)return &next_live;
+       if(generation==52)return &active_live;
+       return nullptr;
+      },active_recovery_lock);
+     check(result==RegionHandoffJournalGenerationRecoveryResult::Indeterminate,
+           "mutable active-segment I/O error prevents previous-generation fallback");
+     std::error_code remove_link_error;
+     std::filesystem::remove(active_path,remove_link_error);
+     check(!remove_link_error,"remove mutable active-segment I/O test link");
+    }
+    std::error_code restore_error;
+    std::filesystem::rename(saved_path,active_path,restore_error);
+    check(!restore_error,"restore active file after mutable-segment I/O test");
+   }
+  }
+#endif
+
   // A resolver can find the active generation's store even though the
   // generation-bound file itself has disappeared. Missing is recoverable
   // corruption and must fall back to the retained previous generation.

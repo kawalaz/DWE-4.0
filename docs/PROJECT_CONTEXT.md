@@ -4292,3 +4292,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Reviewed the final deletion path against hostile concurrent filesystem mutation. POSIX pins the directory handle and checks the candidate's device/inode before `unlinkat`, but check-and-unlink is not atomic against a process that ignores the journal lock and races directory-entry replacement.
 - Windows rejects reparse-point targets on the opened file handle, but currently resolves the candidate through a pathname rather than a pinned parent-directory handle. It does not defend against an untrusted process that can replace or redirect the generation-directory path outside the coordination protocol.
 - Clarified the operational requirement: generation directories and parent paths must be writable only by trusted service principals that honor the coordination lock. This does not change behavior; it makes the existing threat boundary explicit. Exact-SHA CI required; no local build/test claimed.
+
+
+### Fail-closed recovery on mutable active-segment I/O errors (2026-12-31)
+- Added a POSIX regression where the active manifest's mutable DWHL file is replaced with a symlink to the retained previous generation's file.
+- `recover_active` must return `Indeterminate` for the ambiguous no-follow I/O failure instead of silently falling back to the previous manifest. The test restores the staged active file after exercising recovery.
+- Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the migration feature branch.
