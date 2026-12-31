@@ -4,7 +4,9 @@
 #include "dwe/world/RegionHandoffStartupAssessment.h"
 
 #include <chrono>
+#include <atomic>
 #include <algorithm>
+#include <array>
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
@@ -403,6 +405,50 @@ int main() {
     check(timed.begin(next_package->manifest, now), "begin timeout test");
     timed.expire(now + std::chrono::milliseconds(101));
     check(!timed.active() && timed.received_bytes() == 0, "expired transfer releases staged memory");
+
+    // Competing publishers with different immutable contents must never both win.
+    {
+        auto conflicting_payload = snapshot_store.records.at(9001).payload;
+        conflicting_payload.back() ^= 0x01;
+        auto conflicting_manifest = next_package->manifest;
+        conflicting_manifest.checksum = region_transfer_detail::checksum(conflicting_payload);
+        constexpr std::size_t contender_count = 2;
+        std::atomic<std::size_t> ready{0};
+        std::atomic<bool> start{false};
+        std::array<RegionStateSnapshotStoreWriteResult, contender_count> results{
+            RegionStateSnapshotStoreWriteResult::Indeterminate,
+            RegionStateSnapshotStoreWriteResult::Indeterminate};
+        std::vector<std::thread> writers;
+        writers.emplace_back([&] {
+            FileRegionStateSnapshotStore store(store_dir, 1024 * 1024);
+            ready.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            results[0] = store.write(9104, next_package->manifest,
+                                     snapshot_store.records.at(9001).payload);
+        });
+        writers.emplace_back([&] {
+            FileRegionStateSnapshotStore store(store_dir, 1024 * 1024);
+            ready.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            results[1] = store.write(9104, conflicting_manifest, conflicting_payload);
+        });
+        while (ready.load(std::memory_order_acquire) != contender_count)
+            std::this_thread::yield();
+        start.store(true, std::memory_order_release);
+        for (auto& writer : writers) writer.join();
+        const auto durable_count = static_cast<std::size_t>(std::count(
+            results.begin(), results.end(), RegionStateSnapshotStoreWriteResult::Durable));
+        const auto rejected_count = static_cast<std::size_t>(std::count(
+            results.begin(), results.end(), RegionStateSnapshotStoreWriteResult::NotWritten));
+        check(durable_count == 1 && rejected_count == 1,
+              "concurrent conflicting publishers have exactly one durable winner");
+        FileRegionStateSnapshotStore verify_store(store_dir, 1024 * 1024);
+        StoredRegionStateSnapshot winner;
+        check(verify_store.read(9104, winner) &&
+                  (winner.payload == snapshot_store.records.at(9001).payload ||
+                   winner.payload == conflicting_payload),
+              "conflicting publication leaves one complete immutable winner");
+    }
 
     // Exercise the real filesystem adapter and a fresh instance after restart.
     const auto store_dir = std::filesystem::temp_directory_path() /
