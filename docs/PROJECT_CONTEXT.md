@@ -4316,3 +4316,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Snapshot-to-journal reconciliation now sorts journal record references and uses binary search for transfer IDs and duplicate identities, avoiding repeated linear scans for each inventory entry.
 - Observed snapshot IDs remain ordered as findings are collected; missing journal milestones are checked with logarithmic lookup. The operation remains read-only and preserves duplicate-ID fail-closed behavior.
 - Added a 2,048-entry orphan-inventory regression to exercise large reconciliation sets. Exact-SHA CI is required; no local build/test claimed.
+
+
+### Scale combined startup handoff assessment (2026-12-31)
+- Replaced per-transfer full scans of snapshot reconciliation findings with a sorted transfer-ID index and equal-range lookup; store-wide findings remain visible to every transfer.
+- Replaced repeated linear searches for existing region conflicts with a region-ID index while preserving first-seen conflict ordering and transfer ordering.
+- Added a 2,048-transfer startup assessment regression that verifies transfer-scoped findings are attributed exactly and unrelated regions are not reported as conflicts.
+- Exact-SHA CI is required; no local build/test claimed. No PR/merge; work remains on the feature branch.

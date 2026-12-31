@@ -1121,6 +1121,51 @@ int main() {
               "incomplete snapshot inventory still requires startup host inspection");
     }
 
+    // Exercise startup attribution and region-conflict grouping at scale.
+    // Every journal transfer has one transfer-scoped inventory finding and a
+    // unique region, so neither the finding index nor conflict index can rely
+    // on small input sizes.
+    {
+        constexpr std::uint64_t startup_stress_count = 2048;
+        MemoryHandoffJournalStore stress_journal_store;
+        RegionHandoffJournal stress_journal;
+        RegionSnapshotStoreInspection stress_inventory;
+        stress_inventory.health = RegionSnapshotStoreHealth::NeedsReconciliation;
+        stress_inventory.files.reserve(startup_stress_count);
+        for (std::uint64_t id = 1; id <= startup_stress_count; ++id) {
+            RegionHandoffJournalRecord record;
+            record.transfer_id = 200000 + id;
+            record.region = {300000 + id};
+            record.source = {10};
+            record.target = {20};
+            record.source_epoch = 1;
+            check(stress_journal.append(stress_journal_store, record),
+                  "seed large startup assessment journal");
+            stress_inventory.files.push_back({
+                "unclassified-" + std::to_string(record.transfer_id) + ".bin",
+                RegionSnapshotStoreFileKind::Other, record.transfer_id, 8, true, false});
+        }
+        MemoryRegionSnapshotStore stress_snapshots;
+        RegionAuthority stress_authority;
+        WorldRegionDirectory stress_directory;
+        const auto stress_assessment = assess_region_handoff_startup_read_only(
+            stress_inventory, stress_journal, stress_snapshots,
+            stress_authority, stress_directory);
+        check(stress_assessment.transfers.size() == startup_stress_count &&
+                  stress_assessment.snapshot_reconciliation.findings.size() == startup_stress_count,
+              "large startup assessment preserves every transfer and inventory finding");
+        check(std::all_of(stress_assessment.transfers.begin(), stress_assessment.transfers.end(),
+                  [](const auto& transfer) {
+                      return !transfer.snapshot_evidence_consistent &&
+                             transfer.snapshot_findings.size() == 1 &&
+                             transfer.snapshot_findings.front().transfer_id ==
+                                 transfer.record.transfer_id;
+                  }),
+              "large startup assessment attributes findings to the matching transfer");
+        check(stress_assessment.conflicting_regions.empty(),
+              "large startup assessment does not invent conflicts across distinct regions");
+    }
+
     RegionStateTransferLimits tiny = limits;
     tiny.max_entities = 1;
     check(!make_region_state_transfer(snapshot, {20}, tiny), "enforce entity count cap");

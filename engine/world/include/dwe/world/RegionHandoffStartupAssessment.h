@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 namespace dwe::world {
@@ -94,6 +95,18 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
         reconcile_region_snapshots_read_only(inspection, journal, snapshots);
 
     const auto records = journal.latest_records();
+    std::vector<const RegionSnapshotReconciliationFinding*> ordered_findings;
+    ordered_findings.reserve(assessment.snapshot_reconciliation.findings.size());
+    bool has_store_wide_finding = false;
+    for (const auto& finding : assessment.snapshot_reconciliation.findings) {
+        if (finding.transfer_id == 0) has_store_wide_finding = true;
+        else ordered_findings.push_back(&finding);
+    }
+    std::sort(ordered_findings.begin(), ordered_findings.end(),
+        [](const auto* left, const auto* right) {
+            return left->transfer_id < right->transfer_id;
+        });
+
     assessment.transfers.reserve(records.size());
     for (const auto& record : records) {
         const auto lease = authority.lease(record.region);
@@ -117,24 +130,28 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
             inspection.health != RegionSnapshotStoreHealth::Unreadable &&
             (inspection.health == RegionSnapshotStoreHealth::Healthy ||
              !assessment.snapshot_reconciliation.findings.empty());
+        const auto finding_begin = std::lower_bound(
+            ordered_findings.begin(), ordered_findings.end(), record.transfer_id,
+            [](const auto* finding, std::uint64_t id) {
+                return finding->transfer_id < id;
+            });
+        const auto finding_end = std::upper_bound(
+            finding_begin, ordered_findings.end(), record.transfer_id,
+            [](std::uint64_t id, const auto* finding) {
+                return id < finding->transfer_id;
+            });
         const bool snapshot_evidence_consistent =
-            snapshot_observation_available &&
-            std::none_of(assessment.snapshot_reconciliation.findings.begin(),
-                         assessment.snapshot_reconciliation.findings.end(),
-                [&](const RegionSnapshotReconciliationFinding& finding) {
-                    // A zero transfer ID denotes a store-wide observation failure;
-                    // a nonzero ID limits the finding to that transfer.
-                    return finding.transfer_id == 0 || finding.transfer_id == record.transfer_id;
-                });
+            snapshot_observation_available && !has_store_wide_finding &&
+            finding_begin == finding_end;
 
         RegionHandoffStartupTransferAssessment transfer;
         transfer.record = record;
         transfer.disposition = disposition;
         transfer.snapshot_evidence_consistent = snapshot_evidence_consistent;
-        for (const auto& finding : assessment.snapshot_reconciliation.findings) {
-            if (finding.transfer_id == record.transfer_id)
-                transfer.snapshot_findings.push_back(finding);
-        }
+        transfer.snapshot_findings.reserve(
+            static_cast<std::size_t>(finding_end - finding_begin));
+        for (auto finding = finding_begin; finding != finding_end; ++finding)
+            transfer.snapshot_findings.push_back(**finding);
         transfer.lease_present = lease.has_value();
         transfer.route_present = route.has_value();
         transfer.lease_matches_source = lease_matches_source;
@@ -149,17 +166,16 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
     // their expected handoff identity disagree. A shared region alone is already
     // ambiguous; differing source, target, or source epoch makes the conflict
     // more specific for an operator, but never selects a winning transfer.
+    std::unordered_map<std::uint64_t, std::size_t> conflict_indices;
+    conflict_indices.reserve(assessment.transfers.size());
     for (const auto& transfer : assessment.transfers) {
         if (transfer.disposition == RegionHandoffRecoveryDisposition::TerminalAborted ||
             transfer.disposition == RegionHandoffRecoveryDisposition::TerminalActivated)
             continue;
 
-        auto conflict = std::find_if(assessment.conflicting_regions.begin(),
-                                     assessment.conflicting_regions.end(),
-            [&](const RegionHandoffStartupRegionConflict& item) {
-                return item.region == transfer.record.region;
-            });
-        if (conflict == assessment.conflicting_regions.end()) {
+        const auto [index, inserted] = conflict_indices.emplace(
+            transfer.record.region.value, assessment.conflicting_regions.size());
+        if (inserted) {
             assessment.conflicting_regions.push_back({
                 transfer.record.region, {transfer.record.transfer_id},
                 transfer.record.source, transfer.record.target,
@@ -167,14 +183,15 @@ inline RegionHandoffStartupAssessment assess_region_handoff_startup_read_only(
             continue;
         }
 
-        conflict->transfer_ids.push_back(transfer.record.transfer_id);
-        conflict->source_conflict =
-            conflict->source_conflict || conflict->expected_source != transfer.record.source;
-        conflict->target_conflict =
-            conflict->target_conflict || conflict->expected_target != transfer.record.target;
-        conflict->source_epoch_conflict =
-            conflict->source_epoch_conflict ||
-            conflict->expected_source_epoch != transfer.record.source_epoch;
+        auto& conflict = assessment.conflicting_regions[index->second];
+        conflict.transfer_ids.push_back(transfer.record.transfer_id);
+        conflict.source_conflict =
+            conflict.source_conflict || conflict.expected_source != transfer.record.source;
+        conflict.target_conflict =
+            conflict.target_conflict || conflict.expected_target != transfer.record.target;
+        conflict.source_epoch_conflict =
+            conflict.source_epoch_conflict ||
+            conflict.expected_source_epoch != transfer.record.source_epoch;
     }
     assessment.conflicting_regions.erase(
         std::remove_if(assessment.conflicting_regions.begin(),
