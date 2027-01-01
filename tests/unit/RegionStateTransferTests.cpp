@@ -585,7 +585,7 @@ int main() {
 #ifndef _WIN32
             const auto symlink_path = store_dir / "9207.dwss";
             std::error_code symlink_error;
-            std::filesystem::create_symlink(valid_path, symlink_path, symlink_error);
+            std::filesystem::create_symlink(store_dir / "9200.dwss", symlink_path, symlink_error);
             if (!symlink_error) {
                 StoredRegionStateSnapshot symlink_snapshot;
                 check(!reopened_store.read(9207, symlink_snapshot),
