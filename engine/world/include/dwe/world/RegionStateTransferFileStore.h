@@ -616,6 +616,14 @@ private:
         bool ok = GetFileInformationByHandle(file, &info) != 0 &&
                   (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
                                             FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+        const DWORD file_type = ok ? GetFileType(file) : FILE_TYPE_UNKNOWN;
+        const DWORD type_error = file_type == FILE_TYPE_UNKNOWN ? GetLastError() : ERROR_SUCCESS;
+        if (file_type != FILE_TYPE_DISK) {
+            CloseHandle(file);
+            if (file_type == FILE_TYPE_UNKNOWN && type_error != ERROR_SUCCESS)
+                SetLastError(type_error);
+            return false;
+        }
         const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) |
                           info.nFileSizeLow;
         if (!ok || size < 96 || size > max_record_bytes_) {

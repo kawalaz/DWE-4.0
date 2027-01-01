@@ -621,6 +621,18 @@ int main() {
             unrelated << "leave untouched";
         }
         {
+            const auto directory_record_path = store_dir / "9208.dwss";
+            std::error_code directory_record_error;
+            std::filesystem::create_directory(directory_record_path, directory_record_error);
+            check(!directory_record_error, "create directory at immutable snapshot filename");
+            if (!directory_record_error) {
+                StoredRegionStateSnapshot directory_snapshot;
+                check(!reopened_store.read(9208, directory_snapshot),
+                      "snapshot reader rejects a directory at an immutable record path");
+                std::filesystem::remove(directory_record_path, directory_record_error);
+                check(!directory_record_error, "remove non-regular snapshot fixture");
+            }
+
             const auto malformed_path = store_dir / "9201.dwss";
             const std::string malformed_bytes = "partial record";
             {
