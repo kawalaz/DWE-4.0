@@ -608,6 +608,32 @@ int main() {
                                            snapshot_store.records.at(9001).payload) ==
                           RegionStateSnapshotStoreWriteResult::Indeterminate,
                       "snapshot writer does not adopt an empty-payload immutable destination");
+
+                auto invalid_manifest_bytes = valid_bytes;
+                for (std::size_t i = 40; i < 48; ++i) invalid_manifest_bytes[i] = 0;
+                const auto invalid_manifest_checksum = region_transfer_detail::checksum(
+                    std::span<const std::uint8_t>(invalid_manifest_bytes).first(
+                        invalid_manifest_bytes.size() - 8));
+                for (int shift = 56; shift >= 0; shift -= 8)
+                    invalid_manifest_bytes[invalid_manifest_bytes.size() - 8 +
+                        static_cast<std::size_t>((56 - shift) / 8)] =
+                            static_cast<std::uint8_t>(invalid_manifest_checksum >> shift);
+                const auto invalid_manifest_path = store_dir / "9203.dwss";
+                {
+                    std::ofstream invalid_file(invalid_manifest_path, std::ios::binary);
+                    invalid_file.write(reinterpret_cast<const char*>(invalid_manifest_bytes.data()),
+                                       static_cast<std::streamsize>(invalid_manifest_bytes.size()));
+                }
+                StoredRegionStateSnapshot invalid_manifest_snapshot;
+                check(!reopened_store.read(9203, invalid_manifest_snapshot),
+                      "snapshot reader rejects checksum-valid records with zero source epoch");
+
+                auto invalid_manifest = next_package->manifest;
+                invalid_manifest.source_epoch = 0;
+                check(reopened_store.write(9204, invalid_manifest,
+                                           snapshot_store.records.at(9001).payload) ==
+                          RegionStateSnapshotStoreWriteResult::NotWritten,
+                      "snapshot writer rejects manifests with zero source epoch");
             }
         }
         check(std::filesystem::create_directory(store_dir / "nested-directory"),

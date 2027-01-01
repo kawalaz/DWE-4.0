@@ -116,7 +116,8 @@ public:
     RegionStateSnapshotStoreWriteResult write(
         std::uint64_t transfer_id, const RegionStateTransferManifest& manifest,
         std::span<const std::uint8_t> payload) override {
-        if (!transfer_id || payload.empty() || payload.size() > max_record_bytes_ - 96 ||
+        if (!transfer_id || !valid_manifest(manifest) || payload.empty() ||
+            payload.size() > max_record_bytes_ - 96 ||
             manifest.payload_bytes != payload.size() ||
             region_transfer_detail::checksum(payload) != manifest.checksum)
             return RegionStateSnapshotStoreWriteResult::NotWritten;
@@ -438,6 +439,15 @@ public:
     }
 
 private:
+    static bool valid_manifest(const RegionStateTransferManifest& manifest) noexcept {
+        return static_cast<bool>(manifest.region) &&
+            static_cast<bool>(manifest.source) &&
+            static_cast<bool>(manifest.target) &&
+            manifest.source != manifest.target &&
+            manifest.source_epoch != 0 && manifest.sequence != 0 &&
+            manifest.payload_bytes != 0 && manifest.chunk_count != 0 &&
+            manifest.chunk_count <= manifest.payload_bytes;
+    }
 #ifndef _WIN32
     bool directory_is_linked() const noexcept {
         struct stat directory_info{};
@@ -642,6 +652,7 @@ private:
         candidate.manifest = {RegionID{region}, ServerID{source}, ServerID{target},
             epoch, sequence, payload_checksum, static_cast<std::size_t>(entities),
             static_cast<std::size_t>(payload_size), static_cast<std::size_t>(chunks)};
+        if (!valid_manifest(candidate.manifest)) return false;
         candidate.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(header_bytes_),
                                  bytes.begin() + static_cast<std::ptrdiff_t>(checksum_offset));
         if (region_transfer_detail::checksum(candidate.payload) != payload_checksum) return false;

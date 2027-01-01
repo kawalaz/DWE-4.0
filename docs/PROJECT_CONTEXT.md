@@ -4354,3 +4354,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Tightened the file-backed snapshot decoder to reject zero-length payloads, matching the writer's existing non-empty payload invariant.
 - Added a checksum-valid on-disk fixture with a zero payload length. Reads must reject it and a retry must not adopt or overwrite the immutable destination.
 - This closes a malformed-record acceptance gap without changing the snapshot wire format. No local build/test was run; exact-SHA CI is required.
+
+
+### Validate durable snapshot manifest identity fields (2027-01-01)
+- The file-backed snapshot adapter now validates manifest identity and sequencing fields on both write and read: region/source/target must be nonzero, source and target must differ, epoch/sequence must be nonzero, and payload/chunk counts must be structurally nonzero and bounded.
+- Added coverage for rejecting a checksum-valid on-disk record with a zero source epoch and refusing a write with the same invalid manifest. This prevents checksum integrity from being mistaken for semantic validity.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; work remains on the feature branch.
