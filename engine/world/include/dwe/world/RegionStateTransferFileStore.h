@@ -42,6 +42,11 @@
 namespace dwe::world {
 
 namespace region_snapshot_store_detail {
+inline bool file_size_unchanged(std::uint64_t before,
+                                std::uint64_t after) noexcept {
+    return before == after;
+}
+
 enum class TemporaryCreateAttempt { Created, Collision, Failed };
 
 template <class TryCreate>
@@ -630,6 +635,11 @@ private:
             }
             offset += amount;
         }
+        BY_HANDLE_FILE_INFORMATION final_info{};
+        if (!GetFileInformationByHandle(file, &final_info) ||
+            final_info.nFileSizeHigh != info.nFileSizeHigh ||
+            final_info.nFileSizeLow != info.nFileSizeLow)
+            ok = false;
         if (!CloseHandle(file)) ok = false;
         if (!ok || offset != bytes.size()) return false;
 #else
@@ -655,6 +665,11 @@ private:
             }
             offset += static_cast<std::size_t>(amount);
         }
+        struct stat final_info{};
+        if (::fstat(file, &final_info) != 0 ||
+            final_info.st_dev != info.st_dev || final_info.st_ino != info.st_ino ||
+            final_info.st_size != info.st_size)
+            ok = false;
         if (::close(file) != 0) ok = false;
         if (!ok || offset != bytes.size()) return false;
 #endif

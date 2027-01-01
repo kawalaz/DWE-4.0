@@ -86,6 +86,10 @@ int main() {
     };
 
     {
+    check(region_snapshot_store_detail::file_size_unchanged(108, 108) &&
+              !region_snapshot_store_detail::file_size_unchanged(108, 109) &&
+              !region_snapshot_store_detail::file_size_unchanged(108, 107),
+          "snapshot reader rejects records whose size changes during read");
         int sync_calls = 0;
         const auto linked = [] { return true; };
         const auto sync_ok = [&] { ++sync_calls; return true; };
