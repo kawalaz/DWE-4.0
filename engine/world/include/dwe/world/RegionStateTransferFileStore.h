@@ -134,9 +134,7 @@ public:
 #endif
         StoredRegionStateSnapshot existing;
         if (read_unlocked(transfer_id, existing))
-            return identical(existing, manifest, payload)
-                ? RegionStateSnapshotStoreWriteResult::Durable
-                : RegionStateSnapshotStoreWriteResult::NotWritten;
+            return classify_existing_record(existing, manifest, payload);
 #ifdef _WIN32
         std::error_code exists_error;
         const bool destination_exists = std::filesystem::exists(destination, exists_error);
@@ -156,9 +154,7 @@ public:
             for (int attempt = 0; attempt < 50; ++attempt) {
                 StoredRegionStateSnapshot raced;
                 if (read_unlocked(transfer_id, raced))
-                    return identical(raced, manifest, payload)
-                        ? RegionStateSnapshotStoreWriteResult::Durable
-                        : RegionStateSnapshotStoreWriteResult::NotWritten;
+                    return classify_existing_record(raced, manifest, payload);
 #ifdef _WIN32
                 Sleep(1);
 #else
@@ -231,9 +227,7 @@ public:
             for (int attempt = 0; attempt < 50; ++attempt) {
                 StoredRegionStateSnapshot raced;
                 if (read_unlocked(transfer_id, raced))
-                    return identical(raced, manifest, payload)
-                        ? RegionStateSnapshotStoreWriteResult::Durable
-                        : RegionStateSnapshotStoreWriteResult::NotWritten;
+                    return classify_existing_record(raced, manifest, payload);
                 Sleep(1);
             }
 
@@ -536,6 +530,22 @@ private:
         put(out, region_transfer_detail::checksum(out));
         return out;
     }
+    RegionStateSnapshotStoreWriteResult classify_existing_record(
+        const StoredRegionStateSnapshot& existing,
+        const RegionStateTransferManifest& manifest,
+        std::span<const std::uint8_t> payload) const {
+        if (!identical(existing, manifest, payload))
+            return RegionStateSnapshotStoreWriteResult::NotWritten;
+#ifndef _WIN32
+        // A previous publisher may have exposed the final name but failed to
+        // confirm directory-entry durability. Re-sync before an idempotent
+        // retry reports Durable; reading the file alone is not that guarantee.
+        if (!directory_is_linked() || ::fsync(directory_fd_) != 0)
+            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+#endif
+        return RegionStateSnapshotStoreWriteResult::Durable;
+    }
+
     static bool identical(const StoredRegionStateSnapshot& old,
                           const RegionStateTransferManifest& m,
                           std::span<const std::uint8_t> payload) {
