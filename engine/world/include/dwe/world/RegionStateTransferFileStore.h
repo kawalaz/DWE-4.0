@@ -485,6 +485,7 @@ private:
         BY_HANDLE_FILE_INFORMATION info{};
         const bool queried = GetFileInformationByHandle(file, &info) != 0;
         const DWORD query_error = queried ? ERROR_SUCCESS : GetLastError();
+        SetLastError(ERROR_SUCCESS);
         const DWORD file_type = queried ? GetFileType(file) : FILE_TYPE_UNKNOWN;
         const DWORD type_error = file_type == FILE_TYPE_UNKNOWN ? GetLastError() : ERROR_SUCCESS;
         const bool closed = CloseHandle(file) != 0;
@@ -616,6 +617,7 @@ private:
         bool ok = GetFileInformationByHandle(file, &info) != 0 &&
                   (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
                                             FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
+        SetLastError(ERROR_SUCCESS);
         const DWORD file_type = ok ? GetFileType(file) : FILE_TYPE_UNKNOWN;
         const DWORD type_error = file_type == FILE_TYPE_UNKNOWN ? GetLastError() : ERROR_SUCCESS;
         if (file_type != FILE_TYPE_DISK) {
