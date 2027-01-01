@@ -4367,3 +4367,9 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added read/write regressions for a checksum-valid record whose manifest claims a different entity count than the payload.
 - This structural check is independent of configurable receiver limits; it does not change the on-disk format.
 - No local build/test was run; exact-SHA CI is required.
+
+
+### Reject symlinked immutable snapshot destinations (2027-01-01)
+- Added a POSIX filesystem regression placing a symlink at a canonical snapshot record path.
+- Reads must reject the link rather than follow it, and create-only publication must return an indeterminate result without replacing the link or modifying its target.
+- The referenced valid snapshot remains readable. No local build/test was run; exact-SHA CI is required.

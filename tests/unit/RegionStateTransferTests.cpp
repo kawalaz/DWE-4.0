@@ -582,6 +582,26 @@ int main() {
                                               std::istreambuf_iterator<char>());
             check(preserved_bytes == malformed_bytes,
                   "failed snapshot publication preserves existing unreadable destination bytes");
+#ifndef _WIN32
+            const auto symlink_path = store_dir / "9207.dwss";
+            std::error_code symlink_error;
+            std::filesystem::create_symlink(valid_path, symlink_path, symlink_error);
+            if (!symlink_error) {
+                StoredRegionStateSnapshot symlink_snapshot;
+                check(!reopened_store.read(9207, symlink_snapshot),
+                      "snapshot reader refuses a symlink at an immutable record path");
+                check(reopened_store.write(9207, next_package->manifest,
+                                           snapshot_store.records.at(9001).payload) ==
+                          RegionStateSnapshotStoreWriteResult::Indeterminate,
+                      "snapshot writer does not adopt or replace a symlink destination");
+                StoredRegionStateSnapshot target_snapshot;
+                check(reopened_store.read(9200, target_snapshot),
+                      "snapshot symlink rejection leaves the referenced record readable");
+                std::filesystem::remove(symlink_path);
+            } else {
+                check(false, "create symlink fixture for snapshot no-follow validation");
+            }
+#endif
             const auto valid_path = store_dir / "9200.dwss";
             std::ifstream valid_file(valid_path, std::ios::binary);
             const std::vector<std::uint8_t> valid_bytes(
