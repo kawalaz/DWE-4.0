@@ -4373,3 +4373,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - Added a POSIX filesystem regression placing a symlink at a canonical snapshot record path.
 - Reads must reject the link rather than follow it, and create-only publication must return an indeterminate result without replacing the link or modifying its target.
 - The referenced valid snapshot remains readable. No local build/test was run; exact-SHA CI is required.
+
+
+### Inter-process immutable snapshot publication races (2027-01-01)
+- Added POSIX regression coverage that starts two independent OS processes behind a shared pipe barrier and races them to publish the same transfer ID.
+- Identical records must be reported durable by both processes; conflicting records must yield exactly one durable publisher and one non-writing loser. Parent process reopens and validates both final records after the children exit.
+- This exercises filesystem-level no-replace arbitration independently of the process-local mutex. Windows remains covered by the existing platform CI and same-process independent-instance tests; this new fork-based regression is POSIX-only.
+- No local build/test was run; exact-SHA CI is required. No PR/merge; work remains on the feature branch.

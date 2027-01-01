@@ -9,6 +9,8 @@
 #include <array>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 #include <cmath>
 #include <filesystem>
@@ -508,6 +510,120 @@ int main() {
                    winner.payload == conflicting_payload),
               "conflicting publication leaves one complete immutable winner");
     }
+
+#ifndef _WIN32
+    // Separate OS processes must arbitrate immutable publication through the
+    // filesystem's no-replace primitive, not a process-local mutex.
+    {
+        const auto run_process_race = [&](std::uint64_t transfer_id,
+                                          const RegionStateTransferManifest& first_manifest,
+                                          const std::vector<std::uint8_t>& first_payload,
+                                          const RegionStateTransferManifest& second_manifest,
+                                          const std::vector<std::uint8_t>& second_payload) {
+            int ready_pipe[2]{-1, -1};
+            int start_pipe[2]{-1, -1};
+            if (::pipe(ready_pipe) != 0 || ::pipe(start_pipe) != 0) {
+                check(false, "create inter-process snapshot publication barriers");
+                if (ready_pipe[0] >= 0) ::close(ready_pipe[0]);
+                if (ready_pipe[1] >= 0) ::close(ready_pipe[1]);
+                if (start_pipe[0] >= 0) ::close(start_pipe[0]);
+                if (start_pipe[1] >= 0) ::close(start_pipe[1]);
+                return std::array<int, 2>{-1, -1};
+            }
+
+            const auto launch = [&](const RegionStateTransferManifest& manifest,
+                                    const std::vector<std::uint8_t>& payload) -> pid_t {
+                const pid_t child = ::fork();
+                if (child != 0) return child;
+                ::close(ready_pipe[0]);
+                ::close(start_pipe[1]);
+                FileRegionStateSnapshotStore child_store(store_dir, 1024 * 1024);
+                const char ready = 'R';
+                if (::write(ready_pipe[1], &ready, 1) != 1) ::_exit(3);
+                char start{};
+                ssize_t received;
+                do { received = ::read(start_pipe[0], &start, 1); }
+                while (received < 0 && errno == EINTR);
+                if (received != 1 || start != 'G') ::_exit(3);
+                const auto result = child_store.write(transfer_id, manifest, payload);
+                ::_exit(result == RegionStateSnapshotStoreWriteResult::Durable ? 0 :
+                        result == RegionStateSnapshotStoreWriteResult::NotWritten ? 1 : 2);
+            };
+
+            const pid_t first = launch(first_manifest, first_payload);
+            const pid_t second = first > 0 ? launch(second_manifest, second_payload) : -1;
+            ::close(ready_pipe[1]);
+            ::close(start_pipe[0]);
+            if (first <= 0 || second <= 0) {
+                if (first > 0) { ::kill(first, SIGKILL); int ignored{}; ::waitpid(first, &ignored, 0); }
+                if (second > 0) { ::kill(second, SIGKILL); int ignored{}; ::waitpid(second, &ignored, 0); }
+                ::close(ready_pipe[0]);
+                ::close(start_pipe[1]);
+                check(false, "launch independent snapshot writer processes");
+                return std::array<int, 2>{-1, -1};
+            }
+
+            char ready[2]{};
+            std::size_t ready_count = 0;
+            while (ready_count < 2) {
+                const auto amount = ::read(ready_pipe[0], ready + ready_count, 2 - ready_count);
+                if (amount < 0 && errno == EINTR) continue;
+                if (amount <= 0) break;
+                ready_count += static_cast<std::size_t>(amount);
+            }
+            ::close(ready_pipe[0]);
+            const char go[2] = {'G', 'G'};
+            const auto released = ready_count == 2 ? ::write(start_pipe[1], go, sizeof(go)) : -1;
+            ::close(start_pipe[1]);
+            if (ready_count != 2 || released != 2) {
+                ::kill(first, SIGKILL);
+                ::kill(second, SIGKILL);
+                int ignored{};
+                ::waitpid(first, &ignored, 0);
+                ::waitpid(second, &ignored, 0);
+                check(false, "release both snapshot writer processes together");
+                return std::array<int, 2>{-1, -1};
+            }
+
+            std::array<int, 2> statuses{-1, -1};
+            int status{};
+            if (::waitpid(first, &status, 0) == first && WIFEXITED(status))
+                statuses[0] = WEXITSTATUS(status);
+            if (::waitpid(second, &status, 0) == second && WIFEXITED(status))
+                statuses[1] = WEXITSTATUS(status);
+            return statuses;
+        };
+
+        const auto& process_payload = snapshot_store.records.at(9001).payload;
+        const auto identical_process_results = run_process_race(
+            9110, next_package->manifest, process_payload,
+            next_package->manifest, process_payload);
+        check(identical_process_results[0] == 0 && identical_process_results[1] == 0,
+              "separate processes both confirm identical immutable snapshot publication");
+
+        auto process_conflict_payload = process_payload;
+        process_conflict_payload.back() ^= 0x01;
+        auto process_conflict_manifest = next_package->manifest;
+        process_conflict_manifest.checksum =
+            region_transfer_detail::checksum(process_conflict_payload);
+        const auto conflicting_process_results = run_process_race(
+            9111, next_package->manifest, process_payload,
+            process_conflict_manifest, process_conflict_payload);
+        check((conflicting_process_results[0] == 0 && conflicting_process_results[1] == 1) ||
+                  (conflicting_process_results[0] == 1 && conflicting_process_results[1] == 0),
+              "separate processes produce exactly one durable winner for conflicting snapshot contents");
+
+        FileRegionStateSnapshotStore process_verify_store(store_dir, 1024 * 1024);
+        StoredRegionStateSnapshot process_identical, process_conflict;
+        check(process_verify_store.read(9110, process_identical) &&
+                  process_identical.payload == process_payload,
+              "identical inter-process publication leaves a complete readable record");
+        check(process_verify_store.read(9111, process_conflict) &&
+                  (process_conflict.payload == process_payload ||
+                   process_conflict.payload == process_conflict_payload),
+              "conflicting inter-process publication leaves one complete immutable winner");
+    }
+#endif
 
     // Exercise the real filesystem adapter and a fresh instance after restart.
     // Independent store instances exercise cross-instance publication races.
