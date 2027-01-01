@@ -109,6 +109,31 @@ int main() {
                   sync_calls == 2,
               "successful directory sync confirms idempotent snapshot retry");
     }
+    {
+        const auto minimum_store_dir = std::filesystem::temp_directory_path() /
+            ("dwe-snapshot-minimum-record-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        bool undersized_rejected = false;
+        try {
+            FileRegionStateSnapshotStore undersized(minimum_store_dir, 107);
+        } catch (const std::invalid_argument&) {
+            undersized_rejected = true;
+        }
+        check(undersized_rejected,
+              "snapshot store rejects a maximum record size too small for the minimum valid payload");
+        bool minimum_accepted = true;
+        try {
+            FileRegionStateSnapshotStore minimum(minimum_store_dir, 108);
+        } catch (...) {
+            minimum_accepted = false;
+        }
+        check(minimum_accepted,
+              "snapshot store accepts the exact minimum record size of header, payload, and checksum");
+        std::error_code cleanup_minimum_error;
+        std::filesystem::remove_all(minimum_store_dir, cleanup_minimum_error);
+        check(!cleanup_minimum_error, "remove minimum snapshot store configuration fixture");
+    }
+
     using Clock = std::chrono::steady_clock;
     const auto now = Clock::now();
 

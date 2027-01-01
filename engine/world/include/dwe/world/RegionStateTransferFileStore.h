@@ -104,7 +104,7 @@ public:
                                           std::size_t max_inventory_entries = 100000)
         : directory_(std::move(directory)), max_record_bytes_(max_record_bytes),
           max_inventory_entries_(max_inventory_entries) {
-        if (directory_.empty() || max_record_bytes_ < 97 || max_inventory_entries_ == 0 ||
+        if (directory_.empty() || max_record_bytes_ < 108 || max_inventory_entries_ == 0 ||
             max_record_bytes_ > static_cast<std::size_t>(
                 std::numeric_limits<std::streamoff>::max()))
             throw std::invalid_argument("invalid snapshot store configuration");
