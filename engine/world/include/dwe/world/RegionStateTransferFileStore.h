@@ -55,6 +55,16 @@ bool create_temporary_with_collision_retry(TryCreate&& try_create) {
     }
     return false;
 }
+
+template <class IsDirectoryLinked, class SyncDirectory>
+RegionStateSnapshotStoreWriteResult classify_existing_record(
+    bool same_record, IsDirectoryLinked&& is_directory_linked,
+    SyncDirectory&& sync_directory) {
+    if (!same_record) return RegionStateSnapshotStoreWriteResult::NotWritten;
+    if (!is_directory_linked() || !sync_directory())
+        return RegionStateSnapshotStoreWriteResult::Indeterminate;
+    return RegionStateSnapshotStoreWriteResult::Durable;
+}
 } // namespace region_snapshot_store_detail
 
 enum class RegionSnapshotStoreFileKind {
@@ -532,16 +542,25 @@ private:
         const StoredRegionStateSnapshot& existing,
         const RegionStateTransferManifest& manifest,
         std::span<const std::uint8_t> payload) const {
-        if (!identical(existing, manifest, payload))
-            return RegionStateSnapshotStoreWriteResult::NotWritten;
-#ifndef _WIN32
         // A previous publisher may have exposed the final name but failed to
         // confirm directory-entry durability. Re-sync before an idempotent
         // retry reports Durable; reading the file alone is not that guarantee.
-        if (!directory_is_linked() || ::fsync(directory_fd_) != 0)
-            return RegionStateSnapshotStoreWriteResult::Indeterminate;
+        return region_snapshot_store_detail::classify_existing_record(
+            identical(existing, manifest, payload),
+            [this] {
+#ifdef _WIN32
+                return true;
+#else
+                return directory_is_linked();
 #endif
-        return RegionStateSnapshotStoreWriteResult::Durable;
+            },
+            [this] {
+#ifdef _WIN32
+                return true; // MoveFileExW(MOVEFILE_WRITE_THROUGH) is the publication barrier.
+#else
+                return ::fsync(directory_fd_) == 0;
+#endif
+            });
     }
 
     static bool identical(const StoredRegionStateSnapshot& old,

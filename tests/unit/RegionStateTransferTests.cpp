@@ -81,6 +81,30 @@ public:
 
 int main() {
     int failures = 0;
+    {
+        int sync_calls = 0;
+        const auto linked = [] { return true; };
+        const auto sync_ok = [&] { ++sync_calls; return true; };
+        const auto sync_failed = [&] { ++sync_calls; return false; };
+        check(region_snapshot_store_detail::classify_existing_record(
+                  false, linked, sync_ok) == RegionStateSnapshotStoreWriteResult::NotWritten &&
+                  sync_calls == 0,
+              "conflicting existing snapshot skips directory durability confirmation");
+        check(region_snapshot_store_detail::classify_existing_record(
+                  true, [] { return false; }, sync_ok) ==
+                      RegionStateSnapshotStoreWriteResult::Indeterminate &&
+                  sync_calls == 0,
+              "unlinked snapshot directory cannot be classified durable");
+        check(region_snapshot_store_detail::classify_existing_record(
+                  true, linked, sync_failed) ==
+                      RegionStateSnapshotStoreWriteResult::Indeterminate &&
+                  sync_calls == 1,
+              "failed directory sync keeps idempotent snapshot retry indeterminate");
+        check(region_snapshot_store_detail::classify_existing_record(
+                  true, linked, sync_ok) == RegionStateSnapshotStoreWriteResult::Durable &&
+                  sync_calls == 2,
+              "successful directory sync confirms idempotent snapshot retry");
+    }
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
