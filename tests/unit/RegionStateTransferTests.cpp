@@ -634,6 +634,34 @@ int main() {
                                            snapshot_store.records.at(9001).payload) ==
                           RegionStateSnapshotStoreWriteResult::NotWritten,
                       "snapshot writer rejects manifests with zero source epoch");
+
+                auto mismatched_entity_count_bytes = valid_bytes;
+                for (std::size_t i = 56; i < 64; ++i) mismatched_entity_count_bytes[i] = 0;
+                mismatched_entity_count_bytes[63] = 2;
+                const auto mismatched_entity_checksum = region_transfer_detail::checksum(
+                    std::span<const std::uint8_t>(mismatched_entity_count_bytes).first(
+                        mismatched_entity_count_bytes.size() - 8));
+                for (int shift = 56; shift >= 0; shift -= 8)
+                    mismatched_entity_count_bytes[mismatched_entity_count_bytes.size() - 8 +
+                        static_cast<std::size_t>((56 - shift) / 8)] =
+                            static_cast<std::uint8_t>(mismatched_entity_checksum >> shift);
+                const auto mismatched_entity_path = store_dir / "9205.dwss";
+                {
+                    std::ofstream mismatched_file(mismatched_entity_path, std::ios::binary);
+                    mismatched_file.write(
+                        reinterpret_cast<const char*>(mismatched_entity_count_bytes.data()),
+                        static_cast<std::streamsize>(mismatched_entity_count_bytes.size()));
+                }
+                StoredRegionStateSnapshot mismatched_entity_snapshot;
+                check(!reopened_store.read(9205, mismatched_entity_snapshot),
+                      "snapshot reader rejects checksum-valid manifest entity-count mismatch");
+
+                auto mismatched_entity_manifest = next_package->manifest;
+                ++mismatched_entity_manifest.entity_count;
+                check(reopened_store.write(9206, mismatched_entity_manifest,
+                                           snapshot_store.records.at(9001).payload) ==
+                          RegionStateSnapshotStoreWriteResult::NotWritten,
+                      "snapshot writer rejects manifest entity-count mismatch");
             }
         }
         check(std::filesystem::create_directory(store_dir / "nested-directory"),

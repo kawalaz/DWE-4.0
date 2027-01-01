@@ -445,8 +445,11 @@ private:
             static_cast<bool>(manifest.target) &&
             manifest.source != manifest.target &&
             manifest.source_epoch != 0 && manifest.sequence != 0 &&
-            manifest.payload_bytes != 0 && manifest.chunk_count != 0 &&
-            manifest.chunk_count <= manifest.payload_bytes;
+            manifest.payload_bytes >= 12 && manifest.chunk_count != 0 &&
+            manifest.chunk_count <= manifest.payload_bytes &&
+            manifest.entity_count <= std::numeric_limits<std::uint32_t>::max() &&
+            (manifest.payload_bytes - 12) % 99 == 0 &&
+            (manifest.payload_bytes - 12) / 99 == manifest.entity_count;
     }
 #ifndef _WIN32
     bool directory_is_linked() const noexcept {

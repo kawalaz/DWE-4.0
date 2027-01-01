@@ -4360,3 +4360,10 @@ Added a generation publisher that requires the journal-wide lock, validates the 
 - The file-backed snapshot adapter now validates manifest identity and sequencing fields on both write and read: region/source/target must be nonzero, source and target must differ, epoch/sequence must be nonzero, and payload/chunk counts must be structurally nonzero and bounded.
 - Added coverage for rejecting a checksum-valid on-disk record with a zero source epoch and refusing a write with the same invalid manifest. This prevents checksum integrity from being mistaken for semantic validity.
 - No local build/test was run; exact-SHA CI is required. No PR/merge; work remains on the feature branch.
+
+
+### Validate snapshot payload structure against manifest (2027-01-01)
+- Strengthened file-backed snapshot manifest validation to require the encoded payload length to match the manifest entity count using the fixed version-1 entity record size, with overflow-safe bounds on the count.
+- Added read/write regressions for a checksum-valid record whose manifest claims a different entity count than the payload.
+- This structural check is independent of configurable receiver limits; it does not change the on-disk format.
+- No local build/test was run; exact-SHA CI is required.
