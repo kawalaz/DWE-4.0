@@ -264,9 +264,7 @@ public:
                 for (int attempt = 0; attempt < 50; ++attempt) {
                     StoredRegionStateSnapshot raced;
                     if (read_unlocked(transfer_id, raced))
-                        return identical(raced, manifest, payload)
-                            ? RegionStateSnapshotStoreWriteResult::Durable
-                            : RegionStateSnapshotStoreWriteResult::NotWritten;
+                        return classify_existing_record(raced, manifest, payload);
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
                 return RegionStateSnapshotStoreWriteResult::Indeterminate;
