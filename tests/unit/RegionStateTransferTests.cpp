@@ -81,6 +81,10 @@ public:
 
 int main() {
     int failures = 0;
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
+    };
+
     {
         int sync_calls = 0;
         const auto linked = [] { return true; };
@@ -105,9 +109,6 @@ int main() {
                   sync_calls == 2,
               "successful directory sync confirms idempotent snapshot retry");
     }
-    const auto check = [&](bool ok, const char* message) {
-        if (!ok) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
-    };
     using Clock = std::chrono::steady_clock;
     const auto now = Clock::now();
 
