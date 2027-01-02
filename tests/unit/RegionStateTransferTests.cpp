@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #ifndef _WIN32
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -563,13 +564,17 @@ int main() {
                 return std::array<int, 2>{-1, -1};
             }
 
-            char ready[2]{};
             std::size_t ready_count = 0;
             while (ready_count < 2) {
-                const auto amount = ::read(ready_pipe[0], ready + ready_count, 2 - ready_count);
+                pollfd ready_event{ready_pipe[0], POLLIN | POLLHUP, 0};
+                const int polled = ::poll(&ready_event, 1, 5000);
+                if (polled < 0 && errno == EINTR) continue;
+                if (polled <= 0) break;
+                char marker{};
+                const auto amount = ::read(ready_pipe[0], &marker, 1);
                 if (amount < 0 && errno == EINTR) continue;
-                if (amount <= 0) break;
-                ready_count += static_cast<std::size_t>(amount);
+                if (amount != 1 || marker != 'R') break;
+                ++ready_count;
             }
             ::close(ready_pipe[0]);
             const char go[2] = {'G', 'G'};
@@ -581,16 +586,42 @@ int main() {
                 int ignored{};
                 ::waitpid(first, &ignored, 0);
                 ::waitpid(second, &ignored, 0);
-                check(false, "release both snapshot writer processes together");
+                check(false, "release both snapshot writer processes within the readiness deadline");
                 return std::array<int, 2>{-1, -1};
             }
 
             std::array<int, 2> statuses{-1, -1};
-            int status{};
-            if (::waitpid(first, &status, 0) == first && WIFEXITED(status))
-                statuses[0] = WEXITSTATUS(status);
-            if (::waitpid(second, &status, 0) == second && WIFEXITED(status))
-                statuses[1] = WEXITSTATUS(status);
+            std::array<pid_t, 2> children{first, second};
+            std::array<bool, 2> finished{false, false};
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while ((!finished[0] || !finished[1]) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                for (std::size_t i = 0; i < children.size(); ++i) {
+                    if (finished[i]) continue;
+                    int status{};
+                    const auto waited = ::waitpid(children[i], &status, WNOHANG);
+                    if (waited == children[i]) {
+                        finished[i] = true;
+                        if (WIFEXITED(status)) statuses[i] = WEXITSTATUS(status);
+                    } else if (waited < 0 && errno != EINTR) {
+                        finished[i] = true;
+                    }
+                }
+                if (!finished[0] || !finished[1])
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (!finished[0] || !finished[1]) {
+                for (std::size_t i = 0; i < children.size(); ++i) {
+                    if (!finished[i]) ::kill(children[i], SIGKILL);
+                }
+                for (std::size_t i = 0; i < children.size(); ++i) {
+                    if (!finished[i]) {
+                        int ignored{};
+                        while (::waitpid(children[i], &ignored, 0) < 0 && errno == EINTR) {}
+                    }
+                }
+                check(false, "snapshot writer processes complete within the publication deadline");
+            }
             return statuses;
         };
 
