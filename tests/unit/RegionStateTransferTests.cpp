@@ -815,6 +815,24 @@ int main() {
                 check(false, "create symlink fixture for snapshot no-follow validation");
             }
 #endif
+            const auto hardlink_alias = store_dir / "9200-alias.bin";
+            std::error_code hardlink_error;
+            std::filesystem::create_hard_link(store_dir / "9200.dwss", hardlink_alias,
+                                              hardlink_error);
+            if (!hardlink_error) {
+                StoredRegionStateSnapshot hardlinked_snapshot;
+                check(!reopened_store.read(9200, hardlinked_snapshot),
+                      "snapshot reader rejects an immutable record with an external hard link");
+                check(reopened_store.write(9200, next_package->manifest,
+                                           snapshot_store.records.at(9001).payload) ==
+                          RegionStateSnapshotStoreWriteResult::Indeterminate,
+                      "snapshot writer refuses to adopt a hard-linked immutable destination");
+                std::filesystem::remove(hardlink_alias, hardlink_error);
+                check(!hardlink_error && reopened_store.read(9200, hardlinked_snapshot),
+                      "snapshot record becomes readable again after removing the external hard link");
+            } else {
+                check(false, "create hard-link fixture for immutable snapshot isolation");
+            }
             const auto valid_path = store_dir / "9200.dwss";
             std::ifstream valid_file(valid_path, std::ios::binary);
             const std::vector<std::uint8_t> valid_bytes(

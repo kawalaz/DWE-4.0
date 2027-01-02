@@ -615,6 +615,7 @@ private:
         if (file == INVALID_HANDLE_VALUE) return false;
         BY_HANDLE_FILE_INFORMATION info{};
         bool ok = GetFileInformationByHandle(file, &info) != 0 &&
+                  info.nNumberOfLinks == 1 &&
                   (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
                                             FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
         SetLastError(ERROR_SUCCESS);
@@ -648,7 +649,8 @@ private:
         BY_HANDLE_FILE_INFORMATION final_info{};
         if (!GetFileInformationByHandle(file, &final_info) ||
             final_info.nFileSizeHigh != info.nFileSizeHigh ||
-            final_info.nFileSizeLow != info.nFileSizeLow)
+            final_info.nFileSizeLow != info.nFileSizeLow ||
+            final_info.nNumberOfLinks != 1)
             ok = false;
         if (!CloseHandle(file)) ok = false;
         if (!ok || offset != bytes.size()) return false;
@@ -658,7 +660,7 @@ private:
         if (file < 0) return false;
         struct stat info{};
         bool ok = ::fstat(file, &info) == 0 && S_ISREG(info.st_mode) &&
-                  info.st_size >= 96 &&
+                  info.st_nlink == 1 && info.st_size >= 96 &&
                   static_cast<std::uintmax_t>(info.st_size) <= max_record_bytes_;
         if (!ok) {
             ::close(file);
@@ -678,7 +680,7 @@ private:
         struct stat final_info{};
         if (::fstat(file, &final_info) != 0 ||
             final_info.st_dev != info.st_dev || final_info.st_ino != info.st_ino ||
-            final_info.st_size != info.st_size)
+            final_info.st_nlink != 1 || final_info.st_size != info.st_size)
             ok = false;
         if (::close(file) != 0) ok = false;
         if (!ok || offset != bytes.size()) return false;
